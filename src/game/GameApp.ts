@@ -1,0 +1,1132 @@
+import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { SoundManager } from '../audio/SoundManager';
+import { AutoRickshaw } from '../entities/AutoRickshaw';
+import { MaleCharacter } from '../entities/MaleCharacter';
+import { PedestrianCrowd, type VehicleProbe } from '../entities/PedestrianCrowd';
+import { Vehicle, type VehicleDefinition } from '../entities/Vehicle';
+import { VEHICLE_CATALOGUE, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
+import { InputManager } from '../input/InputManager';
+import { MAX_PLAYERS_PER_ROOM, MultiplayerClient } from '../net/MultiplayerClient';
+import { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { PlayerMode } from '../types';
+import { CityLandmarks } from '../world/CityLandmarks';
+import { IndiaWorld } from '../world/IndiaWorld';
+import { MonsoonWeather } from '../world/MonsoonWeather';
+import { GtaSystems, type TeleportSpot } from './GtaSystems';
+
+const FIXED_DT = 1 / 60;
+
+/** Audio profile the engine synth uses, chosen by vehicle class. */
+type EngineProfile = 'rickshaw' | 'car' | 'bus' | null;
+
+function engineProfileFor(v: Vehicle | null): EngineProfile {
+  if (!v) return null;
+  if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
+  if (v.definition.id === 'bus') return 'bus';
+  return 'car';
+}
+
+export class GameApp {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private sky!: Sky;
+  private sunDirection = new THREE.Vector3();
+  private sunMesh!: THREE.Mesh;
+  private headlightL!: THREE.SpotLight;
+  private headlightR!: THREE.SpotLight;
+  private headConeL!: THREE.Mesh;
+  private headConeR!: THREE.Mesh;
+  private timeOfDayIndex = 0; // 0: Morning East, 1: Noon South, 2: Sunset West, 3: Night North
+  private sound = new SoundManager();
+  private aiTraffic: Array<{ mesh: AutoRickshaw; progress: number; speed: number }> = [];
+  private physics!: PhysicsWorld;
+  private world!: IndiaWorld;
+  private landmarks!: CityLandmarks;
+  private monsoon!: MonsoonWeather;
+  private crowd!: PedestrianCrowd;
+  private gta!: GtaSystems;
+  private player!: MaleCharacter;
+
+  /** Every drivable vehicle in the world. */
+  private vehicles: Vehicle[] = [];
+  /** Index into `vehicles` of the car being driven, or -1 on foot. */
+  private activeIndex = -1;
+  private wastedTimer = 0;
+  private cameraViewIndex = 0; // 0: Chase, 1: Close, 2: Hood/Cockpit, 3: Top-Down
+  private input: InputManager;
+  private mp: MultiplayerClient;
+
+  private mode: PlayerMode = 'foot';
+  private playerName: string;
+  private animFrameId = 0;
+  private lastTime = performance.now();
+  private physicsAccumulator = 0;
+  private disposed = false;
+
+  // FPS tracking
+  private fpsFrames = 0;
+  private fpsLastUpdate = performance.now();
+  private crosshairGap = 7;
+  private prevCamYaw = 0;
+  private prevCamPitch = 0.24;
+  private visionOffsetX = 0;
+  private visionOffsetY = 0;
+  private smoothedCamDist = 9.0;
+
+  // Entry / exit transition
+  private transitionStartPos = new THREE.Vector3();
+  private transitionDoorPos = new THREE.Vector3();
+  private transitionSeatPos = new THREE.Vector3();
+  private transitionStartYaw = 0;
+  private transitionEndYaw = 0;
+  private transitionVehicle: Vehicle | null = null;
+  private transitionDoorSide = 1;
+  private doorClosed = false;
+
+  private giantTimer = 0;
+  private currentGiantScale = 1;
+  private giantOrbs: Array<{ mesh: THREE.Mesh; basePos: THREE.Vector3; cooldown: number }> = [];
+
+  // Flip recovery
+  private flipTimer = 0;
+
+  private hudModeEl = document.getElementById('hud-mode')!;
+  private hudSpeedEl = document.getElementById('hud-speed')!;
+  private hudFpsEl = document.getElementById('hud-fps')!;
+  private speedArcEl = document.getElementById('speed-arc') as SVGPathElement | null;
+  private interactPromptEl = document.getElementById('interact-prompt')!;
+  private crosshairEl = document.getElementById('crosshair');
+  private minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
+  private minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
+  private hudPlayersEl = document.getElementById('hud-players')!;
+  private hudNetStatusEl = document.getElementById('hud-net-status')!;
+
+  constructor(container: HTMLElement, playerName: string) {
+    this.playerName = playerName;
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.95;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0038);
+
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 450);
+    this.setupSkyAndLighting();
+
+    this.gta = new GtaSystems((spot) => this.teleportTo(spot));
+    this.input = new InputManager(this.renderer.domElement);
+    this.mp = new MultiplayerClient(this.scene, (count, statusText) => {
+      this.hudPlayersEl.textContent = `${count}/${MAX_PLAYERS_PER_ROOM}`;
+      this.hudNetStatusEl.textContent = statusText;
+    });
+
+    window.addEventListener('resize', this.onResize);
+  }
+
+  private setupSkyAndLighting(): void {
+    this.sky = new Sky();
+    this.sky.scale.setScalar(500);
+    this.scene.add(this.sky);
+
+    const skyUniforms = this.sky.material.uniforms;
+    skyUniforms['turbidity'].value = 6.5;
+    skyUniforms['rayleigh'].value = 1.8;
+    skyUniforms['mieCoefficient'].value = 0.005;
+    skyUniforms['mieDirectionalG'].value = 0.82;
+
+    const phi = THREE.MathUtils.degToRad(90 - 36);
+    const theta = THREE.MathUtils.degToRad(135);
+    this.sunDirection.setFromSphericalCoords(1, phi, theta);
+    skyUniforms['sunPosition'].value.copy(this.sunDirection);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(this.sky.clone());
+    this.scene.environment = pmrem.fromScene(envScene).texture;
+    pmrem.dispose();
+
+    this.hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x566447, 0.65);
+    this.scene.add(this.hemiLight);
+
+    // Crisp 2048x2048 shadow map with tight frustum for sharp ground shadows
+    this.sunLight = new THREE.DirectionalLight(0xfff0d4, 2.25);
+    this.sunLight.position.copy(this.sunDirection).multiplyScalar(100);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 200;
+    const d = 26;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.015;
+    this.sunLight.shadow.radius = 1.1;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Visible 3D Sun disc in the sky matching sunDirection
+    this.sunMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(11, 20, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
+    );
+    this.sunMesh.position.copy(this.sunDirection).multiplyScalar(230);
+    this.scene.add(this.sunMesh);
+
+    // Dual Real Vehicle Headlights + Volumetric Light Cones
+    this.headlightL = new THREE.SpotLight(0xfff5d6, 0, 65, Math.PI / 5, 0.45, 1.15);
+    this.headlightR = new THREE.SpotLight(0xfff5d6, 0, 65, Math.PI / 5, 0.45, 1.15);
+    this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target);
+
+    const coneGeo = new THREE.ConeGeometry(2.2, 11, 16, 1, true);
+    coneGeo.translate(0, -5.5, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3c4,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.headConeL = new THREE.Mesh(coneGeo, coneMat);
+    this.headConeR = new THREE.Mesh(coneGeo, coneMat);
+    this.headConeL.visible = false;
+    this.headConeR.visible = false;
+    this.scene.add(this.headConeL, this.headConeR);
+  }
+
+  public async start(roomCode: string): Promise<{ ok: boolean; error?: string }> {
+    this.physics = await PhysicsWorld.create();
+    this.world = new IndiaWorld(this.physics);
+    this.scene.add(this.world.group);
+    this.applyTimeOfDay();
+
+    this.landmarks = new CityLandmarks(this.physics);
+    this.scene.add(this.landmarks.group);
+    this.monsoon = new MonsoonWeather(this.scene);
+
+    this.crowd = new PedestrianCrowd();
+    this.scene.add(this.crowd.group);
+
+    this.player = new MaleCharacter(this.physics);
+    this.player.teleport(12, 0.15, 112);
+    this.scene.add(this.player.group);
+
+    this.spawnVehicles();
+
+    // 2 Lightweight AI Auto-Rickshaws cruising the outer road loop
+    for (const [startProg, spd] of [
+      [0.12, 8.5],
+      [0.62, 9.2],
+    ]) {
+      const aiAuto = new AutoRickshaw(0, 0);
+      this.scene.add(aiAuto.group);
+      this.aiTraffic.push({ mesh: aiAuto, progress: startProg, speed: spd });
+    }
+
+    // Spawn Giant Titan Power-Up Orbs
+    const orbGeo = new THREE.OctahedronGeometry(0.65, 1);
+    const orbMat = new THREE.MeshStandardMaterial({
+      color: 0xff9933,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.8,
+      metalness: 0.4,
+      roughness: 0.2,
+    });
+    for (const [ox, oz] of [
+      [0, -14],
+      [-22, 14],
+      [6, 52],
+      [26, 14],
+    ]) {
+      const mesh = new THREE.Mesh(orbGeo, orbMat);
+      mesh.position.set(ox, 1.35, oz);
+      this.scene.add(mesh);
+      this.giantOrbs.push({ mesh, basePos: new THREE.Vector3(ox, 1.35, oz), cooldown: 0 });
+    }
+
+    const res = await this.mp.connect(roomCode, this.playerName);
+    if (!res.ok) {
+      return res;
+    }
+    this.lastTime = performance.now();
+    this.fpsLastUpdate = this.lastTime;
+    this.loop();
+    return { ok: true };
+  }
+
+  private spawnVehicles(): void {
+    for (const spawn of VEHICLE_SPAWNS) {
+      const def = VEHICLE_CATALOGUE.find((v: VehicleDefinition) => v.id === spawn.id);
+      if (!def) continue;
+      const vehicle = new Vehicle(this.physics, def, spawn.x, spawn.z, spawn.yaw);
+      this.vehicles.push(vehicle);
+      this.scene.add(vehicle.group);
+    }
+  }
+
+  private get activeVehicle(): Vehicle | null {
+    return this.activeIndex >= 0 ? this.vehicles[this.activeIndex] ?? null : null;
+  }
+
+  private loop = (): void => {
+    if (this.disposed) return;
+    this.animFrameId = requestAnimationFrame(this.loop);
+
+    const now = performance.now();
+    const frameDt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    // FPS counter
+    this.fpsFrames++;
+    if (now - this.fpsLastUpdate >= 500) {
+      const fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsLastUpdate));
+      this.hudFpsEl.textContent = String(fps);
+      this.fpsFrames = 0;
+      this.fpsLastUpdate = now;
+    }
+
+    const sampled = this.input.sample();
+    if (sampled.cameraSwitchPressed) {
+      this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
+    }
+    if (sampled.timeTogglePressed) {
+      this.timeOfDayIndex = (this.timeOfDayIndex + 1) % 4;
+      this.applyTimeOfDay();
+    }
+    if (sampled.giantTogglePressed) {
+      this.giantTimer = this.giantTimer > 0 ? 0 : 25;
+    }
+    if (sampled.weatherTogglePressed) {
+      const raining = this.monsoon.toggle();
+      this.sound.unlock();
+      this.sound.setMonsoonRain(raining);
+      this.gta.setMonsoonActive(raining);
+    }
+    if (sampled.hornPressed && this.mode === 'driving') {
+      this.sound.playHorn(engineProfileFor(this.activeVehicle));
+    }
+    if (sampled.forward || sampled.backward || sampled.interactPressed) {
+      this.sound.unlock();
+    }
+
+    // Nearest drivable vehicle, measured to its door rather than its centre.
+    const nearest = this.findNearestVehicle();
+    const nearVehicle = nearest && nearest.dist < 2.6 ? nearest.vehicle : null;
+
+    if (this.wastedTimer > 0) {
+      this.wastedTimer = Math.max(0, this.wastedTimer - frameDt);
+      if (this.wastedTimer === 0) {
+        this.player.teleport(0, 0.15, -10);
+      }
+    }
+
+    if (sampled.interactPressed && this.player.transitionMode === 'none' && this.wastedTimer === 0) {
+      if (this.mode === 'foot') {
+        if (nearVehicle) {
+          this.beginEnter(nearVehicle);
+        }
+      } else {
+        this.beginExit();
+      }
+    }
+
+    this.updateVehicleTransition(frameDt);
+
+    // Fixed-timestep physics loop to eliminate road jitter
+    this.physicsAccumulator += frameDt;
+    while (this.physicsAccumulator >= FIXED_DT) {
+      // Every vehicle steps every frame: parked cars still need to settle on
+      // their suspension and get shoved if something hits them.
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        const driven = this.mode === 'driving' && i === this.activeIndex;
+        v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
+      }
+
+      if (this.mode === 'foot') {
+        this.player.update(FIXED_DT, sampled, this.input.cameraYaw);
+      } else {
+        const av = this.activeVehicle;
+        if (av) {
+          this.player.steerInput = THREE.MathUtils.clamp(
+            av.steerAngle / Math.max(0.01, av.definition.spec.maxSteer),
+            -1,
+            1,
+          );
+        }
+        this.player.update(FIXED_DT, sampled, this.input.cameraYaw);
+      }
+      this.physics.step(FIXED_DT);
+      this.physicsAccumulator -= FIXED_DT;
+    }
+
+    // Smooth render interpolation
+    const alpha = this.physicsAccumulator / FIXED_DT;
+    this.player.interpolateVisual(alpha);
+    for (const v of this.vehicles) v.interpolate(alpha);
+
+    // ---- Interaction prompt -------------------------------------------------
+    const showPrompt = this.mode === 'foot' && nearVehicle !== null && this.player.transitionMode === 'none';
+    this.interactPromptEl.hidden = !showPrompt;
+    if (showPrompt && nearVehicle) {
+      this.interactPromptEl.innerHTML = `Press <kbd>E</kbd> to Drive ${nearVehicle.definition.prompt}`;
+    }
+
+    // ---- HUD ---------------------------------------------------------------
+    const av = this.activeVehicle;
+    const speedMps = this.mode === 'driving' && av ? Math.abs(av.speed) : this.player.speed;
+    const kmh = Math.round(speedMps * 3.6);
+    this.hudSpeedEl.textContent = String(kmh);
+    this.hudModeEl.textContent =
+      this.mode === 'driving' && av
+        ? `DRIVING ${av.definition.name.toUpperCase()}`
+        : this.player.isSprinting
+          ? 'SPRINTING'
+          : 'ON FOOT';
+    if (this.speedArcEl) {
+      const ratio = Math.min(1, kmh / 160);
+      this.speedArcEl.style.strokeDashoffset = String(126 * (1 - ratio));
+    }
+
+    this.updateCrosshair(frameDt);
+    this.updateAITraffic(frameDt);
+    this.landmarks.update(frameDt);
+    const activeFocusPos =
+      this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    this.monsoon.update(frameDt, activeFocusPos);
+    this.updateGiantPower(frameDt, activeFocusPos);
+    this.crowd.update(frameDt, activeFocusPos, Boolean(sampled.hornPressed));
+
+    // ---- Vehicle -> pedestrian collisions ---------------------------------
+    this.resolvePedestrianHits();
+
+    // Check if an AI vehicle strikes the player on foot -> instant WASTED!
+    if (this.mode === 'foot' && this.wastedTimer === 0 && this.player.transitionMode === 'none' && this.giantTimer === 0) {
+      for (const ai of this.aiTraffic) {
+        if (this.player.group.position.distanceTo(ai.mesh.group.position) < 1.65) {
+          this.wastedTimer = 2.4;
+          this.sound.playCrash(1.0, 'soft');
+          this.gta.triggerBloodFlash('TRAFFIC IMPACT!');
+          this.gta.triggerWasted();
+          break;
+        }
+      }
+    }
+
+    this.gta.update(
+      frameDt,
+      activeFocusPos,
+      speedMps,
+      this.mode === 'driving',
+      Boolean(sampled.hornPressed),
+      Boolean(sampled.radioPressed),
+    );
+    this.updateHeadlight();
+    this.updateMinimap();
+
+    // Web Audio engine RPM & material-specific crash sound
+    const activeCrash = av ? av.crashImpulse : 0;
+    if (activeCrash > 0.35) {
+      const matType = Math.abs(activeFocusPos.x) < 14 && activeFocusPos.z < -20 ? 'stone' : 'metal';
+      this.sound.playCrash(activeCrash, matType);
+      this.gta.reportCrash(activeCrash);
+    }
+    this.sound.updateEngine(
+      this.mode === 'driving' ? engineProfileFor(av) : null,
+      speedMps,
+      av ? av.isBoosting : false,
+      av ? av.physics.lateralSpeed : 0,
+      av ? av.physics.groundedFraction > 0.1 : false,
+    );
+
+    // Auto-align camera smoothly behind movement when not dragging mouse
+    this.autoAlignCamera(frameDt, speedMps);
+    this.updateCamera(frameDt);
+    this.updateShadowCenter();
+
+    // Auto-recover if the car ends up on its roof.
+    if (this.mode === 'driving' && av) {
+      if (av.isFlipped) {
+        this.flipTimer += frameDt;
+        if (this.flipTimer > 2.2) {
+          av.recover();
+          this.flipTimer = 0;
+        }
+      } else {
+        this.flipTimer = 0;
+      }
+    }
+
+    const worldPlayerPos = new THREE.Vector3();
+    this.player.group.getWorldPosition(worldPlayerPos);
+    this.mp.broadcastState({
+      name: this.playerName,
+      mode: this.mode,
+      px: worldPlayerPos.x,
+      py: worldPlayerPos.y,
+      pz: worldPlayerPos.z,
+      yaw: this.player.yaw,
+      speed: speedMps,
+      rx: av ? av.group.position.x : worldPlayerPos.x,
+      rz: av ? av.group.position.z : worldPlayerPos.z,
+      ryaw: av ? av.yaw : this.player.yaw,
+      rsteer: av ? av.steerAngle : 0,
+    });
+    this.mp.updateRemotes(frameDt);
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  /**
+   * Find the closest drivable vehicle by distance to the driver's door.
+   * Measuring to the door rather than the body centre means a long bus does
+   * not "win" just because its middle is near you.
+   */
+  private findNearestVehicle(): { vehicle: Vehicle; dist: number } | null {
+    let best: Vehicle | null = null;
+    let bestDist = Infinity;
+    const from = this.player.group.position;
+    for (const v of this.vehicles) {
+      const door = v.getExitPosition(1);
+      const dist = Math.hypot(from.x - door.x, from.z - door.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = v;
+      }
+    }
+    return best ? { vehicle: best, dist: bestDist } : null;
+  }
+
+  /** Test every vehicle footprint against the crowd and pay the momentum cost. */
+  private resolvePedestrianHits(): void {
+    const probes: VehicleProbe[] = this.vehicles.map((v) => ({
+      pos: v.group.position,
+      yaw: v.yaw,
+      halfWidth: v.halfWidth,
+      halfLength: v.halfLength,
+      speed: v.speed,
+      mass: v.mass,
+      speedLoss: 0,
+    }));
+
+    const vehicleCount = probes.length;
+    for (const ai of this.aiTraffic) {
+      probes.push({
+        pos: ai.mesh.group.position,
+        yaw: ai.mesh.yaw,
+        halfWidth: 0.7,
+        halfLength: 1.15,
+        speed: ai.speed,
+        mass: 380,
+        speedLoss: 0,
+      });
+    }
+
+    const hits = this.crowd.checkVehicleHits(probes);
+    if (hits === 0) return;
+
+    // The first `vehicleCount` probes map 1:1 onto the real vehicles.
+    for (let i = 0; i < vehicleCount; i++) {
+      if (probes[i].speedLoss > 0) {
+        this.vehicles[i].loseSpeed(probes[i].speedLoss);
+      }
+    }
+    this.sound.playCrash(0.75, 'soft');
+    this.gta.triggerBloodFlash('PEDESTRIAN IMPACT!');
+    this.gta.reportCrash(0.9 * hits);
+  }
+
+  private teleportTo(spot: TeleportSpot): void {
+    if (this.mode === 'driving') {
+      const av = this.activeVehicle;
+      if (av) {
+        av.teleport(spot.x, spot.y + 0.6, spot.z, 0);
+        return;
+      }
+    }
+    this.player.teleport(spot.x, spot.y, spot.z);
+  }
+
+  private autoAlignCamera(dt: number, speedMps: number): void {
+    if (this.input.isDragging) return;
+    const av = this.activeVehicle;
+    if (this.mode === 'driving' && av && (speedMps > 0.5 || this.cameraViewIndex === 2)) {
+      const desiredCamYaw = av.yaw + Math.PI;
+      let diff = desiredCamYaw - this.input.cameraYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const alignRate = this.cameraViewIndex === 2 ? 12.0 : 3.4;
+      this.input.cameraYaw += diff * Math.min(1, dt * alignRate);
+    }
+  }
+
+  private beginEnter(vehicle: Vehicle): void {
+    this.activeIndex = this.vehicles.indexOf(vehicle);
+    this.transitionVehicle = vehicle;
+    this.player.transitionMode = 'entering';
+    this.player.transitionProgress = 0;
+    this.player.speed = 0;
+    this.player.velocityY = 0;
+
+    // Get in on whichever side is closer to where the player is standing.
+    const p = this.player.group.position;
+    const rightDoor = vehicle.getExitPosition(1);
+    const leftDoor = vehicle.getExitPosition(-1);
+    const useRight =
+      Math.hypot(p.x - rightDoor.x, p.z - rightDoor.z) <=
+      Math.hypot(p.x - leftDoor.x, p.z - leftDoor.z);
+    this.transitionDoorSide = useRight ? 1 : -1;
+
+    this.transitionDoorPos.copy(useRight ? rightDoor : leftDoor);
+    this.transitionStartPos.copy(p);
+    this.transitionStartYaw = this.player.yaw;
+    vehicle.getSeatWorldPosition(this.transitionSeatPos);
+    this.transitionEndYaw = vehicle.yaw;
+
+    vehicle.setDoor(true, this.transitionDoorSide);
+    this.doorClosed = false;
+  }
+
+  private beginExit(): void {
+    const vehicle = this.activeVehicle;
+    if (!vehicle) return;
+
+    vehicle.stopImmediate();
+
+    // Detach from the seat, keeping the character where it visually is.
+    const seatWorld = vehicle.getSeatWorldPosition(new THREE.Vector3());
+    this.scene.attach(this.player.group);
+    this.player.group.position.copy(seatWorld);
+    this.player.group.scale.setScalar(this.currentGiantScale);
+    this.player.isSeated = false;
+
+    this.mode = 'foot';
+    this.player.transitionMode = 'exiting';
+    this.player.transitionProgress = 0;
+
+    this.transitionVehicle = vehicle;
+    this.transitionStartPos.copy(seatWorld);
+    this.transitionDoorPos.copy(vehicle.getExitPosition(this.transitionDoorSide));
+    this.transitionStartYaw = this.player.yaw;
+    this.transitionEndYaw = vehicle.yaw;
+
+    vehicle.setDoor(true, this.transitionDoorSide);
+    this.doorClosed = false;
+  }
+
+  /**
+   * Walk the character to the door, swing it open, climb in, swing it shut.
+   * The door timing is tied to the movement so the two read as one action.
+   */
+  private updateVehicleTransition(dt: number): void {
+    if (this.player.transitionMode === 'none' || !this.transitionVehicle) return;
+
+    const vehicle = this.transitionVehicle;
+    const duration = 1.15;
+    this.player.transitionProgress = Math.min(1, this.player.transitionProgress + dt / duration);
+    const t = this.player.transitionProgress;
+
+    if (this.player.transitionMode === 'entering') {
+      // Keep the targets live in case the car is still rolling.
+      vehicle.getSeatWorldPosition(this.transitionSeatPos);
+      this.transitionDoorPos.copy(vehicle.getExitPosition(this.transitionDoorSide));
+      this.transitionEndYaw = vehicle.yaw;
+
+      const walkEnd = 0.4;
+      if (t < walkEnd) {
+        const p = THREE.MathUtils.smoothstep(t / walkEnd, 0, 1);
+        this.player.group.position.lerpVectors(this.transitionStartPos, this.transitionDoorPos, p);
+      } else {
+        const p = THREE.MathUtils.smoothstep((t - walkEnd) / (1 - walkEnd), 0, 1);
+        this.player.group.position.lerpVectors(this.transitionDoorPos, this.transitionSeatPos, p);
+        this.player.group.position.y += Math.sin(p * Math.PI) * 0.12;
+      }
+
+      // Shut the door behind you in the last quarter of the climb-in.
+      if (t > 0.82 && !this.doorClosed) {
+        vehicle.setDoor(false);
+        this.doorClosed = true;
+      }
+    } else {
+      // Exiting: open the door, swing out to the ground, then shut it.
+      this.transitionDoorPos.copy(vehicle.getExitPosition(this.transitionDoorSide));
+      const slideStart = 0.18;
+      if (t < slideStart) {
+        // Hold at the seat while the door swings.
+        this.player.group.position.copy(this.transitionStartPos);
+      } else {
+        const p = THREE.MathUtils.smoothstep((t - slideStart) / (1 - slideStart), 0, 1);
+        this.player.group.position.lerpVectors(this.transitionStartPos, this.transitionDoorPos, p);
+        this.player.group.position.y += Math.sin(p * Math.PI) * 0.12;
+      }
+      if (t > 0.6 && !this.doorClosed) {
+        vehicle.setDoor(false);
+        this.doorClosed = true;
+      }
+    }
+
+    const smoothT = THREE.MathUtils.smoothstep(t, 0, 1);
+    let yawDiff = this.transitionEndYaw - this.transitionStartYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.player.yaw = this.transitionStartYaw + yawDiff * smoothT;
+    this.player.group.rotation.set(0, this.player.yaw, 0);
+
+    if (t >= 1) {
+      if (this.player.transitionMode === 'entering') {
+        this.mode = 'driving';
+        this.player.isSeated = true;
+        vehicle.seatAnchor.add(this.player.group);
+        this.player.group.position.set(0, 0, 0);
+        this.player.group.rotation.set(0, 0, 0);
+        // Full scale: the seated pose fits because the joints bend, not
+        // because the character has been shrunk.
+        this.player.group.scale.setScalar(1);
+      } else {
+        this.activeIndex = -1;
+        this.player.group.scale.setScalar(this.currentGiantScale);
+        this.player.teleport(this.transitionDoorPos.x, 0.1, this.transitionDoorPos.z);
+        this.player.yaw = this.transitionEndYaw;
+        this.player.group.rotation.y = this.player.yaw;
+      }
+      this.player.transitionMode = 'none';
+      this.player.transitionProgress = 0;
+      this.transitionVehicle = null;
+    }
+  }
+
+  private updateGiantPower(dt: number, focusPos: THREE.Vector3): void {
+    const tNow = performance.now() * 0.002;
+    for (const orb of this.giantOrbs) {
+      if (orb.cooldown > 0) {
+        orb.cooldown = Math.max(0, orb.cooldown - dt);
+        orb.mesh.visible = orb.cooldown === 0;
+        continue;
+      }
+      orb.mesh.rotation.y += dt * 2.2;
+      orb.mesh.position.y = orb.basePos.y + Math.sin(tNow + orb.basePos.x) * 0.28;
+      if (focusPos.distanceTo(orb.mesh.position) < 2.5 * Math.max(1, this.currentGiantScale * 0.25)) {
+        orb.cooldown = 15;
+        orb.mesh.visible = false;
+        this.giantTimer = 25;
+      }
+    }
+
+    if (this.giantTimer > 0) {
+      this.giantTimer = Math.max(0, this.giantTimer - dt);
+    }
+    const isGiant = this.giantTimer > 0;
+    this.gta.setGiantActive(isGiant, this.giantTimer);
+
+    const targetFootScale = isGiant ? 24.0 : 1.0;
+    const targetVehScale = isGiant ? 6.5 : 1.0;
+    this.currentGiantScale = THREE.MathUtils.lerp(
+      this.currentGiantScale,
+      this.mode === 'driving' ? targetVehScale : targetFootScale,
+      1 - Math.exp(-5 * dt),
+    );
+
+    if (this.mode === 'foot' && this.player.transitionMode === 'none') {
+      this.player.group.scale.setScalar(this.currentGiantScale);
+    }
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const isActive = this.mode === 'driving' && i === this.activeIndex;
+      this.vehicles[i].setGiantScale(isActive ? this.currentGiantScale : 1);
+    }
+  }
+
+  private updateCrosshair(dt: number): void {
+    if (!this.crosshairEl) return;
+
+    const isDriving = this.mode !== 'foot';
+    this.crosshairEl.classList.toggle('driving', isDriving);
+    this.crosshairEl.classList.toggle('sprinting', !isDriving && this.player.isSprinting);
+
+    let dYaw = this.input.cameraYaw - this.prevCamYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const dPitch = this.input.cameraPitch - this.prevCamPitch;
+    this.prevCamYaw = this.input.cameraYaw;
+    this.prevCamPitch = this.input.cameraPitch;
+
+    const targetVisionX = THREE.MathUtils.clamp(-dYaw * 950, -34, 34);
+    const targetVisionY = THREE.MathUtils.clamp(dPitch * 950, -24, 24);
+    this.visionOffsetX = THREE.MathUtils.lerp(this.visionOffsetX, targetVisionX, Math.min(1, dt * 10));
+    this.visionOffsetY = THREE.MathUtils.lerp(this.visionOffsetY, targetVisionY, Math.min(1, dt * 10));
+
+    let targetGap = 7;
+    let bobX = 0;
+    let bobY = 0;
+
+    if (!isDriving) {
+      if (!this.player.isGrounded) {
+        targetGap = 24;
+      } else if (this.player.isSprinting) {
+        targetGap = 20;
+        bobX = Math.cos(this.player.gaitPhase) * 4.5;
+        bobY = Math.abs(Math.sin(this.player.gaitPhase)) * 5.0;
+      } else if (this.player.speed > 0.3) {
+        targetGap = 12;
+        bobX = Math.cos(this.player.gaitPhase) * 2.2;
+        bobY = Math.abs(Math.sin(this.player.gaitPhase)) * 2.5;
+      }
+    }
+
+    this.crosshairGap = THREE.MathUtils.lerp(this.crosshairGap, targetGap, Math.min(1, dt * 14));
+    this.crosshairEl.style.setProperty('--ch-gap', `${this.crosshairGap.toFixed(1)}px`);
+    this.crosshairEl.style.setProperty('--ch-bob-x', `${(bobX + this.visionOffsetX).toFixed(1)}px`);
+    this.crosshairEl.style.setProperty('--ch-bob-y', `${(bobY + this.visionOffsetY).toFixed(1)}px`);
+  }
+
+  private updateCamera(dt: number): void {
+    const target = new THREE.Vector3();
+    const giantMult = Math.max(1, this.currentGiantScale);
+    const av = this.activeVehicle;
+
+    if (this.mode === 'driving' && av) {
+      const half = av.definition.spec.half;
+      const heightOffset = (half[1] + 0.7) * giantMult;
+      target.copy(av.group.position).add(new THREE.Vector3(0, heightOffset, 0));
+
+      // View 2: Hood / First-Person Forward Cam
+      if (this.cameraViewIndex === 2) {
+        const fwd = new THREE.Vector3(Math.sin(av.yaw), 0, Math.cos(av.yaw));
+        const hoodY = (half[1] + 0.35) * giantMult;
+        const hoodFwd = half[2] * 0.35 * giantMult;
+        const camPos = av.group.position
+          .clone()
+          .add(new THREE.Vector3(0, hoodY, 0))
+          .addScaledVector(fwd, hoodFwd);
+        const lookAtPos = camPos
+          .clone()
+          .addScaledVector(fwd, 18 * giantMult)
+          .add(new THREE.Vector3(0, -0.4 * giantMult, 0));
+        this.camera.position.lerp(camPos, 1 - Math.exp(-28 * dt));
+        this.camera.lookAt(lookAtPos);
+        return;
+      }
+    } else {
+      target.copy(this.player.group.position).add(new THREE.Vector3(0, 1.5 * giantMult, 0));
+    }
+
+    const speedFovBoost =
+      this.mode === 'driving' && av
+        ? THREE.MathUtils.clamp(Math.abs(av.speed) / 40, 0, 1) * 9 + (av.isBoosting ? 5 : 0)
+        : 0;
+    const desiredFov = (this.mode === 'foot' && this.player.isSprinting ? 65 : 58) + speedFovBoost;
+    if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, 1 - Math.exp(-8 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+
+    // View distances scale with the vehicle so the bus is not seen from
+    // hatchback range.
+    const halfLong = this.mode === 'driving' && av ? av.definition.spec.half[2] : 1.4;
+    let viewDistOffset = halfLong * 1.15;
+    let effectivePitch = this.input.cameraPitch;
+    if (this.cameraViewIndex === 1) {
+      viewDistOffset -= 2.6;
+      effectivePitch = Math.max(0.12, this.input.cameraPitch - 0.1);
+    } else if (this.cameraViewIndex === 3) {
+      viewDistOffset += 6.0;
+      effectivePitch = 0.85;
+    }
+
+    const baseDist =
+      this.mode === 'driving'
+        ? Math.max(4.0, (this.input.cameraDistance + viewDistOffset) * giantMult)
+        : Math.max(
+            3.5,
+            (this.input.cameraDistance + (this.cameraViewIndex === 1 ? -2.2 : this.cameraViewIndex === 3 ? 4.5 : 0)) *
+              giantMult,
+          );
+    const horiz = Math.cos(effectivePitch);
+    const vert = Math.sin(effectivePitch);
+
+    const dir = new THREE.Vector3(
+      Math.sin(this.input.cameraYaw) * horiz,
+      vert,
+      Math.cos(this.input.cameraYaw) * horiz,
+    ).normalize();
+
+    const exclude =
+      this.mode === 'driving' && av ? av.physics.collider : this.player.collider ?? undefined;
+    const hitDist = this.physics.castCameraRay(
+      target.x,
+      target.y,
+      target.z,
+      dir.x,
+      dir.y,
+      dir.z,
+      baseDist,
+      exclude,
+    );
+    const targetDist = hitDist !== null ? Math.max(1.4, hitDist - 0.35) : baseDist;
+    this.smoothedCamDist = THREE.MathUtils.lerp(this.smoothedCamDist, targetDist, 1 - Math.exp(-16 * dt));
+
+    const desiredPos = target.clone().addScaledVector(dir, this.smoothedCamDist);
+    if (this.mode === 'driving' && av && av.crashImpulse > 0.05) {
+      const shake = av.crashImpulse * 0.28;
+      desiredPos.x += (Math.random() - 0.5) * shake;
+      desiredPos.y += (Math.random() - 0.5) * shake * 0.7;
+    }
+
+    this.camera.position.lerp(desiredPos, 1 - Math.exp(-26 * dt));
+    this.camera.lookAt(target);
+  }
+
+  private updateShadowCenter(): void {
+    const av = this.activeVehicle;
+    const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    const texel = (26 * 2) / 2048;
+    const sx = Math.round(focus.x / texel) * texel;
+    const sz = Math.round(focus.z / texel) * texel;
+    this.sunLight.target.position.set(sx, 0, sz);
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.sunDirection, 100);
+  }
+
+  private onResize = (): void => {
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  };
+
+  private applyTimeOfDay(): void {
+    const skyUniforms = this.sky.material.uniforms;
+    const isNight = this.timeOfDayIndex === 3;
+    const isSunset = this.timeOfDayIndex === 2;
+    this.world.setNightMode(isNight || isSunset);
+
+    if (this.timeOfDayIndex === 0) {
+      // Morning East (+X): shadows stretch West
+      const phi = THREE.MathUtils.degToRad(90 - 28);
+      this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(90));
+      skyUniforms['sunPosition'].value.copy(this.sunDirection);
+      skyUniforms['turbidity'].value = 6.0;
+      skyUniforms['rayleigh'].value = 1.7;
+      this.sunLight.color.setHex(0xfff2d6);
+      this.sunLight.intensity = 2.35;
+      this.hemiLight.intensity = 0.65;
+      this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0036);
+      this.renderer.toneMappingExposure = 0.96;
+      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xfff5cc);
+      this.sunMesh.visible = true;
+    } else if (this.timeOfDayIndex === 1) {
+      // Noon South (+Z): crisp overhead South-side shadows pointing North
+      const phi = THREE.MathUtils.degToRad(90 - 56);
+      this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(180));
+      skyUniforms['sunPosition'].value.copy(this.sunDirection);
+      skyUniforms['turbidity'].value = 5.2;
+      skyUniforms['rayleigh'].value = 1.4;
+      this.sunLight.color.setHex(0xffffff);
+      this.sunLight.intensity = 2.55;
+      this.hemiLight.intensity = 0.72;
+      this.scene.fog = new THREE.FogExp2(0xd6e8f2, 0.0032);
+      this.renderer.toneMappingExposure = 1.0;
+      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+      this.sunMesh.visible = true;
+    } else if (this.timeOfDayIndex === 2) {
+      // Golden Sunset West (-X): long shadows pointing East
+      const phi = THREE.MathUtils.degToRad(90 - 10);
+      this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(270));
+      skyUniforms['sunPosition'].value.copy(this.sunDirection);
+      skyUniforms['turbidity'].value = 10.5;
+      skyUniforms['rayleigh'].value = 3.2;
+      this.sunLight.color.setHex(0xff9b54);
+      this.sunLight.intensity = 1.5;
+      this.hemiLight.intensity = 0.45;
+      this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0044);
+      this.renderer.toneMappingExposure = 0.92;
+      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xff8c3a);
+      this.sunMesh.visible = true;
+    } else {
+      // Night North (-Z): cool moonlight shadows pointing South
+      const phi = THREE.MathUtils.degToRad(90 - 24);
+      this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(0));
+      skyUniforms['sunPosition'].value.set(0, -0.2, -1);
+      this.sunLight.color.setHex(0x6e94c8);
+      this.sunLight.intensity = 0.36;
+      this.hemiLight.intensity = 0.24;
+      this.scene.fog = new THREE.FogExp2(0x0b1322, 0.006);
+      this.renderer.toneMappingExposure = 0.8;
+      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xdbeafe);
+      this.sunMesh.visible = true;
+    }
+    this.sunMesh.position.copy(this.sunDirection).multiplyScalar(230);
+  }
+
+  private updateHeadlight(): void {
+    const av = this.activeVehicle;
+    if (this.mode !== 'driving' || !av) {
+      this.headlightL.intensity = 0;
+      this.headlightR.intensity = 0;
+      this.headConeL.visible = false;
+      this.headConeR.visible = false;
+      return;
+    }
+
+    const half = av.definition.spec.half;
+    const fwd = new THREE.Vector3(Math.sin(av.yaw), 0, Math.cos(av.yaw));
+    const right = new THREE.Vector3(Math.cos(av.yaw), 0, -Math.sin(av.yaw));
+    const frontOffset = half[2] * 0.96;
+    const sideOffset = half[0] * 0.64;
+    const height = av.definition.id === 'bus' ? 1.05 : half[1] * 0.68;
+
+    const isLowLight = this.timeOfDayIndex >= 2;
+    const spotPower = isLowLight ? 190 : 48;
+    const coneOpacity = isLowLight ? 0.2 : 0.06;
+    (this.headConeL.material as THREE.MeshBasicMaterial).opacity = coneOpacity;
+
+    for (const [spot, cone, side] of [
+      [this.headlightL, this.headConeL, -1],
+      [this.headlightR, this.headConeR, 1],
+    ] as const) {
+      spot.position
+        .copy(av.group.position)
+        .add(new THREE.Vector3(0, height, 0))
+        .addScaledVector(fwd, frontOffset)
+        .addScaledVector(right, side * sideOffset);
+      spot.target.position
+        .copy(spot.position)
+        .addScaledVector(fwd, 28)
+        .add(new THREE.Vector3(0, -1.6, 0));
+      spot.intensity = spotPower;
+
+      cone.position.copy(spot.position);
+      cone.lookAt(spot.target.position);
+      cone.visible = true;
+    }
+  }
+
+  private updateAITraffic(dt: number): void {
+    // Perimeter rectangle: (-82,-104) -> (82,-104) -> (82,96) -> (-82,96)
+    const perimeter = 2 * (164 + 200);
+    for (const ai of this.aiTraffic) {
+      ai.progress = (ai.progress + (ai.speed * dt) / perimeter) % 1;
+      const d = ai.progress * perimeter;
+      let x = -82;
+      let z = -104;
+      let yaw = Math.PI / 2;
+      if (d < 164) {
+        x = -82 + d;
+        z = -104;
+        yaw = Math.PI / 2;
+      } else if (d < 364) {
+        x = 82;
+        z = -104 + (d - 164);
+        yaw = 0;
+      } else if (d < 528) {
+        x = 82 - (d - 364);
+        z = 96;
+        yaw = -Math.PI / 2;
+      } else {
+        x = -82;
+        z = 96 - (d - 528);
+        yaw = Math.PI;
+      }
+      ai.mesh.group.position.set(x, 0, z);
+      ai.mesh.group.rotation.y = yaw;
+      ai.mesh.yaw = yaw;
+      ai.mesh.speed = ai.speed;
+      ai.mesh.applyVisualWheels(dt);
+    }
+  }
+
+  private updateMinimap(): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+
+    const size = 144;
+    const scale = size / 240;
+    const toMap = (wx: number, wz: number): [number, number] => [
+      size / 2 + wx * scale,
+      size / 2 + wz * scale,
+    ];
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#0d1522';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 7;
+    const [r1x1, r1y1] = toMap(-115, 14);
+    const [r1x2, r1y2] = toMap(115, 14);
+    ctx.beginPath();
+    ctx.moveTo(r1x1, r1y1);
+    ctx.lineTo(r1x2, r1y2);
+    ctx.stroke();
+
+    const [r2x1, r2y1] = toMap(0, 10);
+    const [r2x2, r2y2] = toMap(0, 118);
+    ctx.beginPath();
+    ctx.moveTo(r2x1, r2y1);
+    ctx.lineTo(r2x2, r2y2);
+    ctx.stroke();
+
+    ctx.lineWidth = 5;
+    const [lx1, ly1] = toMap(-82, -104);
+    const [lx2, ly2] = toMap(82, 96);
+    ctx.strokeRect(lx1, ly1, lx2 - lx1, ly2 - ly1);
+
+    const [tx, ty] = toMap(0, -64);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(tx - 6, ty - 6, 12, 12);
+
+    const drawDot = (wx: number, wz: number, color: string, r: number) => {
+      const [mx, my] = toMap(wx, wz);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      const isActive = i === this.activeIndex;
+      drawDot(
+        v.group.position.x,
+        v.group.position.z,
+        isActive ? '#22c55e' : '#ff6a00',
+        isActive ? 4 : 3,
+      );
+    }
+    for (const ai of this.aiTraffic) {
+      drawDot(ai.mesh.group.position.x, ai.mesh.group.position.z, '#facc15', 2.4);
+    }
+
+    const av = this.activeVehicle;
+    const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    const [px, py] = toMap(focus.x, focus.z);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  public async dispose(): Promise<void> {
+    this.disposed = true;
+    cancelAnimationFrame(this.animFrameId);
+    window.removeEventListener('resize', this.onResize);
+    this.input.dispose();
+    this.sound.dispose();
+    this.gta.dispose();
+    await this.mp.disconnect();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

@@ -1,0 +1,41 @@
+export type PlayerMode = 'foot' | 'driving';
+
+export interface ColliderBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  maxY?: number;
+}
+
+export interface PlayerNetState {
+  id: string;
+  name: string;
+  mode: PlayerMode;
+  px: number;
+  py: number;
+  pz: number;
+  yaw: number;
+  speed: number;
+  rx: number;
+  rz: number;
+  ryaw: number;
+  rsteer: number;
+  timestamp: number;
+}
+
+export interface InputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  sprint: boolean;
+  jump: boolean;
+  interactPressed: boolean;
+  cameraSwitchPressed?: boolean;
+  hornPressed?: boolean;
+  timeTogglePressed?: boolean;
+  radioPressed?: boolean;
+  giantTogglePressed?: boolean;
+  weatherTogglePressed?: boolean;
+}

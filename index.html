@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Mini India 3D — Multiplayer</title>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <!-- Lobby Overlay -->
+    <div id="lobby-overlay" class="overlay">
+      <div class="lobby-card">
+        <div class="brand-row">
+          <span class="badge">MINI INDIA 3D</span>
+          <span class="version-tag">RAPIER PHYSICS • 5P</span>
+        </div>
+        <h1>Street &amp; Monument</h1>
+        <p class="subtitle">
+          Walk the plaza, climb the sandstone steps, and drive your auto-rickshaw in real-time multiplayer.
+        </p>
+
+        <form id="join-form">
+          <div class="field">
+            <label for="player-name">Player Name</label>
+            <input id="player-name" type="text" maxlength="16" placeholder="e.g. Aarav" required />
+          </div>
+
+          <div class="field">
+            <label for="room-code">Room Code</label>
+            <input id="room-code" type="text" maxlength="20" value="india-1" required />
+          </div>
+
+          <div id="lobby-error" class="error-msg" hidden></div>
+
+          <button id="join-btn" type="submit">Enter World</button>
+        </form>
+
+        <div id="connection-hint" class="hint"></div>
+      </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" hidden>
+      <div class="hud-top-left">
+        <div class="pill"><span class="dot live"></span><span id="hud-net-status">Offline Solo</span></div>
+        <div class="pill">Room <strong id="hud-room">india-1</strong></div>
+        <div class="pill">Players <strong id="hud-players">1/5</strong></div>
+        <div class="pill">FPS <strong id="hud-fps">60</strong></div>
+      </div>
+
+      <div class="hud-top-right">
+        <button id="leave-btn" type="button" class="btn-secondary">Leave</button>
+        <canvas id="minimap" class="minimap" width="144" height="144"></canvas>
+      </div>
+
+      <div id="crosshair" class="crosshair" aria-hidden="true">
+        <span class="ch-dot"></span>
+        <span class="ch-tick ch-top"></span>
+        <span class="ch-tick ch-bottom"></span>
+        <span class="ch-tick ch-left"></span>
+        <span class="ch-tick ch-right"></span>
+        <span class="ch-sprint-tag">SPRINT</span>
+      </div>
+
+      <div id="interact-prompt" class="interact-prompt" hidden>
+        Press <kbd>E</kbd> to Drive Vehicle
+      </div>
+
+      <div class="hud-bottom-left">
+        <div class="controls-box">
+          <div class="ctrl-row"><span class="ctrl-label">Walk</span> <kbd>WASD</kbd> <kbd>Shift</kbd> Sprint <kbd>Space</kbd></div>
+          <div class="ctrl-row"><span class="ctrl-label">Drive</span> <kbd>W/S</kbd> <kbd>A/D</kbd> <kbd>Shift</kbd> Nitro <kbd>Space</kbd> Brake</div>
+          <div class="ctrl-row"><span class="ctrl-label">Action</span> <kbd>E</kbd> Enter/Exit • <kbd>C</kbd> View • <kbd>G</kbd> Giant • <kbd>R</kbd> Radio • <kbd>T</kbd> Time</div>
+        </div>
+      </div>
+
+      <div class="hud-bottom-right">
+        <div class="speedo-card">
+          <svg class="speed-gauge" viewBox="0 0 100 60">
+            <path class="gauge-bg" d="M 10 52 A 40 40 0 0 1 90 52" />
+            <path id="speed-arc" class="gauge-fill" d="M 10 52 A 40 40 0 0 1 90 52" />
+          </svg>
+          <div class="speed-readout">
+            <span id="hud-speed">0</span>
+            <small>KM/H</small>
+          </div>
+          <div id="hud-mode" class="mode-label">ON FOOT</div>
+        </div>
+      </div>
+
+      <!-- Mobile Touch Controls -->
+      <div id="mobile-controls" class="mobile-controls" hidden>
+        <div class="dpad">
+          <button type="button" data-key="KeyW" class="touch-btn up">▲</button>
+          <button type="button" data-key="KeyA" class="touch-btn left">◀</button>
+          <button type="button" data-key="KeyS" class="touch-btn down">▼</button>
+          <button type="button" data-key="KeyD" class="touch-btn right">▶</button>
+        </div>
+        <div class="action-pad">
+          <button type="button" id="touch-interact" class="touch-btn action">E</button>
+          <button type="button" data-key="Space" class="touch-btn action">JUMP / BRK</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

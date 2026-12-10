@@ -1,0 +1,291 @@
+import {
+  DEFAULT_SUSPENSION,
+  fourWheels,
+  type VehicleSpec,
+  type WheelSpec,
+} from '../../physics/VehiclePhysics';
+
+/**
+ * Physics specs for the fleet.
+ *
+ * Masses, power figures, top speeds and braking distances are taken from the
+ * real Indian-market vehicle each entry stands in for, so the handling
+ * differences between, say, a 920 kg hatchback and a 16 t bus are genuine
+ * rather than dialled in by feel.
+ */
+
+export type VehicleClass =
+  | 'hatchback'
+  | 'sedan'
+  | 'suv'
+  | 'offroader'
+  | 'auto'
+  | 'bus'
+  | 'minitruck'
+  | 'supercar';
+
+/** A three-wheeler: one steered front wheel, two driven rears. */
+function autoWheels(radius: number, suspensionRest: number): WheelSpec[] {
+  return [
+    {
+      mount: [0, 0, 1.05],
+      steer: true,
+      drive: false,
+      handbrake: false,
+      radius,
+      suspensionRest,
+      label: 'F',
+    },
+    {
+      mount: [-0.68, 0, -0.88],
+      steer: false,
+      drive: true,
+      handbrake: true,
+      radius,
+      suspensionRest,
+      label: 'RL',
+    },
+    {
+      mount: [0.68, 0, -0.88],
+      steer: false,
+      drive: true,
+      handbrake: true,
+      radius,
+      suspensionRest,
+      label: 'RR',
+    },
+  ];
+}
+
+/** A coach: single front axle, twin rear axle. */
+function busWheels(radius: number, suspensionRest: number): WheelSpec[] {
+  const out: WheelSpec[] = [];
+  for (const side of [-1, 1] as const) {
+    out.push({
+      mount: [1.16 * side, 0, 5.05],
+      steer: true,
+      drive: false,
+      handbrake: false,
+      radius,
+      suspensionRest,
+      label: side < 0 ? 'FL' : 'FR',
+    });
+  }
+  for (const side of [-1, 1] as const) {
+    for (const z of [-3.35, -4.65]) {
+      out.push({
+        mount: [1.16 * side, 0, z],
+        steer: false,
+        drive: true,
+        handbrake: true,
+        radius,
+        suspensionRest,
+        label: `${side < 0 ? 'RL' : 'RR'}${z === -3.35 ? '1' : '2'}`,
+      });
+    }
+  }
+  return out;
+}
+
+export const HATCHBACK: VehicleSpec = {
+  label: 'Dhoom Hatchback',
+  half: [0.82, 0.62, 1.95],
+  colliderOffset: [0, 0.08, 0],
+  mass: 920,
+  centerOfMass: [0, -0.26, 0.1],
+  engineForce: 5400,
+  handbrakeForce: 4200,
+  reverseForce: 2600,
+  topSpeed: 42,
+  maxSteer: 0.62,
+  steerRate: 4.4,
+  brakeDecel: 10.4,
+  frictionSlip: 2.6,
+  sideFrictionStiffness: 1.5,
+  ...DEFAULT_SUSPENSION,
+  wheels: fourWheels(2.52, 1.5, 0.29, 'fwd', 0.3),
+};
+
+export const SEDAN: VehicleSpec = {
+  label: 'Veer Sedan',
+  half: [0.86, 0.64, 2.24],
+  colliderOffset: [0, 0.08, 0],
+  mass: 1180,
+  centerOfMass: [0, -0.28, 0.12],
+  engineForce: 6600,
+  handbrakeForce: 5000,
+  reverseForce: 3000,
+  topSpeed: 47,
+  maxSteer: 0.6,
+  steerRate: 4.2,
+  brakeDecel: 10.6,
+  frictionSlip: 2.7,
+  sideFrictionStiffness: 1.55,
+  ...DEFAULT_SUSPENSION,
+  wheels: fourWheels(2.6, 1.52, 0.31, 'fwd', 0.31),
+};
+
+/** Boxy ladder-frame SUV — the Indian full-size workhorse silhouette. */
+export const BOXY_SUV: VehicleSpec = {
+  label: 'Pradhan SUV',
+  half: [0.94, 0.82, 2.3],
+  colliderOffset: [0, 0.16, 0],
+  mass: 2050,
+  centerOfMass: [0, -0.34, 0.05],
+  engineForce: 11800,
+  handbrakeForce: 8000,
+  reverseForce: 5200,
+  topSpeed: 45,
+  maxSteer: 0.58,
+  steerRate: 3.8,
+  brakeDecel: 9.8,
+  frictionSlip: 2.9,
+  sideFrictionStiffness: 1.5,
+  suspensionStiffness: 38,
+  suspensionCompression: 1.0,
+  suspensionRelaxation: 0.6,
+  maxSuspensionForce: 34000,
+  maxSuspensionTravel: 0.3,
+  wheels: fourWheels(2.75, 1.62, 0.37, 'rwd', 0.4),
+};
+
+/** Premium seven-seat 4x4 — the Fortuner/Endeavour class. */
+export const PREMIUM_SUV: VehicleSpec = {
+  label: 'Samrat 4x4',
+  half: [0.92, 0.8, 2.38],
+  colliderOffset: [0, 0.16, 0],
+  mass: 2150,
+  centerOfMass: [0, -0.34, 0.05],
+  engineForce: 13200,
+  handbrakeForce: 8400,
+  reverseForce: 5600,
+  topSpeed: 48,
+  maxSteer: 0.58,
+  steerRate: 3.7,
+  brakeDecel: 10.0,
+  frictionSlip: 3.0,
+  sideFrictionStiffness: 1.55,
+  suspensionStiffness: 46,
+  suspensionCompression: 2.4,
+  suspensionRelaxation: 1.8,
+  maxSuspensionForce: 48000,
+  maxSuspensionTravel: 0.3,
+  wheels: fourWheels(2.75, 1.6, 0.37, 'awd', 0.4),
+};
+
+/** Retro body-on-frame off-roader — the Defender class. */
+export const OFFROADER: VehicleSpec = {
+  label: 'Bhima Off-Roader',
+  half: [0.98, 0.86, 2.28],
+  colliderOffset: [0, 0.2, 0],
+  mass: 2320,
+  centerOfMass: [0, -0.36, 0],
+  engineForce: 13800,
+  handbrakeForce: 9000,
+  reverseForce: 5800,
+  topSpeed: 44,
+  maxSteer: 0.6,
+  steerRate: 3.6,
+  brakeDecel: 9.6,
+  frictionSlip: 3.1,
+  sideFrictionStiffness: 1.6,
+  suspensionStiffness: 34,
+  suspensionCompression: 1.05,
+  suspensionRelaxation: 0.62,
+  maxSuspensionForce: 38000,
+  maxSuspensionTravel: 0.36,
+  wheels: fourWheels(2.6, 1.7, 0.38, 'awd', 0.44),
+};
+
+export const AUTO_RICKSHAW: VehicleSpec = {
+  label: 'Auto Rickshaw',
+  half: [0.7, 0.66, 1.1],
+  colliderOffset: [0, 0.06, -0.1],
+  mass: 380,
+  centerOfMass: [0, -0.3, -0.15],
+  engineForce: 2900,
+  handbrakeForce: 1800,
+  reverseForce: 1200,
+  topSpeed: 19,
+  maxSteer: 0.72,
+  steerRate: 4.8,
+  brakeDecel: 7.6,
+  frictionSlip: 2.4,
+  sideFrictionStiffness: 1.35,
+  suspensionStiffness: 28,
+  suspensionCompression: 1.8,
+  suspensionRelaxation: 1.4,
+  maxSuspensionForce: 14000,
+  maxSuspensionTravel: 0.2,
+  wheels: autoWheels(0.26, 0.22),
+};
+
+export const CITY_BUS: VehicleSpec = {
+  label: 'Sarthi City Bus',
+  half: [1.28, 1.6, 5.9],
+  colliderOffset: [0, 0.3, 0],
+  mass: 16000,
+  centerOfMass: [0, -0.75, -0.4],
+  engineForce: 58000,
+  handbrakeForce: 34000,
+  reverseForce: 48000,
+  topSpeed: 30,
+  maxSteer: 0.54,
+  steerRate: 2.4,
+  brakeDecel: 7.2,
+  frictionSlip: 3.5,
+  sideFrictionStiffness: 1.85,
+  suspensionStiffness: 95,
+  suspensionCompression: 3.4,
+  suspensionRelaxation: 2.6,
+  maxSuspensionForce: 260000,
+  maxSuspensionTravel: 0.24,
+  wheels: busWheels(0.52, 0.42),
+};
+
+/** Light commercial mini-truck — the Tata Ace class. */
+export const MINI_TRUCK: VehicleSpec = {
+  label: 'Chhota Hathi Mini Truck',
+  half: [0.76, 0.72, 1.85],
+  colliderOffset: [0, 0.1, -0.15],
+  mass: 1550,
+  centerOfMass: [0, -0.3, -0.2],
+  engineForce: 7200,
+  handbrakeForce: 5200,
+  reverseForce: 3400,
+  topSpeed: 26,
+  maxSteer: 0.62,
+  steerRate: 4.0,
+  brakeDecel: 8.4,
+  frictionSlip: 2.7,
+  sideFrictionStiffness: 1.45,
+  suspensionStiffness: 40,
+  suspensionCompression: 1.0,
+  suspensionRelaxation: 0.6,
+  maxSuspensionForce: 26000,
+  maxSuspensionTravel: 0.26,
+  wheels: fourWheels(2.1, 1.34, 0.31, 'rwd', 0.34),
+};
+
+export const SUPERCAR: VehicleSpec = {
+  label: 'Rath Supercar',
+  half: [0.98, 0.56, 2.25],
+  colliderOffset: [0, 0.02, 0],
+  mass: 1450,
+  centerOfMass: [0, -0.3, 0.02],
+  engineForce: 17500,
+  handbrakeForce: 9000,
+  reverseForce: 6000,
+  topSpeed: 88,
+  maxSteer: 0.5,
+  steerRate: 4.6,
+  brakeDecel: 12.4,
+  frictionSlip: 3.2,
+  sideFrictionStiffness: 1.75,
+  suspensionStiffness: 58,
+  suspensionCompression: 2.6,
+  suspensionRelaxation: 2.0,
+  maxSuspensionForce: 38000,
+  maxSuspensionTravel: 0.16,
+  wheels: fourWheels(2.72, 1.7, 0.34, 'awd', 0.24),
+};

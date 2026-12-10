@@ -1,0 +1,157 @@
+import type { InputState } from '../types';
+
+export class InputManager {
+  public cameraYaw = 0;
+  public cameraPitch = 0.24;
+  public cameraDistance = 9.0;
+  public isDragging = false;
+
+  private keys = new Set<string>();
+  private interactQueued = false;
+  private cameraSwitchQueued = false;
+  private hornQueued = false;
+  private timeToggleQueued = false;
+  private radioQueued = false;
+  private giantToggleQueued = false;
+  private weatherToggleQueued = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private domElement: HTMLElement;
+
+  constructor(domElement: HTMLElement) {
+    this.domElement = domElement;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    this.domElement.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    this.domElement.addEventListener('wheel', this.onWheel, { passive: true });
+    this.setupMobileButtons();
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      return;
+    }
+    if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyF')) {
+      this.interactQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyC') {
+      this.cameraSwitchQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyH') {
+      this.hornQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyT') {
+      this.timeToggleQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyR') {
+      this.radioQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyG') {
+      this.giantToggleQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyK') {
+      this.weatherToggleQueued = true;
+    }
+    this.keys.add(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    this.isDragging = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.isDragging) return;
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+
+    this.cameraYaw -= dx * 0.0055;
+    this.cameraPitch = Math.max(0.12, Math.min(1.15, this.cameraPitch + dy * 0.0045));
+  };
+
+  private onPointerUp = (): void => {
+    this.isDragging = false;
+  };
+
+  private onWheel = (e: WheelEvent): void => {
+    this.cameraDistance = Math.max(4.5, Math.min(18, this.cameraDistance + e.deltaY * 0.008));
+  };
+
+  private setupMobileButtons(): void {
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const mobileControls = document.getElementById('mobile-controls');
+    if (isTouch && mobileControls) {
+      mobileControls.hidden = false;
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((btn) => {
+      const code = btn.dataset.key;
+      if (!code) return;
+      btn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        this.keys.add(code);
+      });
+      const release = () => this.keys.delete(code);
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('pointerleave', release);
+    });
+
+    const touchInteract = document.getElementById('touch-interact');
+    touchInteract?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.interactQueued = true;
+    });
+  }
+
+  public sample(): InputState {
+    const interactPressed = this.interactQueued;
+    this.interactQueued = false;
+    const cameraSwitchPressed = this.cameraSwitchQueued;
+    this.cameraSwitchQueued = false;
+    const hornPressed = this.hornQueued;
+    this.hornQueued = false;
+    const timeTogglePressed = this.timeToggleQueued;
+    this.timeToggleQueued = false;
+    const radioPressed = this.radioQueued;
+    this.radioQueued = false;
+    const giantTogglePressed = this.giantToggleQueued;
+    this.giantToggleQueued = false;
+    const weatherTogglePressed = this.weatherToggleQueued;
+    this.weatherToggleQueued = false;
+
+    return {
+      forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
+      backward: this.keys.has('KeyS') || this.keys.has('ArrowDown'),
+      left: this.keys.has('KeyA') || this.keys.has('ArrowLeft'),
+      right: this.keys.has('KeyD') || this.keys.has('ArrowRight'),
+      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      jump: this.keys.has('Space'),
+      interactPressed,
+      cameraSwitchPressed,
+      hornPressed,
+      timeTogglePressed,
+      radioPressed,
+      giantTogglePressed,
+      weatherTogglePressed,
+    };
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    this.domElement.removeEventListener('wheel', this.onWheel);
+  }
+}
