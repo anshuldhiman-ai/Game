@@ -22,46 +22,62 @@ const TELEPORT_SPOTS: TeleportSpot[] = [
   { label: 'Fuel Pump', x: 52, y: 1.5, z: 22 },
 ];
 
+// Live streams drawn from the open Radio Browser directory (radio-browser.info),
+// a community-run, CORS-friendly index built for third-party players. Only
+// HTTPS MP3/AAC icecast endpoints are listed: they play natively in an <audio>
+// element, so the game needs no HLS library and no mixed-content workaround.
+// Every entry below was verified live. If a station goes dark, the R key cycles
+// on, or open the radio panel and paste any stream URL you have the right to use.
 const DEFAULT_STATIONS: RadioStation[] = [
   {
-    name: 'BOMBAY MERI JAAN FM',
-    subtitle: 'INDIA FM • Mumbai Classic',
-    streamUrl: '/audio/yeh-hai-bombay-meri-jaan.mp3',
+    name: 'BOLLYWOOD CLASSICS',
+    subtitle: 'LIVE • Hindi Golden Era',
+    streamUrl: 'https://stream.zeno.fm/6n6ewddtad0uv',
   },
   {
-    name: 'DELHI 6 MASAKALI',
-    subtitle: 'INDIA FM • Old Delhi Vibes',
-    streamUrl: '/audio/delhi-masakali.mp3',
+    name: 'RETRO BOLLYWOOD 90s',
+    subtitle: 'LIVE • Nineties Hindi Hits',
+    streamUrl: 'https://stream-143.zeno.fm/fdgs82xkzhhvv',
   },
   {
-    name: 'LUCKNOW CHAUDHVIN',
-    subtitle: 'INDIA FM • Nawabi Classics',
-    streamUrl: '/audio/chaudhvin-ka-chand.mp3',
+    name: 'HINDI GOLD RADIO',
+    subtitle: 'LIVE • Hindi Gold',
+    streamUrl: 'https://azuracast.vibesounds.in:8010/radio.mp3',
   },
   {
-    name: 'BENGALURU BELAGEDDU',
-    subtitle: 'INDIA FM • Garden City FM',
-    streamUrl: '/audio/bangalore-belageddu.mp3',
+    name: 'BOLLYWOOD 2010s',
+    subtitle: 'LIVE • Modern Bollywood',
+    streamUrl: 'https://drive.uber.radio/uber/bollywood2010s/icecast.audio',
   },
   {
-    name: 'CHENNAI TITLI FM',
-    subtitle: 'INDIA FM • Marina Breeze',
-    streamUrl: '/audio/chennai-titli.mp3',
+    name: 'RADIO HUNGAMA',
+    subtitle: 'LIVE • Bollywood Dil Se',
+    streamUrl: 'https://stream.zeno.fm/143d7gty24zuv',
   },
   {
-    name: 'HYDERABAD ARZIYAN',
-    subtitle: 'INDIA FM • Charminar Nights',
-    streamUrl: '/audio/hyderabad-arziyan.mp3',
+    name: 'MOHAMMED RAFI RADIO',
+    subtitle: 'LIVE • Rafi Classics',
+    streamUrl: 'https://stream.zeno.fm/6yqvumgfxtzuv',
   },
   {
-    name: 'KOLKATA PIYU BOLE',
-    subtitle: 'INDIA FM • Howrah Melody',
-    streamUrl: '/audio/kolkata-piyu-bole.mp3',
+    name: 'KISHORE KUMAR RADIO',
+    subtitle: 'LIVE • Kishore Evergreen',
+    streamUrl: 'https://stream.zeno.fm/0ghtfp8ztm0uv',
   },
   {
-    name: 'AHMEDABAD DHOL FM',
-    subtitle: 'INDIA FM • Garba & Folk',
-    streamUrl: '/audio/ahmedabad-dhol.mp3',
+    name: 'GOLDY EVERGREEN',
+    subtitle: 'LIVE • Purane Geet',
+    streamUrl: 'https://stream.zeno.fm/n2fd0edh9k8uv',
+  },
+  {
+    name: 'RADIO RETRO BOLLYWOOD',
+    subtitle: 'LIVE • Retro Hindi',
+    streamUrl: 'https://stream.zeno.fm/v2zfmxef798uv',
+  },
+  {
+    name: '60s FOREVER',
+    subtitle: 'LIVE • Sixties Hindi',
+    streamUrl: 'https://stream.zeno.fm/btrks671ynhvv',
   },
   {
     name: 'SUBURBS OF GOA',
@@ -574,27 +590,50 @@ export class GtaSystems {
     this.liveIndiaFetched = true;
     try {
       const res = await fetch(
-        'https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN?limit=6&order=clickcount&reverse=true&hidebroken=true',
+        'https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN' +
+          '?limit=40&order=clickcount&reverse=true&hidebroken=true',
       );
       if (!res.ok) return;
-      const data = (await res.json()) as Array<{ name?: string; url_resolved?: string }>;
+      const data = (await res.json()) as Array<{
+        name?: string;
+        url_resolved?: string;
+        codec?: string;
+        bitrate?: number;
+      }>;
+
+      const seen = new Set(this.stations.map((s) => s.streamUrl));
       const liveIndian: RadioStation[] = [];
       for (const st of data) {
-        if (st.url_resolved && st.url_resolved.startsWith('https://')) {
-          liveIndian.push({
-            name: (st.name || 'INDIA LIVE FM').slice(0, 24).toUpperCase(),
-            subtitle: 'LIVE • India Radio Stream',
-            streamUrl: st.url_resolved,
-          });
-        }
-        if (liveIndian.length >= 3) break;
+        const url = st.url_resolved;
+        if (!url || !url.startsWith('https://')) continue;
+        // HLS (.m3u8) needs a JS demuxer; keep to icecast-style MP3/AAC that a
+        // plain <audio> element can play without extra dependencies.
+        if (/\.m3u8(\?|$)/i.test(url)) continue;
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const bitrate = st.bitrate ? ` ${st.bitrate}k` : '';
+        liveIndian.push({
+          name: (st.name || 'INDIA LIVE FM').trim().slice(0, 24).toUpperCase(),
+          subtitle: `LIVE • ${st.codec || 'STREAM'}${bitrate}`,
+          streamUrl: url,
+        });
+        if (liveIndian.length >= 12) break;
       }
-      if (liveIndian.length > 0) {
-        this.stations = [...liveIndian, ...DEFAULT_STATIONS];
-        this.radioIndex = this.stations.length - 1;
-      }
+      if (liveIndian.length === 0) return;
+
+      // Splice discoveries in just before the trailing "RADIO OFF" entry so OFF
+      // stays last, and leave the listener on whatever was already playing
+      // rather than resetting them to silence.
+      const offIndex = this.stations.length - 1;
+      const wasOff = this.radioIndex >= offIndex;
+      this.stations = [
+        ...this.stations.slice(0, offIndex),
+        ...liveIndian,
+        ...this.stations.slice(offIndex),
+      ];
+      this.radioIndex = wasOff ? this.stations.length - 1 : this.radioIndex;
     } catch {
-      // Keep SomaFM live stations
+      // Offline or rate-limited: the curated list above still works.
     }
   }
 
@@ -657,18 +696,22 @@ export class GtaSystems {
     this.stopRadioAudio();
     this.showRadioBanner(name, 'Connecting live stream...');
 
-    const audio = new Audio(url);
+    // No crossOrigin attribute on purpose: setting it would force a CORS
+    // preflight and break every icecast host that omits the headers. Plain
+    // <audio> playback is cross-origin-safe without it.
+    const audio = new Audio();
+    audio.preload = 'none';
     audio.volume = 0.5;
-    audio.loop = url.startsWith('/audio/');
     this.liveAudio = audio;
     audio.onplaying = () => {
       this.showRadioBanner(name, subtitle);
     };
     audio.onerror = () => {
-      this.showRadioBanner(name, 'Stream blocked — try Next or MP3/File');
+      this.showRadioBanner(name, 'Stream down — press R for next station');
     };
+    audio.src = url;
     void audio.play().catch(() => {
-      this.showRadioBanner(name, 'Tap Play or Next to allow audio');
+      this.showRadioBanner(name, 'Tap Next to allow audio');
     });
   }
 

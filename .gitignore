@@ -13,10 +13,6 @@ dist.zip
 # Scratch diagnostics
 .tmp-test/
 
-# Audio: commercial copyrighted recordings, kept out of the repo.
-# Tracks live on disk only; the game runs locally without them.
-public/audio/
-
 # Editor / OS
 .DS_Store
 Thumbs.db
