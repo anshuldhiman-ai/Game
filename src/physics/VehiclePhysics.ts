@@ -158,7 +158,19 @@ export class RapierVehicle {
   public groundedFraction = 0;
   /** Multiplier on engine force, used for nitro. 1 = stock. */
   public engineBoost = 1;
+  /** True while no wheel is touching anything. */
+  public airborne = false;
+  /** Seconds spent off the ground in the current jump. */
+  public airTime = 0;
+  /** Downward speed at the moment of touchdown, m/s. 0 when not landing. */
+  public landingSpeed = 0;
+  /** True for the single step on which a jump ends. */
+  public justLanded = false;
+  /** 0..1 severity of that landing, from `landingSpeed`. */
+  public landingImpact = 0;
 
+  /** Box inertia about the body axes, kg m^2. */
+  private readonly inertia: { x: number; y: number; z: number };
   private prevForwardSpeed = 0;
   private ackermannInner = 0;
   private readonly tmpQuat = new THREE.Quaternion();
@@ -197,6 +209,14 @@ export class RapierVehicle {
         },
         { x: 0, y: 0, z: 0, w: 1 },
       );
+
+    // The same box inertia that went to Rapier, kept here so the airborne
+    // attitude pass can damp each axis by its own inertia rather than guessing.
+    this.inertia = {
+      x: (spec.mass / 12) * ((spec.half[1] * 2) ** 2 + (spec.half[2] * 2) ** 2),
+      y: (spec.mass / 12) * ((spec.half[0] * 2) ** 2 + (spec.half[2] * 2) ** 2),
+      z: (spec.mass / 12) * ((spec.half[0] * 2) ** 2 + (spec.half[1] * 2) ** 2),
+    };
 
     this.body = world.createRigidBody(bodyDesc);
 
@@ -335,6 +355,24 @@ export class RapierVehicle {
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.tmpQuat);
     this.flipped = up.y < 0.25;
 
+    // ---- Take-off and touchdown -------------------------------------------
+    // `vel` is read before this step's solve, so it still holds the speed the
+    // car was falling at when the wheels caught. That is the impact speed.
+    this.justLanded = false;
+    if (this.groundedFraction <= 0.01) {
+      this.airborne = true;
+      this.airTime += dt;
+    } else {
+      // A wheel skipping over a kerb is not a jump, so a landing only counts
+      // after a real spell in the air.
+      const wasJumping = this.airborne && this.airTime > 0.15;
+      this.airborne = false;
+      this.airTime = 0;
+      this.landingSpeed = wasJumping ? Math.max(0, -vel.y) : 0;
+      this.landingImpact = THREE.MathUtils.clamp(this.landingSpeed / 14, 0, 1);
+      this.justLanded = wasJumping;
+    }
+
     // ---- Steering ----------------------------------------------------------
     // Wide lock angle (~42 deg) and fast snap-steer so turns feel crisp
     // without needing to hold A/D forever.
@@ -470,6 +508,59 @@ export class RapierVehicle {
         const scrub = -vLateral * spec.mass * scrubFactor * dt;
         this.body.applyImpulse({ x: right.x * scrub, y: 0, z: right.z * scrub }, true);
       }
+
+      // ---- Touchdown ---------------------------------------------------------
+      // The springs take the vertical hit, and their stiffness and travel are
+      // already per-vehicle, so a bus squats onto its bump stops where a
+      // supercar barely moves. What is added here is the rotational follow-on:
+      // the nose is still descending when the front wheels catch, so the car
+      // pitches down over them and then settles.
+      //
+      // This is an authored response, not a force: it sets the angular
+      // velocity directly, so the dip looks the same off the same jump whatever
+      // the vehicle weighs. The weight difference on landing lives in the
+      // suspension and in how loud the thud is, not here.
+      if (this.justLanded && this.landingSpeed > 1.5) {
+        const ang = this.body.angvel();
+        const dip = THREE.MathUtils.clamp(this.landingSpeed * 0.16, 0, 1.6);
+        this.body.setAngvel({ x: ang.x + dip, y: ang.y, z: ang.z }, true);
+      }
+    } else {
+      // ---- Airborne attitude -------------------------------------------------
+      // Gravity is mass-independent: every vehicle falls at the same rate, and
+      // Rapier already gives us that for free. What is NOT mass-independent is
+      // how fast the car ROTATES, because angular acceleration is torque over
+      // inertia, and the inertia tensor is built from the real kerb weight and
+      // the chassis half-extents. So the moment below is left unscaled by mass
+      // on purpose: a 380 kg rickshaw then pitches several times faster off the
+      // same ramp than a 16 t bus, with no per-vehicle special case.
+      const airSpeed = Math.hypot(vel.x, vel.y, vel.z);
+      const q = 0.5 * AIR_DENSITY * airSpeed * airSpeed;
+      const frontalArea = 4 * spec.half[0] * spec.half[1];
+      // The aerodynamic centre sits above the centre of mass, which is what
+      // noses a car over in flight. The offset is taken as a fraction of the
+      // wheelbase rather than a fixed distance, so a bus is not over-rotated.
+      const aeroArm = 0.14 * 2 * spec.half[2];
+      // +X is nose-down for a chassis whose forward axis is +Z, and the sign
+      // flips when the relative wind does.
+      const pitchMoment = q * frontalArea * aeroArm * Math.sign(vForward || 1);
+
+      // Damping at a fixed time constant rather than a fixed torque: the
+      // rotation always settles in about the same time, so a light vehicle
+      // cannot windmill and the integration stays stable at any weight.
+      const ang = this.body.angvel();
+      const dampX = (-ang.x * this.inertia.x) / AIR_ATTITUDE_TAU;
+      const dampY = (-ang.y * this.inertia.y) / AIR_ATTITUDE_TAU;
+      const dampZ = (-ang.z * this.inertia.z) / AIR_ATTITUDE_TAU;
+
+      this.body.applyTorqueImpulse(
+        {
+          x: (pitchMoment + dampX) * dt,
+          y: dampY * dt,
+          z: dampZ * dt,
+        },
+        true,
+      );
     }
 
     // ---- Let Rapier resolve suspension, tyres and contacts -----------------
@@ -510,6 +601,16 @@ export class RapierVehicle {
     physics.world.removeRigidBody(this.body);
   }
 }
+
+/** Sea-level air density, kg/m^3. */
+const AIR_DENSITY = 1.225;
+
+/**
+ * Time constant for attitude damping in the air, seconds. Applied as
+ * `-omega * I / TAU`, so the decay rate is the same for a rickshaw and a bus
+ * and the integrator cannot be pushed unstable by the lightest vehicle.
+ */
+const AIR_ATTITUDE_TAU = 0.55;
 
 /** Standard suspension values, shared so every vehicle feels consistent. */
 export const DEFAULT_SUSPENSION = {

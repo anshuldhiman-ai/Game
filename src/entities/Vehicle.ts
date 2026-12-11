@@ -63,6 +63,21 @@ export class Vehicle {
     return this.physics.flipped;
   }
 
+  /** True for the single frame on which a jump ends. */
+  public get justLanded(): boolean {
+    return this.physics.justLanded;
+  }
+
+  /** 0..1 severity of that landing. */
+  public get landingImpact(): number {
+    return this.physics.landingImpact;
+  }
+
+  /** True while the vehicle is off the ground. */
+  public get isAirborne(): boolean {
+    return this.physics.airborne;
+  }
+
   /** Handbrake is down: the car is sliding, so the tyres should squeal. */
   public get isSliding(): boolean {
     return Math.abs(this.physics.lateralSpeed) > 3.2;
