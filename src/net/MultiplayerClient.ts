@@ -1,7 +1,7 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
 import { AutoRickshaw } from '../entities/AutoRickshaw';
-import { MaleCharacter } from '../entities/MaleCharacter';
+import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
 import type { PlayerNetState } from '../types';
 
 export const MAX_PLAYERS_PER_ROOM = 5;
@@ -145,7 +145,7 @@ export class MultiplayerClient {
   private upsertRemote(state: PlayerNetState): void {
     let remote = this.remotes.get(state.id);
     if (!remote) {
-      const character = new MaleCharacter();
+      const character = new MaleCharacter(undefined, appearanceForId(state.id));
       const rickshaw = new AutoRickshaw(state.rx, state.rz);
       const label = makeNameLabel(state.name);
 

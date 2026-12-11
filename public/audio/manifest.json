@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "sampleRate": 22050,
+  "files": {
+    "engine.car.0": {
+      "file": "eng-car-0.wav",
+      "duration": 0.7834,
+      "rms": 0.5139,
+      "rpm": 900,
+      "firingHz": 60,
+      "loop": true
+    },
+    "engine.car.1": {
+      "file": "eng-car-1.wav",
+      "duration": 0.7815,
+      "rms": 0.5131,
+      "rpm": 3090,
+      "firingHz": 206,
+      "loop": true
+    },
+    "engine.car.2": {
+      "file": "eng-car-2.wav",
+      "duration": 0.7796,
+      "rms": 0.4654,
+      "rpm": 5426,
+      "firingHz": 361.73,
+      "loop": true
+    },
+    "engine.car.3": {
+      "file": "eng-car-3.wav",
+      "duration": 0.78,
+      "rms": 0.4752,
+      "rpm": 7616,
+      "firingHz": 507.73,
+      "loop": true
+    },
+    "overrun.car": {
+      "file": "overrun-car.wav",
+      "duration": 1,
+      "rms": 0.0893
+    },
+    "engine.bus.0": {
+      "file": "eng-bus-0.wav",
+      "duration": 0.7667,
+      "rms": 0.4807,
+      "rpm": 600,
+      "firingHz": 30,
+      "loop": true
+    },
+    "engine.bus.1": {
+      "file": "eng-bus-1.wav",
+      "duration": 0.7805,
+      "rms": 0.5143,
+      "rpm": 1230,
+      "firingHz": 61.5,
+      "loop": true
+    },
+    "engine.bus.2": {
+      "file": "eng-bus-2.wav",
+      "duration": 0.7781,
+      "rms": 0.4754,
+      "rpm": 1902,
+      "firingHz": 95.1,
+      "loop": true
+    },
+    "engine.bus.3": {
+      "file": "eng-bus-3.wav",
+      "duration": 0.782,
+      "rms": 0.5058,
+      "rpm": 2532,
+      "firingHz": 126.6,
+      "loop": true
+    },
+    "overrun.bus": {
+      "file": "overrun-bus.wav",
+      "duration": 1,
+      "rms": 0.0718
+    },
+    "engine.rick.0": {
+      "file": "eng-rick-0.wav",
+      "duration": 0.7636,
+      "rms": 0.1351,
+      "rpm": 1100,
+      "firingHz": 9.17,
+      "loop": true
+    },
+    "engine.rick.1": {
+      "file": "eng-rick-1.wav",
+      "duration": 0.7725,
+      "rms": 0.1804,
+      "rpm": 2330,
+      "firingHz": 19.42,
+      "loop": true
+    },
+    "engine.rick.2": {
+      "file": "eng-rick-2.wav",
+      "duration": 0.7908,
+      "rms": 0.2014,
+      "rpm": 3642,
+      "firingHz": 30.35,
+      "loop": true
+    },
+    "engine.rick.3": {
+      "file": "eng-rick-3.wav",
+      "duration": 0.7882,
+      "rms": 0.2305,
+      "rpm": 4872,
+      "firingHz": 40.6,
+      "loop": true
+    },
+    "overrun.rick": {
+      "file": "overrun-rick.wav",
+      "duration": 1,
+      "rms": 0.1823
+    },
+    "skid.0": {
+      "file": "skid.wav",
+      "duration": 0.7809,
+      "rms": 0.3703,
+      "loop": true,
+      "slipHz": 470
+    },
+    "wind.0": {
+      "file": "wind.wav",
+      "duration": 0.743,
+      "rms": 0.2953,
+      "loop": true
+    },
+    "nitro.0": {
+      "file": "nitro.wav",
+      "duration": 0.743,
+      "rms": 0.3366,
+      "loop": true
+    },
+    "horn.car": {
+      "file": "horn-car.wav",
+      "duration": 0.5,
+      "rms": 0.3997,
+      "recorded": true,
+      "source": "horn-car-cc0.wav"
+    },
+    "horn.bus": {
+      "file": "horn-bus.wav",
+      "duration": 0.95,
+      "rms": 0.3713,
+      "recorded": true,
+      "source": "horn-car-cc0.wav"
+    },
+    "horn.rick": {
+      "file": "horn-rick.wav",
+      "duration": 0.3,
+      "rms": 0.3847,
+      "recorded": true,
+      "source": "horn-car-cc0.wav"
+    },
+    "crash.metal.0": {
+      "file": "crash-metal-0.wav",
+      "duration": 1.15,
+      "rms": 0.0784
+    },
+    "crash.metal.1": {
+      "file": "crash-metal-1.wav",
+      "duration": 1.15,
+      "rms": 0.0743
+    },
+    "crash.metal.2": {
+      "file": "crash-metal-2.wav",
+      "duration": 1.15,
+      "rms": 0.0717
+    },
+    "crash.stone.0": {
+      "file": "crash-stone-0.wav",
+      "duration": 1.2,
+      "rms": 0.0763
+    },
+    "crash.stone.1": {
+      "file": "crash-stone-1.wav",
+      "duration": 1.2,
+      "rms": 0.0931
+    },
+    "crash.stone.2": {
+      "file": "crash-stone-2.wav",
+      "duration": 1.2,
+      "rms": 0.1006
+    },
+    "crash.soft.0": {
+      "file": "crash-soft-0.wav",
+      "duration": 0.6,
+      "rms": 0.1269
+    },
+    "crash.soft.1": {
+      "file": "crash-soft-1.wav",
+      "duration": 0.6,
+      "rms": 0.0982
+    },
+    "crash.soft.2": {
+      "file": "crash-soft-2.wav",
+      "duration": 0.6,
+      "rms": 0.081
+    },
+    "glass.0": {
+      "file": "glass.wav",
+      "duration": 0.7672,
+      "rms": 0.0427,
+      "recorded": true,
+      "source": "glass-break-ccby.wav"
+    }
+  }
+}

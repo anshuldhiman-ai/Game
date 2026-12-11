@@ -1,0 +1,15 @@
+Audio credits
+=============
+
+horn.car  <-  sources/horn-car-cc0.wav
+horn.bus  <-  sources/horn-car-cc0.wav
+horn.rick  <-  sources/horn-car-cc0.wav
+glass.0  <-  sources/glass-break-ccby.wav
+
+car horn:       15HPanska_Ruttner_Jan  -  CC0 1.0 (public domain)
+                https://commons.wikimedia.org/wiki/File:Car_Horn.wav
+glass shatter:  Gravity Sound  -  CC BY 4.0 (attribution required)
+                https://commons.wikimedia.org/wiki/File:Glass_breaking_3_(Gravity_Sound).wav
+
+All other audio in this folder is generated from scratch by
+tools/audio/render.mjs and carries no third-party rights.

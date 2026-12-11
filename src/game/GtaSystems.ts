@@ -510,13 +510,22 @@ export class GtaSystems {
     };
     localBtn.onclick = () => fileInput.click();
 
+    // Radio OFF also lives at the end of the station list, but the list grows
+    // with discovered live streams, so OFF could be a dozen clicks away. This
+    // stops playback in one press.
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.className = 'gta-radio-btn';
+    stopBtn.textContent = '⏹ Stop';
+    stopBtn.onclick = () => this.stopRadio();
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'gta-radio-btn';
     closeBtn.textContent = '✕';
     closeBtn.onclick = () => this.toggleRadioPanel(false);
 
-    row1.append(prevBtn, nextBtn, localBtn, closeBtn, fileInput);
+    row1.append(prevBtn, nextBtn, stopBtn, localBtn, closeBtn, fileInput);
 
     const row2 = document.createElement('div');
     row2.className = 'gta-radio-row';
@@ -674,6 +683,17 @@ export class GtaSystems {
   public toggleRadioPanel(force?: boolean): void {
     this.radioPanelOpen = force !== undefined ? force : !this.radioPanelOpen;
     this.radioPanelEl.classList.toggle('open', this.radioPanelOpen);
+  }
+
+  /** Silence the radio without hunting for the OFF entry in the station list. */
+  public stopRadio(): void {
+    this.stopRadioAudio();
+    this.radioIndex = this.stations.length - 1;
+    this.showRadioBanner('RADIO OFF', 'Press R to play again');
+  }
+
+  public get radioIsPlaying(): boolean {
+    return this.liveAudio !== null;
   }
 
   public cycleRadio(): void {

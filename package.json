@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "audio": "node tools/audio/render.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "@supabase/supabase-js": "^2.49.1",
+    "@vercel/speed-insights": "^2.1.1",
     "three": "^0.174.0"
   },
   "devDependencies": {

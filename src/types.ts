@@ -38,4 +38,5 @@ export interface InputState {
   radioPressed?: boolean;
   giantTogglePressed?: boolean;
   weatherTogglePressed?: boolean;
+  postQualityPressed?: boolean;
 }

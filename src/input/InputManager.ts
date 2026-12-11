@@ -14,6 +14,7 @@ export class InputManager {
   private radioQueued = false;
   private giantToggleQueued = false;
   private weatherToggleQueued = false;
+  private postQualityQueued = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private domElement: HTMLElement;
@@ -53,6 +54,9 @@ export class InputManager {
     }
     if (!e.repeat && e.code === 'KeyK') {
       this.weatherToggleQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyP') {
+      this.postQualityQueued = true;
     }
     this.keys.add(e.code);
   };
@@ -128,6 +132,8 @@ export class InputManager {
     this.giantToggleQueued = false;
     const weatherTogglePressed = this.weatherToggleQueued;
     this.weatherToggleQueued = false;
+    const postQualityPressed = this.postQualityQueued;
+    this.postQualityQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -143,6 +149,7 @@ export class InputManager {
       radioPressed,
       giantTogglePressed,
       weatherTogglePressed,
+      postQualityPressed,
     };
   }
 

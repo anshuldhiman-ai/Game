@@ -3,6 +3,33 @@ import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { InputState } from '../types';
 
+/** Jacket colours, so remote players are told apart at a glance. */
+export interface CharacterAppearance {
+  jacket: string;
+  jacketAccent: string;
+}
+
+export const DEFAULT_APPEARANCE: CharacterAppearance = {
+  jacket: '#1e3a5f',
+  jacketAccent: '#60a5fa',
+};
+
+/** A stable colour per player id, so the same friend always wears the same jacket. */
+export function appearanceForId(id: string): CharacterAppearance {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  const palette: CharacterAppearance[] = [
+    { jacket: '#7f1d1d', jacketAccent: '#fca5a5' },
+    { jacket: '#14532d', jacketAccent: '#86efac' },
+    { jacket: '#3b0764', jacketAccent: '#d8b4fe' },
+    { jacket: '#0c4a6e', jacketAccent: '#7dd3fc' },
+    { jacket: '#78350f', jacketAccent: '#fcd34d' },
+    { jacket: '#831843', jacketAccent: '#f9a8d4' },
+    { jacket: '#1e293b', jacketAccent: '#cbd5e1' },
+  ];
+  return palette[Math.abs(hash) % palette.length];
+}
+
 function makeFabricTexture(baseHex: string, stripeHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
@@ -69,7 +96,7 @@ export class MaleCharacter {
   private prevPos = new THREE.Vector3(3.2, 0.15, 22);
   private physPos = new THREE.Vector3(3.2, 0.15, 22);
 
-  constructor(physics?: PhysicsWorld) {
+  constructor(physics?: PhysicsWorld, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     if (physics) {
       const ctrl = physics.createCharacterController();
       this.body = ctrl.body;
@@ -77,13 +104,13 @@ export class MaleCharacter {
       this.controller = ctrl.controller;
       this.group.position.set(3.2, 0.15, 22);
     }
-    this.buildRealisticHuman();
+    this.buildRealisticHuman(appearance);
   }
 
-  private buildRealisticHuman(): void {
+  private buildRealisticHuman(appearance: CharacterAppearance): void {
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xc68b59, roughness: 0.68 });
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x1b1614, roughness: 0.85 });
-    const jacketTex = makeFabricTexture('#1e3a5f', '#60a5fa');
+    const jacketTex = makeFabricTexture(appearance.jacket, appearance.jacketAccent);
     const jacketMat = new THREE.MeshStandardMaterial({ map: jacketTex, roughness: 0.76 });
     const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf7efe4, roughness: 0.82 });
     const saffronMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.65 });

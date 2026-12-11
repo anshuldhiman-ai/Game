@@ -11,9 +11,12 @@ import { MAX_PLAYERS_PER_ROOM, MultiplayerClient } from '../net/MultiplayerClien
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { PlayerMode } from '../types';
 import { CityLandmarks } from '../world/CityLandmarks';
+import { CloudLayer } from '../world/CloudLayer';
 import { IndiaWorld } from '../world/IndiaWorld';
 import { MonsoonWeather } from '../world/MonsoonWeather';
+import { WetSurfaces } from '../world/WetSurfaces';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
+import { PostFX } from './PostFX';
 
 const FIXED_DT = 1 / 60;
 
@@ -34,6 +37,12 @@ export class GameApp {
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private sky!: Sky;
+  /** Kept alive so the environment probe can be re-baked when the sun moves. */
+  private pmrem!: THREE.PMREMGenerator;
+  private envScene = new THREE.Scene();
+  private envSky!: Sky;
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private clouds!: CloudLayer;
   private sunDirection = new THREE.Vector3();
   private sunMesh!: THREE.Mesh;
   private headlightL!: THREE.SpotLight;
@@ -50,6 +59,9 @@ export class GameApp {
   private crowd!: PedestrianCrowd;
   private gta!: GtaSystems;
   private player!: MaleCharacter;
+  private postfx: PostFX;
+  /** Rain response for the world's opaque surfaces. */
+  private wet = new WetSurfaces();
 
   /** Every drivable vehicle in the world. */
   private vehicles: Vehicle[] = [];
@@ -104,6 +116,7 @@ export class GameApp {
   private minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
   private hudPlayersEl = document.getElementById('hud-players')!;
   private hudNetStatusEl = document.getElementById('hud-net-status')!;
+  private hudFxEl = document.getElementById('hud-fx');
 
   constructor(container: HTMLElement, playerName: string) {
     this.playerName = playerName;
@@ -123,6 +136,11 @@ export class GameApp {
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 450);
     this.setupSkyAndLighting();
 
+    // Built after the sky so the first frame already has the full chain.
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, 'balanced');
+    this.postfx.setSize(window.innerWidth, window.innerHeight);
+    this.updateFxHud();
+
     this.gta = new GtaSystems((spot) => this.teleportTo(spot));
     this.input = new InputManager(this.renderer.domElement);
     this.mp = new MultiplayerClient(this.scene, (count, statusText) => {
@@ -131,6 +149,10 @@ export class GameApp {
     });
 
     window.addEventListener('resize', this.onResize);
+
+    // Audio is the one subsystem a test cannot see in a screenshot, so expose
+    // its state for a browser harness to assert on.
+    (window as unknown as { __audio?: () => unknown }).__audio = () => this.sound.debugState();
   }
 
   private setupSkyAndLighting(): void {
@@ -138,9 +160,14 @@ export class GameApp {
     this.sky.scale.setScalar(500);
     this.scene.add(this.sky);
 
+    // Inside the sky box (half-extent 250) and inside the camera's 450 far
+    // plane, with room for the deck to curve down to the horizon.
+    this.clouds = new CloudLayer(238);
+    this.scene.add(this.clouds.mesh);
+
     const skyUniforms = this.sky.material.uniforms;
-    skyUniforms['turbidity'].value = 6.5;
-    skyUniforms['rayleigh'].value = 1.8;
+    skyUniforms['turbidity'].value = 3.6;
+    skyUniforms['rayleigh'].value = 2.4;
     skyUniforms['mieCoefficient'].value = 0.005;
     skyUniforms['mieDirectionalG'].value = 0.82;
 
@@ -149,11 +176,11 @@ export class GameApp {
     this.sunDirection.setFromSphericalCoords(1, phi, theta);
     skyUniforms['sunPosition'].value.copy(this.sunDirection);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.add(this.sky.clone());
-    this.scene.environment = pmrem.fromScene(envScene).texture;
-    pmrem.dispose();
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envSky = new Sky();
+    this.envSky.scale.setScalar(500);
+    this.envScene.add(this.envSky);
+    this.refreshEnvironment();
 
     this.hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x566447, 0.65);
     this.scene.add(this.hemiLight);
@@ -207,6 +234,31 @@ export class GameApp {
     this.scene.add(this.headConeL, this.headConeR);
   }
 
+  /**
+   * Re-bake the environment probe from the current sky.
+   *
+   * `scene.environment` is what every PBR material reads for its reflections.
+   * Baking it once at startup and never again means a night scene keeps
+   * reflecting a midday probe, so the scene stays bright after dark and a
+   * mirror-like wet road glows white instead of picking up lamps and
+   * headlights. Re-baking on each sun change is a few milliseconds behind a
+   * key press, which is affordable; per frame it would not be.
+   */
+  private refreshEnvironment(): void {
+    const from = this.sky.material.uniforms;
+    const to = this.envSky.material.uniforms;
+    to['turbidity'].value = from['turbidity'].value;
+    to['rayleigh'].value = from['rayleigh'].value;
+    to['mieCoefficient'].value = from['mieCoefficient'].value;
+    to['mieDirectionalG'].value = from['mieDirectionalG'].value;
+    to['sunPosition'].value.copy(from['sunPosition'].value);
+
+    const target = this.pmrem.fromScene(this.envScene);
+    this.envTarget?.dispose();
+    this.envTarget = target;
+    this.scene.environment = target.texture;
+  }
+
   public async start(roomCode: string): Promise<{ ok: boolean; error?: string }> {
     this.physics = await PhysicsWorld.create();
     this.world = new IndiaWorld(this.physics);
@@ -216,6 +268,12 @@ export class GameApp {
     this.landmarks = new CityLandmarks(this.physics);
     this.scene.add(this.landmarks.group);
     this.monsoon = new MonsoonWeather(this.scene);
+
+    // Collect every surface tagged as rain-reactive. Static world geometry, so
+    // one pass at startup is enough; vehicles and pedestrians change per frame
+    // and keep their own materials.
+    this.wet.scan(this.world.group);
+    this.wet.scan(this.landmarks.group);
 
     this.crowd = new PedestrianCrowd();
     this.scene.add(this.crowd.group);
@@ -309,11 +367,22 @@ export class GameApp {
     if (sampled.giantTogglePressed) {
       this.giantTimer = this.giantTimer > 0 ? 0 : 25;
     }
+    if (sampled.postQualityPressed) {
+      this.postfx.cycleQuality();
+      this.updateFxHud();
+    }
     if (sampled.weatherTogglePressed) {
       const raining = this.monsoon.toggle();
       this.sound.unlock();
       this.sound.setMonsoonRain(raining);
       this.gta.setMonsoonActive(raining);
+      this.wet.setWet(raining);
+      // The deck thickens and darkens with the rain, then clears again.
+      this.clouds.setStormy(raining ? 1 : 0);
+      this.clouds.setLook(
+        (['morning', 'noon', 'sunset', 'night'] as const)[this.timeOfDayIndex],
+        this.sunDirection,
+      );
     }
     if (sampled.hornPressed && this.mode === 'driving') {
       this.sound.playHorn(engineProfileFor(this.activeVehicle));
@@ -324,7 +393,9 @@ export class GameApp {
 
     // Nearest drivable vehicle, measured to its door rather than its centre.
     const nearest = this.findNearestVehicle();
-    const nearVehicle = nearest && nearest.dist < 2.6 ? nearest.vehicle : null;
+    // `dist` is now measured to the body surface, so this is the gap you may
+    // stand off the paintwork and still reach a door.
+    const nearVehicle = nearest && nearest.dist < 2.2 ? nearest.vehicle : null;
 
     if (this.wastedTimer > 0) {
       this.wastedTimer = Math.max(0, this.wastedTimer - frameDt);
@@ -407,6 +478,8 @@ export class GameApp {
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
     this.monsoon.update(frameDt, activeFocusPos);
+    this.wet.update(frameDt);
+    this.clouds.update(frameDt);
     this.updateGiantPower(frameDt, activeFocusPos);
     this.crowd.update(frameDt, activeFocusPos, Boolean(sampled.hornPressed));
 
@@ -437,6 +510,13 @@ export class GameApp {
     this.updateHeadlight();
     this.updateMinimap();
 
+    // Suspension thud on touchdown. Deliberately not routed through
+    // reportCrash(): landing a jump is not an accident, and a hard one already
+    // costs speed through the springs.
+    if (av?.justLanded && av.landingImpact > 0.12) {
+      this.sound.playCrash(av.landingImpact * 0.55, 'soft');
+    }
+
     // Web Audio engine RPM & material-specific crash sound
     const activeCrash = av ? av.crashImpulse : 0;
     if (activeCrash > 0.35) {
@@ -444,12 +524,19 @@ export class GameApp {
       this.sound.playCrash(activeCrash, matType);
       this.gta.reportCrash(activeCrash);
     }
+    const driveProfile = engineProfileFor(av);
     this.sound.updateEngine(
-      this.mode === 'driving' ? engineProfileFor(av) : null,
-      speedMps,
-      av ? av.isBoosting : false,
-      av ? av.physics.lateralSpeed : 0,
-      av ? av.physics.groundedFraction > 0.1 : false,
+      this.mode === 'driving' && av && driveProfile
+        ? {
+            profile: driveProfile,
+            dt: frameDt,
+            speedMps: av.speed,
+            throttle: sampled.forward ? 1 : 0,
+            boosting: av.isBoosting,
+            lateralSpeed: av.physics.lateralSpeed,
+            grounded: av.physics.groundedFraction > 0.1,
+          }
+        : null,
     );
 
     // Auto-align camera smoothly behind movement when not dragging mouse
@@ -487,7 +574,10 @@ export class GameApp {
     });
     this.mp.updateRemotes(frameDt);
 
-    this.renderer.render(this.scene, this.camera);
+    // Speed-driven smear and lens vignette, then the post chain itself (or the
+    // plain forward render when post-processing is switched off).
+    this.postfx.updateSpeedFx(speedMps / 45);
+    this.postfx.render(frameDt);
   };
 
   /**
@@ -500,8 +590,18 @@ export class GameApp {
     let bestDist = Infinity;
     const from = this.player.group.position;
     for (const v of this.vehicles) {
-      const door = v.getExitPosition(1);
-      const dist = Math.hypot(from.x - door.x, from.z - door.z);
+      // Distance to the vehicle's footprint, not to one fixed point. The old
+      // test measured to a spot beside the middle of the body, so on a long
+      // vehicle you could stand at its front door and still be "too far".
+      const dx = from.x - v.group.position.x;
+      const dz = from.z - v.group.position.z;
+      const cos = Math.cos(v.yaw);
+      const sin = Math.sin(v.yaw);
+      const localX = dx * cos - dz * sin;
+      const localZ = dx * sin + dz * cos;
+      const offX = Math.max(0, Math.abs(localX) - v.halfWidth);
+      const offZ = Math.max(0, Math.abs(localZ) - v.halfLength);
+      const dist = Math.hypot(offX, offZ);
       if (dist < bestDist) {
         bestDist = dist;
         best = v;
@@ -902,7 +1002,12 @@ export class GameApp {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.postfx.setSize(window.innerWidth, window.innerHeight);
   };
+
+  private updateFxHud(): void {
+    if (this.hudFxEl) this.hudFxEl.textContent = this.postfx.currentQuality.toUpperCase();
+  }
 
   private applyTimeOfDay(): void {
     const skyUniforms = this.sky.material.uniforms;
@@ -915,13 +1020,13 @@ export class GameApp {
       const phi = THREE.MathUtils.degToRad(90 - 28);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(90));
       skyUniforms['sunPosition'].value.copy(this.sunDirection);
-      skyUniforms['turbidity'].value = 6.0;
-      skyUniforms['rayleigh'].value = 1.7;
+      skyUniforms['turbidity'].value = 3.6;
+      skyUniforms['rayleigh'].value = 2.4;
       this.sunLight.color.setHex(0xfff2d6);
       this.sunLight.intensity = 2.35;
       this.hemiLight.intensity = 0.65;
-      this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0036);
-      this.renderer.toneMappingExposure = 0.96;
+      this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.003);
+      this.renderer.toneMappingExposure = 0.82;
       (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xfff5cc);
       this.sunMesh.visible = true;
     } else if (this.timeOfDayIndex === 1) {
@@ -929,13 +1034,13 @@ export class GameApp {
       const phi = THREE.MathUtils.degToRad(90 - 56);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(180));
       skyUniforms['sunPosition'].value.copy(this.sunDirection);
-      skyUniforms['turbidity'].value = 5.2;
-      skyUniforms['rayleigh'].value = 1.4;
+      skyUniforms['turbidity'].value = 3.0;
+      skyUniforms['rayleigh'].value = 2.6;
       this.sunLight.color.setHex(0xffffff);
       this.sunLight.intensity = 2.55;
       this.hemiLight.intensity = 0.72;
-      this.scene.fog = new THREE.FogExp2(0xd6e8f2, 0.0032);
-      this.renderer.toneMappingExposure = 1.0;
+      this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0028);
+      this.renderer.toneMappingExposure = 0.86;
       (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
       this.sunMesh.visible = true;
     } else if (this.timeOfDayIndex === 2) {
@@ -943,8 +1048,8 @@ export class GameApp {
       const phi = THREE.MathUtils.degToRad(90 - 10);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(270));
       skyUniforms['sunPosition'].value.copy(this.sunDirection);
-      skyUniforms['turbidity'].value = 10.5;
-      skyUniforms['rayleigh'].value = 3.2;
+      skyUniforms['turbidity'].value = 8.0;
+      skyUniforms['rayleigh'].value = 3.0;
       this.sunLight.color.setHex(0xff9b54);
       this.sunLight.intensity = 1.5;
       this.hemiLight.intensity = 0.45;
@@ -966,6 +1071,21 @@ export class GameApp {
       this.sunMesh.visible = true;
     }
     this.sunMesh.position.copy(this.sunDirection).multiplyScalar(230);
+
+    // The probe has to follow the sun, or night keeps reflecting midday.
+    this.refreshEnvironment();
+
+    // Clouds take the same sun vector the Sky shader and the directional light
+    // use, so the lit side of a puff is the side the sun is actually on.
+    this.clouds?.setLook(
+      (['morning', 'noon', 'sunset', 'night'] as const)[this.timeOfDayIndex],
+      this.sunDirection,
+    );
+
+    // Bright things should bloom hard at night and barely at noon, or the
+    // midday sky washes the whole frame out. Morning, noon, sunset, night.
+    const glowByTimeOfDay = [0.22, 0.1, 0.7, 1.0];
+    this.postfx.setGlowFactor(glowByTimeOfDay[this.timeOfDayIndex]);
   }
 
   private updateHeadlight(): void {
@@ -1125,6 +1245,9 @@ export class GameApp {
     this.input.dispose();
     this.sound.dispose();
     this.gta.dispose();
+    this.postfx.dispose();
+    this.envTarget?.dispose();
+    this.pmrem.dispose();
     await this.mp.disconnect();
     this.renderer.dispose();
     this.renderer.domElement.remove();

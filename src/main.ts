@@ -1,6 +1,11 @@
 import './style.css';
+import { injectSpeedInsights } from '@vercel/speed-insights';
 import { GameApp } from './game/GameApp';
 import { isSupabaseConfigured } from './net/MultiplayerClient';
+
+// This is a Vite app, not Next.js, so the `<SpeedInsights />` component does not
+// exist here. The vanilla build injects the same beacon.
+injectSpeedInsights();
 
 const appEl = document.getElementById('app')!;
 const lobbyOverlay = document.getElementById('lobby-overlay')!;

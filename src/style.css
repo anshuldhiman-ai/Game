@@ -402,6 +402,17 @@ kbd {
   color: #ffffff;
 }
 
+/* Credit line for the recorded audio. CC BY 4.0 requires it to be visible to
+   anyone using the game, so it sits with the controls rather than buried. */
+.ctrl-credit {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  line-height: 1.45;
+  color: #7c8798;
+}
+
 .hud-bottom-right {
   position: absolute;
   bottom: 16px;
