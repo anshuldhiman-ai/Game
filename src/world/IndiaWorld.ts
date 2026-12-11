@@ -7,6 +7,7 @@ import {
   surfaceMaterial,
   type SurfaceMaps,
 } from './RoadTextures';
+import { wetTag } from './WetSurfaces';
 
 export const WORLD_HALF_SIZE = 120;
 
@@ -239,6 +240,7 @@ export class IndiaWorld {
       roughness: 1,
       envMapIntensity: 0.65,
       normalScale: 0.9,
+      wet: 'grass',
     });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundSize, groundSize), groundMat);
     ground.rotation.x = -Math.PI / 2;
@@ -260,6 +262,7 @@ export class IndiaWorld {
         roughness: 1,
         envMapIntensity: 1.0,
         normalScale: 1.2,
+        wet: 'road',
       });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, length), mat);
       mesh.rotation.x = -Math.PI / 2;
@@ -292,6 +295,7 @@ export class IndiaWorld {
       roughness: 1,
       envMapIntensity: 1.0,
       normalScale: 1.1,
+      wet: 'road',
     });
     const junctions: Array<[number, number, number, number]> = [
       [-82, 14, 13.2, 14.2],
@@ -311,9 +315,9 @@ export class IndiaWorld {
   }
 
   private build3DRoadDetailsAndRoundabout(): void {
-    const curbLightMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.85 });
-    const curbDarkMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.85 });
-    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 });
+    const curbLightMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.85 }), 'stone');
+    const curbDarkMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.85 }), 'stone');
+    const yellowMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 }), 'paint');
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 });
     const roofGlassMat = new THREE.MeshPhysicalMaterial({
       color: 0x1d4ed8,
@@ -322,7 +326,10 @@ export class IndiaWorld {
       roughness: 0.15,
     });
     const teakMat = new THREE.MeshStandardMaterial({ color: 0x6b3e21, roughness: 0.75 });
-    const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xc27b52, roughness: 0.82 });
+    const sandstoneMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xc27b52, roughness: 0.82 }),
+      'stone',
+    );
 
     // 1. Real 3D Raised Sidewalk Curbs along Main East-West & North-South Avenues (Indian Black/Yellow stripes)
     const curbSegments: Array<[number, number, number, number]> = [
@@ -344,7 +351,7 @@ export class IndiaWorld {
     }
 
     // 1b. Pedestrian Zebra Crossings at central intersections
-    const zebraMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85 });
+    const zebraMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85 }), 'paint');
     const zebraCenters: Array<[number, number, number]> = [
       [-11.5, 14, Math.PI / 2],
       [11.5, 14, Math.PI / 2],
@@ -604,12 +611,15 @@ export class IndiaWorld {
     // Detailed & Interior-Accessible Taj Mahal Complex centered at (0, -64) facing South (+Z)
     const tajZ = -64;
     const marbleTex = makeMarbleTexture();
-    const marbleMat = new THREE.MeshStandardMaterial({
-      map: marbleTex,
-      color: 0xece3d3,
-      roughness: 0.42,
-      metalness: 0.04,
-    });
+    const marbleMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        map: marbleTex,
+        color: 0xece3d3,
+        roughness: 0.42,
+        metalness: 0.04,
+      }),
+      'stone',
+    );
     const trimMarbleMat = new THREE.MeshStandardMaterial({
       color: 0xc9bca6,
       roughness: 0.55,
@@ -619,12 +629,15 @@ export class IndiaWorld {
       metalness: 0.85,
       roughness: 0.25,
     });
-    const sandstoneMat = new THREE.MeshStandardMaterial({
-      color: 0xb05b3b,
-      roughness: 0.85,
-      bumpMap: this.stoneBump,
-      bumpScale: 0.04,
-    });
+    const sandstoneMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        color: 0xb05b3b,
+        roughness: 0.85,
+        bumpMap: this.stoneBump,
+        bumpScale: 0.04,
+      }),
+      'stone',
+    );
 
     // Red sandstone forecourt
     const forecourt = new THREE.Mesh(new THREE.BoxGeometry(56, 0.25, 62), sandstoneMat);
@@ -826,7 +839,10 @@ export class IndiaWorld {
     }
 
     // Flanking Red Sandstone Mosque (West) & Jawab (East) Pavilions
-    const redSandMat = new THREE.MeshStandardMaterial({ color: 0xa64b36, roughness: 0.85 });
+    const redSandMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xa64b36, roughness: 0.85 }),
+      'stone',
+    );
     for (const sideX of [-26, 26]) {
       const pav = new THREE.Group();
       pav.position.set(sideX, 0, tajZ);
@@ -881,15 +897,21 @@ export class IndiaWorld {
     ];
 
     const terracottaTex = makeTerracottaTileTexture();
-    const terracottaMat = new THREE.MeshStandardMaterial({
-      map: terracottaTex,
-      roughness: 0.78,
-    });
+    const terracottaMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        map: terracottaTex,
+        roughness: 0.78,
+      }),
+      'stone',
+    );
     const floorTex = makeIndianFloorTileTexture();
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.65,
-    });
+    const floorMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        map: floorTex,
+        roughness: 0.65,
+      }),
+      'stone',
+    );
     const jaaliTex = makeJaaliTexture('#c45c38');
     const jaaliMat = new THREE.MeshStandardMaterial({
       map: jaaliTex,

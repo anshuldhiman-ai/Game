@@ -12,6 +12,8 @@ dist.zip
 
 # Scratch diagnostics
 .tmp-test/
+.tmp-ext/
+shots/
 
 # Editor / OS
 .DS_Store

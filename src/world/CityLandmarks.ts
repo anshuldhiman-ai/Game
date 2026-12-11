@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { wetTag } from './WetSurfaces';
 
 /**
  * Creates a crisp CanvasTexture for signs, marquees, posters, and price pylons.
@@ -666,10 +667,10 @@ export class CityLandmarks {
     const gz = 122;
     const gate = new THREE.Group();
 
-    const buffMat = new THREE.MeshStandardMaterial({ color: 0xd8be94, roughness: 0.84 });
-    const buffLightMat = new THREE.MeshStandardMaterial({ color: 0xe6d2ae, roughness: 0.8 });
-    const redStoneMat = new THREE.MeshStandardMaterial({ color: 0x9c4a3c, roughness: 0.88 });
-    const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x73634b, roughness: 0.9 });
+    const buffMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xd8be94, roughness: 0.84 }), 'stone');
+    const buffLightMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xe6d2ae, roughness: 0.8 }), 'stone');
+    const redStoneMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x9c4a3c, roughness: 0.88 }), 'stone');
+    const darkStoneMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x73634b, roughness: 0.9 }), 'stone');
 
     // Stepped Rajpath sandstone terrace
     const base1 = new THREE.Mesh(new THREE.BoxGeometry(30, 0.35, 16), redStoneMat);
@@ -807,9 +808,9 @@ export class CityLandmarks {
     const rampAngle = Math.atan2(deckY, rampLen);
     const rampHyp = Math.hypot(rampLen, deckY);
 
-    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.85 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xbab6ae, roughness: 0.88 });
-    const yellowStripeMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 });
+    const asphaltMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.85 }), 'road');
+    const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xbab6ae, roughness: 0.88 }), 'stone');
+    const yellowStripeMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 }), 'paint');
 
     // Flat elevated deck
     const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.65, deckLen), asphaltMat);

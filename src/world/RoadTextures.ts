@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WetProfileName } from './WetSurfaces';
 
 /**
  * Procedural PBR texture sets for the ground and road network.
@@ -403,6 +404,8 @@ export function surfaceMaterial(
     metalness?: number;
     envMapIntensity?: number;
     normalScale?: number;
+    /** Rain profile this surface soaks into when the monsoon turns on. */
+    wet?: WetProfileName;
   },
 ): THREE.MeshStandardMaterial {
   const clone = (t: THREE.Texture): THREE.Texture => {
@@ -423,5 +426,7 @@ export function surfaceMaterial(
     roughness: opts.roughness ?? 1,
     metalness: opts.metalness ?? 0,
     envMapIntensity: opts.envMapIntensity ?? 1,
+    // Picked up later by WetSurfaces.scan when the monsoon starts.
+    ...(opts.wet ? { userData: { wet: opts.wet } } : {}),
   });
 }
