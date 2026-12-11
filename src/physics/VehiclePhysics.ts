@@ -57,7 +57,12 @@ export interface VehicleSpec {
   handbrakeForce: number;
   /** Once stopped, this is the reverse force. */
   reverseForce: number;
-  /** Top speed in m/s; sets the drag curve. */
+  /**
+   * Top speed in m/s. Sets the drag curve: the aerodynamic coefficient is
+   * solved so that full throttle balances drag plus the body's own linear
+   * damping at this speed, so the car settles here instead of accelerating
+   * without limit.
+   */
   topSpeed: number;
   /** Maximum road-wheel angle at parking speed, radians. */
   maxSteer: number;
@@ -65,6 +70,20 @@ export interface VehicleSpec {
   steerRate: number;
   /** Peak deceleration under full braking, m/s^2. Real road cars: 9-11. */
   brakeDecel: number;
+  /**
+   * Anti-roll bar rate, N/m. An axle's bar only pushes back on the difference
+   * in compression between its left and right wheels, so it adds roll
+   * stiffness without stiffening the springs over one-wheel bumps. Roughly
+   * 0.3-0.5 of the axle's wheel rate; 0 disables the bar.
+   */
+  antiRollStiffness: number;
+  /**
+   * Downforce at `topSpeed`, as a fraction of the vehicle's own weight. The
+   * coefficient is derived as `downforce * mass * g / topSpeed^2`, so the
+   * figure reads directly as "how much heavier the car is pressed down at
+   * flat out". Road cars sit near 0; wings and diffusers earn a real number.
+   */
+  downforce: number;
   frictionSlip: number;
   sideFrictionStiffness: number;
   suspensionStiffness: number;
@@ -171,10 +190,26 @@ export class RapierVehicle {
 
   /** Box inertia about the body axes, kg m^2. */
   private readonly inertia: { x: number; y: number; z: number };
+  /** Quadratic drag coefficient, N per (m/s)^2. */
+  private readonly dragK: number;
+  /** Downforce coefficient, N per (m/s)^2. */
+  private readonly downforceK: number;
+  /** Index pairs [left, right] of the axles the anti-roll bars act across. */
+  private readonly axles: [number, number][];
+  /** Z station of the front and rear aero centres, chassis-local. */
+  private readonly aeroFront: number;
+  private readonly aeroRear: number;
+  /** Simulated engine RPM (900..7800) from wheel speed & gearbox. */
+  public rpm = 900;
+  /** Current gear ('R', 'N', or '1'..'6'). */
+  public gear: string = '1';
+  /** Lateral slip angle in radians. */
+  public slipAngle = 0;
+
   private prevForwardSpeed = 0;
-  private ackermannInner = 0;
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpPoint = new THREE.Vector3();
 
   constructor(
     physics: PhysicsWorld,
@@ -193,7 +228,7 @@ export class RapierVehicle {
       .setTranslation(x, y, z)
       .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
       // Light damping keeps the integration stable without feeling mushy.
-      .setLinearDamping(0.06)
+      .setLinearDamping(LINEAR_DAMPING)
       .setAngularDamping(0.9)
       // Continuous collision detection: no tunnelling through walls at speed.
       .setCcdEnabled(true)
@@ -217,6 +252,42 @@ export class RapierVehicle {
       y: (spec.mass / 12) * ((spec.half[0] * 2) ** 2 + (spec.half[2] * 2) ** 2),
       z: (spec.mass / 12) * ((spec.half[0] * 2) ** 2 + (spec.half[1] * 2) ** 2),
     };
+
+    // Both aero coefficients are calibrated at the spec's own top speed, so the
+    // numbers in VehicleSpecs read as claims the physics then honours rather
+    // than as free tuning knobs: the car settles at `topSpeed` under full
+    // throttle, and presses down with `downforce` of its own weight at that
+    // speed.
+    //
+    // The drag budget is what is left of the engine force once the body's own
+    // linear damping is paid for. Damping is a real resisting force of about
+    // `LINEAR_DAMPING * mass * v`, and at these speeds it is a large fraction
+    // of the engine force (a quarter of it on the hatchback), so a curve drawn
+    // against the engine force alone leaves every car topping out well short
+    // of its claim.
+    const dragBudget =
+      spec.engineForce - LINEAR_DAMPING * spec.mass * spec.topSpeed;
+    this.dragK = Math.max(0, dragBudget) / (spec.topSpeed * spec.topSpeed);
+    this.downforceK =
+      (spec.downforce * spec.mass * GRAVITY) / (spec.topSpeed * spec.topSpeed);
+
+    // Axle pairs for the anti-roll bars: two wheels at the same station along
+    // Z on opposite sides. A three-wheeler's single front wheel has no partner
+    // and is left out, which is correct — there is nothing to twist against.
+    this.axles = [];
+    spec.wheels.forEach((w, i) => {
+      if (w.mount[0] >= 0) return;
+      const j = spec.wheels.findIndex(
+        (o, k) => k !== i && o.mount[0] > 0 && Math.abs(o.mount[2] - w.mount[2]) < 1e-6,
+      );
+      if (j >= 0) this.axles.push([i, j]);
+    });
+
+    // Aero centres, at the outermost axle stations. Downforce is shared between
+    // these two points, so the split is what sets the front/rear aero balance.
+    const stations = spec.wheels.map((w) => w.mount[2]);
+    this.aeroFront = Math.max(...stations);
+    this.aeroRear = Math.min(...stations);
 
     this.body = world.createRigidBody(bodyDesc);
 
@@ -343,6 +414,7 @@ export class RapierVehicle {
     const vLateral = vel.x * right.x + vel.y * right.y + vel.z * right.z;
     this.forwardSpeed = vForward;
     this.lateralSpeed = vLateral;
+    this.slipAngle = Math.atan2(vLateral, Math.max(1.0, Math.abs(vForward)));
 
     // ---- Ground contact ----------------------------------------------------
     let grounded = 0;
@@ -354,6 +426,17 @@ export class RapierVehicle {
     // Detect a rollover so the chassis can be auto-righted.
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.tmpQuat);
     this.flipped = up.y < 0.25;
+
+    // ---- Normal load -------------------------------------------------------
+    // What the tyres are really carrying: the suspension forces summed over the
+    // wheels that are down. On a slope this comes out as `m g cos(theta)`
+    // without anyone writing that formula, and downforce adds to it, which is
+    // what makes the low-speed lock below behave correctly on both. Read from
+    // the previous step's solve, which is the only value available this early.
+    let normalLoad = 0;
+    for (let i = 0; i < spec.wheels.length; i++) {
+      if (controller.wheelIsInContact(i)) normalLoad += controller.wheelSuspensionForce(i) ?? 0;
+    }
 
     // ---- Take-off and touchdown -------------------------------------------
     // `vel` is read before this step's solve, so it still holds the speed the
@@ -373,19 +456,38 @@ export class RapierVehicle {
       this.justLanded = wasJumping;
     }
 
-    // ---- Steering ----------------------------------------------------------
-    // Wide lock angle (~42 deg) and fast snap-steer so turns feel crisp
-    // without needing to hold A/D forever.
+    // ---- Counter-steer assist (§6) + Ackermann geometry (§4C) -------------
     const speedAbs = Math.abs(vForward);
     const speedFactor = THREE.MathUtils.lerp(1.0, 0.68, THREE.MathUtils.clamp(speedAbs / 38, 0, 1));
     const maxSteer = Math.min(0.76, spec.maxSteer * 1.65) * speedFactor;
-    const targetSteer = THREE.MathUtils.clamp(controls.steer, -1, 1) * maxSteer;
+    const counterSteer =
+      this.groundedFraction > 0.1 && Math.abs(vLateral) > 2.2 && Math.abs(controls.steer) < 0.25
+        ? THREE.MathUtils.clamp(-vLateral * 0.045 * Math.sign(vForward || 1), -0.22, 0.22)
+        : 0;
+    const targetSteer = THREE.MathUtils.clamp(controls.steer, -1, 1) * maxSteer + counterSteer;
     const rateMult = Math.abs(controls.steer) < 0.05 ? 2.8 : 2.1;
     const maxDelta = spec.steerRate * rateMult * dt * (this.groundedFraction > 0.1 ? 1 : 0.45);
     this.steerAngle += THREE.MathUtils.clamp(targetSteer - this.steerAngle, -maxDelta, maxDelta);
 
-    // Ackermann: the inner wheel of the turn steers a little tighter.
-    this.ackermannInner = THREE.MathUtils.clamp(controls.steer, -1, 1) * 0.13 * speedFactor;
+    // Ackermann geometry (§4C): exact inner/outer front wheel angles from wheelbase & track.
+    const front = this.ackermannAngles(this.steerAngle);
+
+    // ---- 6-Speed Automatic Gearbox & Engine RPM (§4A) ---------------------
+    if (this.isReversing) {
+      this.gear = 'R';
+      this.rpm = Math.min(7200, 1100 + speedAbs * 260);
+    } else {
+      const gearThresholds = [0, 11, 20, 31, 44, 60];
+      let g = 1;
+      for (let i = 1; i < gearThresholds.length; i++) {
+        if (speedAbs >= gearThresholds[i]) g = i + 1;
+      }
+      this.gear = String(g);
+      const low = gearThresholds[g - 1];
+      const high = gearThresholds[g] ?? 84;
+      const ratio = THREE.MathUtils.clamp((speedAbs - low) / Math.max(6, high - low), 0, 1);
+      this.rpm = Math.round(THREE.MathUtils.lerp(1400, 7600, ratio) + (this.isDriving ? 500 : 0));
+    }
 
     // ---- Throttle / brake / reverse ---------------------------------------
     // Clean state machine:
@@ -440,23 +542,62 @@ export class RapierVehicle {
       ? (maxBrakeForce * brake * brakeFade) / spec.wheels.length / 60
       : 0;
 
+    // ---- Low-speed stiction lock: how much grip is there to hold with? -----
+    // Below LOCK_SPEED the tyre stops behaving like a sliding contact and
+    // starts behaving like a stuck one. The hold may spend at most the friction
+    // the tyres can actually supply — MU * normal load — and it is blended in
+    // as the car slows rather than switched on at a threshold, so rolling to a
+    // stop is continuous and nothing is ever snapped to zero.
+    //
+    // The budget is what keeps this honest: only as much velocity is removed in
+    // a step as the friction could have removed, and the budget collapses with
+    // the normal load, so a car with its wheels off the ground cannot use it as
+    // grip. In practice the braked tyres themselves hold the car on a slope well
+    // past atan(MU), so the budget is a safety cap rather than something you
+    // feel when parked.
+    //
+    // It has to be spent on the *wheels* too. Rapier's controller drives the
+    // chassis toward the speed of the wheel surfaces, so holding the chassis
+    // alone is undone on the next step while the wheels are still turning —
+    // which is exactly what a car in neutral on a hill does. Locking the wheels
+    // is what parks it.
+    const horiz = Math.hypot(vel.x, vel.z);
+    const lockBlend = THREE.MathUtils.clamp((LOCK_SPEED - horiz) / LOCK_SPEED, 0, 1);
+    const lockApplies = lockBlend > 0 && normalLoad > 0 && !this.isDriving && !this.isBraking;
+    const lockImpulse = lockApplies ? MU_STATIC * normalLoad * dt * lockBlend : 0;
+    // Split between locking the wheels and pulling the chassis, so the two
+    // together never spend more than the friction the tyres actually have.
+    const lockBrakeImpulse = lockImpulse * 0.5;
+    const lockPullImpulse = lockImpulse * 0.5;
+    /** Largest horizontal speed drop the hold may take in one step, m/s. */
+    const lockDropBudget = lockPullImpulse / spec.mass;
+
     // ---- Push it all into the wheels --------------------------------------
+    // Friction Circle (§3C): combined longitudinal + lateral demand scales grip
+    // proportionally so 100% braking + 100% steering induces realistic understeer.
+    const longDemand = this.isBraking ? brake : controls.throttle;
+    const combinedDemand = Math.hypot(longDemand, Math.abs(controls.steer));
+    const frictionCircleScale = combinedDemand > 1 ? 1 / combinedDemand : 1;
+
     // Dynamic drift: handbrake OR hard cornering at speed loosens rear lateral grip
     const hardCornerDrift = speedAbs > 9 && Math.abs(controls.steer) > 0.65 && this.isDriving;
     for (let i = 0; i < spec.wheels.length; i++) {
       const w = spec.wheels[i];
 
       if (w.steer) {
-        const isLeft = w.mount[0] < 0;
-        const extra = isLeft ? this.ackermannInner : -this.ackermannInner;
-        controller.setWheelSteering(i, this.steerAngle + extra);
+        controller.setWheelSteering(i, w.mount[0] < 0 ? front.left : front.right);
       } else {
         controller.setWheelSteering(i, 0);
       }
 
       controller.setWheelEngineForce(i, w.drive ? engine : 0);
+      controller.setWheelFrictionSlip(i, spec.frictionSlip * frictionCircleScale);
 
       let brakeThisWheel = brakeImpulsePerWheel;
+      // The stiction lock, shared evenly across the wheels.
+      if (lockBrakeImpulse > 0) {
+        brakeThisWheel = Math.max(brakeThisWheel, lockBrakeImpulse / spec.wheels.length);
+      }
       const handbraking = w.handbrake && controls.handbrake > 0.01;
       if (handbraking) {
         // Handbrake locks the rears hard: this is what lets the back step out.
@@ -472,8 +613,37 @@ export class RapierVehicle {
       const rearSlipFactor = handbraking ? 0.22 : (isRear && hardCornerDrift ? 0.42 : 1.0);
       controller.setWheelSideFrictionStiffness(
         i,
-        spec.sideFrictionStiffness * rearSlipFactor,
+        spec.sideFrictionStiffness * rearSlipFactor * frictionCircleScale,
       );
+    }
+
+    // ---- Aerodynamics (§5) -------------------------------------------------
+    // Drag is quadratic in the full velocity vector, so it caps top speed
+    // without an artificial cutoff: F_drag = -k |v| v.
+    // Downforce presses the chassis down at the two aero centres, which loads
+    // the springs and so raises the grip the tyres can find as speed rises.
+    //
+    // Both are scaled by how much of the car is on the ground, deliberately.
+    // The airborne model below is gravity-only on purpose, and aerodynamic
+    // force divides by mass — applying it in the air would make a 380 kg
+    // rickshaw fall differently from a 16 t bus, and break the mass-independent
+    // jump the airborne pass is built around.
+    const airSpeed = Math.hypot(vel.x, vel.y, vel.z);
+    const ground = this.groundedFraction;
+    if (ground > 0.01 && airSpeed > 0.5) {
+      const dragImpulse = -this.dragK * airSpeed * dt;
+      this.body.applyImpulse(
+        { x: vel.x * dragImpulse, y: vel.y * dragImpulse, z: vel.z * dragImpulse },
+        true,
+      );
+
+      // Applied on the centre-of-mass plane at the axle stations, so the only
+      // moment they can make is pitch — which is exactly the front/rear split.
+      const downImpulse = this.downforceK * airSpeed * airSpeed * dt * ground;
+      if (downImpulse > 0) {
+        this.applyAeroImpulse(DOWNFORCE_FRONT_SHARE * downImpulse, this.aeroFront);
+        this.applyAeroImpulse((1 - DOWNFORCE_FRONT_SHARE) * downImpulse, this.aeroRear);
+      }
     }
 
     // ---- Coast-to-stop engine braking (grounded) vs pure gravity (airborne) --
@@ -482,17 +652,22 @@ export class RapierVehicle {
     // gravity acts on the chassis — no artificial ground drag!
     if (this.groundedFraction > 0.1) {
       if (!this.isDriving && !this.isBraking) {
-        if (speedAbs < 0.35 && Math.abs(vLateral) < 0.35) {
-          // Settle cleanly to a complete stop at rest
-          this.body.setLinvel({ x: 0, y: vel.y, z: 0 }, true);
-        } else {
+        if (horiz > LOCK_SPEED) {
           const coastBrake = -vForward * spec.mass * 1.15 * dt;
           this.body.applyImpulse({ x: fwd.x * coastBrake, y: 0, z: fwd.z * coastBrake }, true);
+        } else {
+          // Hold the horizontal velocity down *before* the controller runs,
+          // which is where the old hard threshold did it: Rapier reads this
+          // velocity to decide the contact state, so holding it here is what
+          // stops a parked car's suspension hunting. Budgeted like everything
+          // else, so the rate it can shed speed at is never more than the tyres
+          // could actually provide.
+          const cur = this.body.linvel();
+          const h = Math.hypot(cur.x, cur.z);
+          const drop = Math.min(h * lockBlend, lockDropBudget);
+          const keep = h > 1e-6 ? Math.max(0, (h - drop) / h) : 0;
+          this.body.setLinvel({ x: cur.x * keep, y: cur.y, z: cur.z * keep }, true);
         }
-      } else {
-        // Minimal realistic air drag while accelerating so speed can climb freely
-        const tinyAirDrag = -0.04 * vForward * speedAbs * dt;
-        this.body.applyImpulse({ x: fwd.x * tinyAirDrag, y: 0, z: fwd.z * tinyAirDrag }, true);
       }
 
       // Responsive yaw turn assist + drift yaw when steering on ground
@@ -561,11 +736,73 @@ export class RapierVehicle {
         },
         true,
       );
+
+      // Arcade/sim-cade airborne gravity multiplier (§6) for punchy jumps
+      this.body.applyImpulse({ x: 0, y: -0.28 * 9.81 * spec.mass * dt, z: 0 }, true);
     }
 
     // ---- Let Rapier resolve suspension, tyres and contacts -----------------
     // Wheels only see static geometry, so a car never climbs a pedestrian.
     controller.updateVehicle(dt, undefined, VEHICLE_WHEEL_GROUPS);
+
+    // ---- Stiction lock, applied last (§8.1) --------------------------------
+    // This has to come *after* the controller. Rapier drives the chassis toward
+    // the speed of the wheel surfaces, so a pull applied earlier is simply
+    // re-accelerated away on the same step. Read the velocity that actually
+    // exists now, and spend no more than the friction budget on it — the other
+    // half of the same budget the wheel brake above is drawing on, so between
+    // them the lock never conjures grip the tyres do not have.
+    if (lockPullImpulse > 0) {
+      // The wheels are braked above and the pre-controller hold has taken the
+      // bulk of the motion; this is the cleanup of whatever the controller put
+      // back. It has to be *after* the controller, because Rapier drives the
+      // chassis toward the speed of the wheel surfaces and would simply
+      // re-accelerate an earlier pull away. Spend the other half of the friction
+      // budget on it, so between them the lock never conjures grip the tyres do
+      // not have, and only on the horizontal component: the vertical one belongs
+      // to the suspension, and writing it down would hold the car below its ride
+      // height and load the springs with force that is not really there.
+      const now = this.body.linvel();
+      const speedNow = Math.hypot(now.x, now.z);
+      if (speedNow > 1e-4) {
+        const demand = spec.mass * speedNow;
+        const scale = demand > lockPullImpulse ? lockPullImpulse / demand : 1;
+        const pull = -spec.mass * scale;
+        this.body.applyImpulse({ x: now.x * pull, y: 0, z: now.z * pull }, true);
+      }
+    }
+
+    // ---- Anti-roll bars (§2) ----------------------------------------------
+    // Read after the solver has run, so the travel is this step's. The impulse
+    // lands on the next world.step(), which is one frame of latency and is how
+    // everything fed to a solver at this stage behaves.
+    //
+    // A bar resists the *difference* between its two wheels, so it adds roll
+    // stiffness without making the springs hard over a one-wheel bump, and it
+    // moves load onto the outer wheel — which is what stops a car from lifting
+    // an inside wheel and tipping.
+    if (spec.antiRollStiffness > 0) {
+      for (const [left, right] of this.axles) {
+        const inL = controller.wheelIsInContact(left);
+        const inR = controller.wheelIsInContact(right);
+        if (!inL && !inR) continue;
+
+        // A wheel with no ground under it has no compression to offer the bar,
+        // so it counts as fully extended. Both ends still get their impulse:
+        // equal and opposite means the pair makes a pure roll moment and adds
+        // no net lift to the car.
+        const force =
+          spec.antiRollStiffness *
+          ((inL ? this.wheelCompression(left) : 0) - (inR ? this.wheelCompression(right) : 0));
+        const bounded = THREE.MathUtils.clamp(force, -spec.maxSuspensionForce, spec.maxSuspensionForce);
+        if (Math.abs(bounded) < 1) continue;
+
+        // Up on the more compressed side, down on the less compressed one: the
+        // pair of forces that opposes the roll.
+        this.applyWheelImpulse(left, bounded * dt);
+        this.applyWheelImpulse(right, -bounded * dt);
+      }
+    }
 
     // ---- Crash detection from the solver's own answer ---------------------
     // A big single-step speed loss means we hit something solid.
@@ -578,6 +815,75 @@ export class RapierVehicle {
     }
     this.crashImpulse = Math.max(0, this.crashImpulse - dt * 2.6);
     this.prevForwardSpeed = vForward;
+  }
+
+  private ackermannAngles(steer: number): { left: number; right: number } {
+    if (Math.abs(steer) < 1e-4) return { left: 0, right: 0 };
+    const wheels = this.spec.wheels;
+    const steered = wheels.filter((w) => w.steer);
+    if (steered.length < 2) return { left: steer, right: steer };
+
+    const frontZ = steered[0].mount[2];
+    const rearZ = wheels.find((w) => !w.steer)?.mount[2] ?? -frontZ;
+    const L = Math.max(1.2, Math.abs(frontZ - rearZ));
+    const W = Math.max(0.8, Math.abs(steered[1].mount[0] - steered[0].mount[0]));
+    const R = L / Math.tan(Math.abs(steer));
+    const inner = Math.atan(L / Math.max(0.4, R - W * 0.5));
+    const outer = Math.atan(L / (R + W * 0.5));
+    const s = Math.sign(steer);
+    // +steer turns left (+X is left? In Three.js +Z forward, +Y steer turns left (+X))
+    return steer > 0 ? { left: s * inner, right: s * outer } : { left: s * outer, right: s * inner };
+  }
+
+  /**
+   * How far this wheel's suspension is compressed from its rest length, in
+   * metres. Zero means fully extended — including when the wheel is in the air.
+   */
+  private wheelCompression(i: number): number {
+    const len = this.controller.wheelSuspensionLength(i);
+    if (len === null || len === undefined) return 0;
+    return THREE.MathUtils.clamp(
+      this.spec.wheels[i].suspensionRest - len,
+      0,
+      this.spec.maxSuspensionTravel,
+    );
+  }
+
+  /**
+   * Apply a vertical impulse to the chassis at one wheel's current position.
+   * Applying it below the centre of mass is the whole point: the moment arm is
+   * what turns these forces into pitch and roll instead of a pure lift.
+   */
+  private applyWheelImpulse(i: number, upImpulse: number): void {
+    if (upImpulse === 0) return;
+    const w = this.spec.wheels[i];
+    const len = this.controller.wheelSuspensionLength(i) ?? w.suspensionRest;
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    this.tmpQuat.set(r.x, r.y, r.z, r.w);
+    this.tmpPoint
+      .set(w.mount[0], w.mount[1] - len, w.mount[2])
+      .applyQuaternion(this.tmpQuat);
+    this.tmpPoint.x += t.x;
+    this.tmpPoint.y += t.y;
+    this.tmpPoint.z += t.z;
+    this.body.applyImpulseAtPoint({ x: 0, y: upImpulse, z: 0 }, this.tmpPoint, true);
+  }
+
+  /**
+   * Downforce onto one aero centre. Taken on the centre-of-mass plane at the
+   * given chassis-local Z, so it loads the car without making a roll moment.
+   */
+  private applyAeroImpulse(downImpulse: number, localZ: number): void {
+    if (downImpulse <= 0) return;
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    this.tmpQuat.set(r.x, r.y, r.z, r.w);
+    this.tmpPoint.set(0, this.spec.centerOfMass[1], localZ).applyQuaternion(this.tmpQuat);
+    this.tmpPoint.x += t.x;
+    this.tmpPoint.y += t.y;
+    this.tmpPoint.z += t.z;
+    this.body.applyImpulseAtPoint({ x: 0, y: -downImpulse, z: 0 }, this.tmpPoint, true);
   }
 
   /** Visual wheel state, read after `step` so the meshes match the sim. */
@@ -604,6 +910,41 @@ export class RapierVehicle {
 
 /** Sea-level air density, kg/m^3. */
 const AIR_DENSITY = 1.225;
+
+/** Gravitational acceleration, m/s^2. Matches the world built in PhysicsWorld. */
+const GRAVITY = 9.81;
+
+/**
+ * Linear damping on the chassis body. Named because the drag curve has to
+ * account for it: Rapier applies damping as `v *= 1/(1 + d*dt)`, which is a
+ * resisting force of about `LINEAR_DAMPING * mass * v` — a quarter of the
+ * hatchback's engine force at its top speed, so leaving it out of the drag
+ * calibration is the difference between hitting the spec'd top speed and
+ * falling 20% short of it.
+ */
+const LINEAR_DAMPING = 0.06;
+
+/**
+ * Static friction between tyre and road, used only by the low-speed lock. It
+ * caps the impulse the lock may spend in a step at `MU_STATIC * normal load`,
+ * so the lock is always a force the tyres could actually provide rather than an
+ * arbitrary velocity cancellation. Dry asphalt on a good tyre; a wet-road value
+ * would sit near 0.6.
+ */
+const MU_STATIC = 0.9;
+
+/**
+ * Speed below which the stiction lock blends in, m/s. Broad enough to catch a
+ * car creeping in traffic, so the blend from rolling to stuck happens over a
+ * range of speeds rather than at one threshold.
+ */
+const LOCK_SPEED = 1.2;
+
+/**
+ * Share of the downforce that lands on the front aero centre. A touch behind
+ * centre: more of it on the rear keeps the nose from washing out at speed.
+ */
+const DOWNFORCE_FRONT_SHARE = 0.45;
 
 /**
  * Time constant for attitude damping in the air, seconds. Applied as

@@ -496,14 +496,12 @@ export const VEHICLE_MATERIALS = {
   chrome: () => new THREE.MeshStandardMaterial({ color: 0xdde5ee, roughness: 0.14, metalness: 1.0 }),
   darkTrim: () => new THREE.MeshStandardMaterial({ color: 0x1b1f24, roughness: 0.8, metalness: 0.1 }),
   glass: () =>
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x9fc4dd,
       transparent: true,
       opacity: 0.36,
-      roughness: 0.06,
-      metalness: 0.0,
-      transmission: 0.5,
-      thickness: 0.02,
+      roughness: 0.08,
+      metalness: 0.25,
       side: THREE.DoubleSide,
     }),
   headlight: () =>

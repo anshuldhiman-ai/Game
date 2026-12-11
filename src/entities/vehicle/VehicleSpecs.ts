@@ -12,6 +12,13 @@ import {
  * real Indian-market vehicle each entry stands in for, so the handling
  * differences between, say, a 920 kg hatchback and a 16 t bus are genuine
  * rather than dialled in by feel.
+ *
+ * `antiRollStiffness` is set at roughly 0.4x the axle's measured static wheel
+ * rate, in N/m. The wheel rate cannot be read off the spec (Rapier's suspension
+ * stiffness is unitless), so it is measured from the resting compression and
+ * load — `.tmp-test/handling.mjs static` prints the table these were taken
+ * from. `downforce` is the fraction of the vehicle's own weight the aerodynamics
+ * add at its top speed: road cars sit near 0, the supercar earns 0.35.
  */
 
 export type VehicleClass =
@@ -97,6 +104,8 @@ export const HATCHBACK: VehicleSpec = {
   handbrakeForce: 4200,
   reverseForce: 2600,
   topSpeed: 42,
+  antiRollStiffness: 16000,
+  downforce: 0.06,
   maxSteer: 0.62,
   steerRate: 4.4,
   brakeDecel: 10.4,
@@ -116,6 +125,8 @@ export const SEDAN: VehicleSpec = {
   handbrakeForce: 5000,
   reverseForce: 3000,
   topSpeed: 47,
+  antiRollStiffness: 20000,
+  downforce: 0.08,
   maxSteer: 0.6,
   steerRate: 4.2,
   brakeDecel: 10.6,
@@ -136,6 +147,8 @@ export const BOXY_SUV: VehicleSpec = {
   handbrakeForce: 8000,
   reverseForce: 5200,
   topSpeed: 45,
+  antiRollStiffness: 32000,
+  downforce: 0.1,
   maxSteer: 0.58,
   steerRate: 3.8,
   brakeDecel: 9.8,
@@ -160,6 +173,8 @@ export const PREMIUM_SUV: VehicleSpec = {
   handbrakeForce: 8400,
   reverseForce: 5600,
   topSpeed: 48,
+  antiRollStiffness: 42000,
+  downforce: 0.12,
   maxSteer: 0.58,
   steerRate: 3.7,
   brakeDecel: 10.0,
@@ -184,6 +199,8 @@ export const OFFROADER: VehicleSpec = {
   handbrakeForce: 9000,
   reverseForce: 5800,
   topSpeed: 44,
+  antiRollStiffness: 33000,
+  downforce: 0.08,
   maxSteer: 0.6,
   steerRate: 3.6,
   brakeDecel: 9.6,
@@ -207,6 +224,8 @@ export const AUTO_RICKSHAW: VehicleSpec = {
   handbrakeForce: 1800,
   reverseForce: 1200,
   topSpeed: 19,
+  antiRollStiffness: 4500,
+  downforce: 0.02,
   maxSteer: 0.72,
   steerRate: 4.8,
   brakeDecel: 7.6,
@@ -230,6 +249,8 @@ export const CITY_BUS: VehicleSpec = {
   handbrakeForce: 34000,
   reverseForce: 48000,
   topSpeed: 30,
+  antiRollStiffness: 700000,
+  downforce: 0.05,
   maxSteer: 0.54,
   steerRate: 2.4,
   brakeDecel: 7.2,
@@ -254,6 +275,8 @@ export const MINI_TRUCK: VehicleSpec = {
   handbrakeForce: 5200,
   reverseForce: 3400,
   topSpeed: 26,
+  antiRollStiffness: 26000,
+  downforce: 0.06,
   maxSteer: 0.62,
   steerRate: 4.0,
   brakeDecel: 8.4,
@@ -277,6 +300,8 @@ export const SUPERCAR: VehicleSpec = {
   handbrakeForce: 9000,
   reverseForce: 6000,
   topSpeed: 88,
+  antiRollStiffness: 36000,
+  downforce: 0.35,
   maxSteer: 0.5,
   steerRate: 4.6,
   brakeDecel: 12.4,

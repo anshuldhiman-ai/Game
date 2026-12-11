@@ -80,14 +80,26 @@
 
       <div class="hud-bottom-right">
         <div class="speedo-card">
-          <svg class="speed-gauge" viewBox="0 0 100 60">
-            <path class="gauge-bg" d="M 10 52 A 40 40 0 0 1 90 52" />
-            <path id="speed-arc" class="gauge-fill" d="M 10 52 A 40 40 0 0 1 90 52" />
+          <div class="speedo-top-row">
+            <span id="hud-gear" class="gear-badge">P</span>
+            <span id="hud-nitro" class="nitro-badge">NITRO</span>
+          </div>
+          <svg class="speed-gauge" viewBox="0 0 120 70">
+            <defs>
+              <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="55%" stop-color="#ff9933" />
+                <stop offset="100%" stop-color="#ef4444" />
+              </linearGradient>
+            </defs>
+            <path class="gauge-bg" d="M 14 60 A 46 46 0 1 1 106 60" />
+            <path id="speed-arc" class="gauge-fill" stroke="url(#gaugeGrad)" d="M 14 60 A 46 46 0 1 1 106 60" />
           </svg>
           <div class="speed-readout">
             <span id="hud-speed">0</span>
             <small>KM/H</small>
           </div>
+          <div class="rpm-track"><div id="hud-rpm-bar" class="rpm-fill"></div></div>
           <div id="hud-mode" class="mode-label">ON FOOT</div>
         </div>
       </div>

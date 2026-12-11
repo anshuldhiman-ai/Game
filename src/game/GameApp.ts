@@ -109,7 +109,11 @@ export class GameApp {
   private hudModeEl = document.getElementById('hud-mode')!;
   private hudSpeedEl = document.getElementById('hud-speed')!;
   private hudFpsEl = document.getElementById('hud-fps')!;
+  private hudGearEl = document.getElementById('hud-gear');
+  private hudNitroEl = document.getElementById('hud-nitro');
+  private hudRpmBarEl = document.getElementById('hud-rpm-bar');
   private speedArcEl = document.getElementById('speed-arc') as SVGPathElement | null;
+  private minimapAccum = 0;
   private interactPromptEl = document.getElementById('interact-prompt')!;
   private crosshairEl = document.getElementById('crosshair');
   private minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
@@ -122,10 +126,10 @@ export class GameApp {
     this.playerName = playerName;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     container.appendChild(this.renderer.domElement);
@@ -185,14 +189,14 @@ export class GameApp {
     this.hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x566447, 0.65);
     this.scene.add(this.hemiLight);
 
-    // Crisp 2048x2048 shadow map with tight frustum for sharp ground shadows
+    // Crisp 1536x1536 shadow map with tight frustum for sharp ground shadows at 120+ FPS
     this.sunLight = new THREE.DirectionalLight(0xfff0d4, 2.25);
     this.sunLight.position.copy(this.sunDirection).multiplyScalar(100);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1536, 1536);
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 200;
-    const d = 26;
+    const d = 24;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -329,7 +333,7 @@ export class GameApp {
     for (const spawn of VEHICLE_SPAWNS) {
       const def = VEHICLE_CATALOGUE.find((v: VehicleDefinition) => v.id === spawn.id);
       if (!def) continue;
-      const vehicle = new Vehicle(this.physics, def, spawn.x, spawn.z, spawn.yaw);
+      const vehicle = new Vehicle(this.physics, def, spawn.x, spawn.z, spawn.yaw, spawn.color);
       this.vehicles.push(vehicle);
       this.scene.add(vehicle.group);
     }
@@ -468,8 +472,19 @@ export class GameApp {
           ? 'SPRINTING'
           : 'ON FOOT';
     if (this.speedArcEl) {
-      const ratio = Math.min(1, kmh / 160);
-      this.speedArcEl.style.strokeDashoffset = String(126 * (1 - ratio));
+      const ratio = Math.min(1, kmh / 200);
+      this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
+    }
+    if (this.hudGearEl) {
+      this.hudGearEl.textContent = this.mode === 'driving' && av ? av.physics.gear : 'P';
+    }
+    if (this.hudNitroEl) {
+      this.hudNitroEl.classList.toggle('active', Boolean(this.mode === 'driving' && av?.isBoosting));
+    }
+    if (this.hudRpmBarEl) {
+      const rpmPct =
+        this.mode === 'driving' && av ? Math.min(100, (av.physics.rpm / 7800) * 100) : 0;
+      this.hudRpmBarEl.style.width = `${rpmPct}%`;
     }
 
     this.updateCrosshair(frameDt);
@@ -508,7 +523,11 @@ export class GameApp {
       Boolean(sampled.radioPressed),
     );
     this.updateHeadlight();
-    this.updateMinimap();
+    this.minimapAccum += frameDt;
+    if (this.minimapAccum >= 0.066) {
+      this.minimapAccum = 0;
+      this.updateMinimap();
+    }
 
     // Suspension thud on touchdown. Deliberately not routed through
     // reportCrash(): landing a jump is not an accident, and a hard one already

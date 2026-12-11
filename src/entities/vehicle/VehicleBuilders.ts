@@ -1270,25 +1270,35 @@ function buildSupercar(spec: VehicleSpec): VehicleVisual {
     root.remove(placeholder);
     root.add(model);
 
-    // Group CarConcept.glb door meshes under front-hinged pivots so doors swing open!
+    // Group CarConcept.glb door meshes under front-hinged pivots on their actual side!
     root.updateMatrixWorld(true);
-    for (const side of [-1, 1] as const) {
-      const tag = side > 0 ? 'DoorR' : 'DoorL';
-      const pivot = new THREE.Group();
-      pivot.position.set(side * 0.9, 0.55, 0.85);
-      root.add(pivot);
-      pivot.updateMatrixWorld(true);
-
+    for (const tag of ['DoorL', 'DoorR'] as const) {
       const matches: THREE.Object3D[] = [];
       model.traverse((o) => {
         if (o.name && o.name.includes(tag)) matches.push(o);
       });
+      if (matches.length === 0) continue;
+
+      const doorBox = new THREE.Box3();
+      for (const m of matches) {
+        doorBox.expandByObject(m);
+      }
+      const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+      doorBox.applyMatrix4(invRoot);
+      const centerX = (doorBox.min.x + doorBox.max.x) * 0.5;
+      const hingeX = centerX >= 0 ? doorBox.max.x : doorBox.min.x;
+      const hingeY = (doorBox.min.y + doorBox.max.y) * 0.5;
+      const hingeZ = doorBox.max.z - 0.06;
+
+      const pivot = new THREE.Group();
+      pivot.position.set(hingeX, hingeY, hingeZ);
+      root.add(pivot);
+      pivot.updateMatrixWorld(true);
+
       for (const m of matches) {
         pivot.attach(m);
       }
-      if (matches.length > 0) {
-        visual.doors.push({ pivot, sign: side, maxAngle: 1.05 });
-      }
+      visual.doors.push({ pivot, sign: centerX >= 0 ? 1 : -1, maxAngle: 1.02 });
     }
 
     // Work out each wheel node's local spin/steer axes relative to `root`
@@ -1427,6 +1437,7 @@ function buildGlbVehicle(
 export function buildVehicleVisual(
   id: string,
   spec: VehicleSpec,
+  color?: number,
 ): VehicleVisual {
   let visual: VehicleVisual;
   switch (id) {
@@ -1445,18 +1456,18 @@ export function buildVehicleVisual(
     case 'offroader':
       visual = buildOffroader(spec);
       break;
-    case 'ferrari':
-      visual = buildGlbVehicle(
-        spec,
-        '/models/ferrari.glb',
-        4.55,
-        ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'],
-        [-0.36, 0.22, 0.14],
-        Math.PI,
-        0xd90416,
-        true,
-      );
-      break;
+    // case 'ferrari':
+    //   visual = buildGlbVehicle(
+    //     spec,
+    //     '/models/ferrari.glb',
+    //     4.55,
+    //     ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'],
+    //     [-0.36, 0.22, 0.14],
+    //     Math.PI,
+    //     0xd90416,
+    //     true,
+    //   );
+    //   break;
     case 'auto':
       visual = buildAuto(spec);
       break;
@@ -1479,6 +1490,17 @@ export function buildVehicleVisual(
       break;
     default:
       visual = buildSedan(spec);
+  }
+
+  if (color !== undefined && id !== 'supercar' && id !== 'auto' && id !== 'bus') {
+    visual.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as THREE.MeshPhysicalMaterial;
+      if (mat && mat.clearcoat !== undefined && mat.clearcoat > 0) {
+        mesh.material = makePaint(color);
+      }
+    });
   }
 
   // Generated bodies are authored with the wheel centre at y = 0, so drop

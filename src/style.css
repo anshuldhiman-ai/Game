@@ -421,66 +421,123 @@ kbd {
 
 .speedo-card {
   position: relative;
-  width: 146px;
-  background: rgba(12, 16, 24, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  border-radius: 18px;
-  padding: 12px 14px 10px;
+  width: 176px;
+  background: linear-gradient(165deg, rgba(16, 22, 34, 0.88), rgba(8, 12, 20, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  border-radius: 20px;
+  padding: 10px 14px 12px;
   text-align: center;
-  box-shadow: 0 14px 35px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.speedo-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: -6px;
+}
+
+.gear-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: rgba(255, 153, 51, 0.18);
+  border: 1px solid rgba(255, 153, 51, 0.55);
+  color: #ffb35c;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.nitro-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #64748b;
+  transition: all 0.15s ease;
+}
+
+.nitro-badge.active {
+  background: rgba(56, 189, 248, 0.35);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
 }
 
 .speed-gauge {
-  width: 110px;
-  height: 62px;
+  width: 132px;
+  height: 76px;
   overflow: visible;
 }
 
 .gauge-bg {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.12);
-  stroke-width: 7;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 8;
   stroke-linecap: round;
 }
 
 .gauge-fill {
   fill: none;
-  stroke: #ff9933;
-  stroke-width: 7;
+  stroke-width: 8;
   stroke-linecap: round;
-  stroke-dasharray: 126;
-  stroke-dashoffset: 126;
-  transition: stroke-dashoffset 0.08s linear;
+  stroke-dasharray: 202;
+  stroke-dashoffset: 202;
+  filter: drop-shadow(0 0 6px rgba(255, 153, 51, 0.6));
+  transition: stroke-dashoffset 0.06s linear;
 }
 
 .speed-readout {
-  margin-top: -22px;
+  margin-top: -36px;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
 .speed-readout span {
-  font-size: 28px;
-  font-weight: 800;
+  font-size: 30px;
+  font-weight: 900;
   line-height: 1;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .speed-readout small {
   font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   color: #94a3b8;
   margin-top: 2px;
+}
+
+.rpm-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.rpm-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #ff9933, #ef4444);
+  transition: width 0.06s linear;
 }
 
 .mode-label {
   margin-top: 6px;
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-weight: 800;
+  letter-spacing: 0.12em;
   color: #ff9933;
 }
 

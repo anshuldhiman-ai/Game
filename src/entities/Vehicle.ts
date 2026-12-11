@@ -16,6 +16,7 @@ export interface VehicleDefinition {
   spec: VehicleSpec;
   /** Can the player drive it? Parked AI traffic cannot. */
   drivable: boolean;
+  color?: number;
 }
 
 /**
@@ -103,6 +104,7 @@ export class Vehicle {
     x: number,
     z: number,
     yaw = 0,
+    color?: number,
   ) {
     this.definition = definition;
 
@@ -119,7 +121,7 @@ export class Vehicle {
     this.group.name = `${definition.id}`;
     this.group.add(this.driveGroup);
 
-    const built = buildVehicleVisual(definition.id, spec);
+    const built = buildVehicleVisual(definition.id, spec, color ?? definition.color);
     this.visual = built;
 
     // Drop the body so its tyres meet the physics ground plane.
