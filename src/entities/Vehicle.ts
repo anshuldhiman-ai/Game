@@ -219,7 +219,7 @@ export class Vehicle {
       for (let i = 0; i < inPlace.length && i < spec.wheels.length; i++) {
         const w = inPlace[i];
         const state = this.physics.wheelVisual(i);
-        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.1, spec.maxSuspensionTravel * 1.15);
+        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.08, spec.maxSuspensionTravel * 0.55);
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
         const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, state.rotation);
@@ -232,8 +232,10 @@ export class Vehicle {
       const wheel = this.visual.wheels[i];
       const w = spec.wheels[i];
       const state = this.physics.wheelVisual(i);
+      const minSusp = w.suspensionRest - spec.maxSuspensionTravel * 0.55;
+      const clampedSusp = Math.max(minSusp, state.suspension);
 
-      wheel.position.set(w.mount[0], w.mount[1] - state.suspension, w.mount[2]);
+      wheel.position.set(w.mount[0], w.mount[1] - clampedSusp, w.mount[2]);
       wheel.rotation.order = 'YXZ';
       wheel.rotation.set(state.rotation, state.steer, 0);
       this.wheelSpin[i] = state.rotation;
@@ -308,8 +310,10 @@ export class Vehicle {
    * Open or close a door. `side` is +1 for the driver's (right-hand drive,
    * as in India) and -1 for the passenger side.
    */
-  public setDoor(open: boolean, side = 1): void {
-    this.openSide = side;
+  public setDoor(open: boolean, side?: number): void {
+    if (side !== undefined) {
+      this.openSide = side;
+    }
     this.doorTarget = open ? 1 : 0;
   }
 

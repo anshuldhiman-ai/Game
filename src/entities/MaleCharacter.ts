@@ -724,6 +724,10 @@ export class MaleCharacter {
   }
 
   public playAnimation(name: string, dt: number): void {
+    if (this.isSeated) {
+      this.applySeatedPose(dt);
+      return;
+    }
     if (name === 'Run') {
       this.speed = 6.5;
       this.isSprinting = true;

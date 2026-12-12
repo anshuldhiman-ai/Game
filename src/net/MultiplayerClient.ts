@@ -1,14 +1,18 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
-import { AutoRickshaw } from '../entities/AutoRickshaw';
 import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
+import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/VehicleBuilders';
+import { findVehicle } from '../entities/vehicle/VehicleCatalogue';
 import type { PlayerNetState } from '../types';
 
 export const MAX_PLAYERS_PER_ROOM = 5;
 
 interface RemoteAvatar {
   character: MaleCharacter;
-  rickshaw: AutoRickshaw;
+  vehicleGroup: THREE.Group;
+  vehicleVisual: VehicleVisual | null;
+  vehicleId: string | null;
+  wheelSpin: number;
   label: THREE.Sprite;
   target: PlayerNetState;
 }
@@ -55,13 +59,16 @@ export class MultiplayerClient {
   private scene: THREE.Scene;
   private onPlayerCountChange: (count: number, statusText: string) => void;
   private lastBroadcastAt = 0;
+  private onSlapCallback?: (attackerName: string) => void;
 
   constructor(
     scene: THREE.Scene,
     onPlayerCountChange: (count: number, statusText: string) => void,
+    onSlap?: (attackerName: string) => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
+    this.onSlapCallback = onSlap;
   }
 
   public async connect(roomCode: string, playerName: string): Promise<{ ok: boolean; error?: string }> {
@@ -88,6 +95,13 @@ export class MultiplayerClient {
       const state = payload as PlayerNetState;
       if (!state || state.id === this.localId) return;
       this.upsertRemote(state);
+    });
+
+    channel.on('broadcast', { event: 'slap' }, ({ payload }) => {
+      const data = payload as { targetId?: string; attackerName?: string } | undefined;
+      if (data?.targetId === this.localId) {
+        this.onSlapCallback?.(data.attackerName || 'Another Player');
+      }
     });
 
     channel.on('presence', { event: 'sync' }, () => {
@@ -142,19 +156,91 @@ export class MultiplayerClient {
     });
   }
 
+  public sendSlap(targetId: string, attackerName: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'slap',
+      payload: { targetId, attackerName },
+    });
+  }
+
+  public findNearestRemotePlayer(
+    pos: THREE.Vector3,
+    fwd: THREE.Vector3,
+    range = 1.65,
+  ): { id: string; name: string; hitPos: THREE.Vector3 } | null {
+    let bestId: string | null = null;
+    let bestDistSq = range * range;
+    const hitPos = new THREE.Vector3();
+
+    for (const [id, remote] of this.remotes.entries()) {
+      if (remote.target.mode !== 'foot') continue;
+      const rx = remote.character.group.position.x;
+      const ry = remote.character.group.position.y;
+      const rz = remote.character.group.position.z;
+      const dx = rx - pos.x;
+      const dz = rz - pos.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > bestDistSq) continue;
+      const dot = dx * fwd.x + dz * fwd.z;
+      if (distSq > 0.35 && dot < 0.25) continue;
+      bestDistSq = distSq;
+      bestId = id;
+      hitPos.set(rx, ry + 1.35, rz);
+    }
+
+    if (!bestId) return null;
+    return { id: bestId, name: this.remotes.get(bestId)!.target.name, hitPos };
+  }
+
+  public findNearestRemoteBus(pos: THREE.Vector3): { id: string; name: string; dist: number } | null {
+    let best: { id: string; name: string; dist: number } | null = null;
+    for (const [id, remote] of this.remotes.entries()) {
+      if (remote.target.mode !== 'driving' || remote.target.vehicleId !== 'bus') continue;
+      const dx = pos.x - remote.vehicleGroup.position.x;
+      const dz = pos.z - remote.vehicleGroup.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 6.8 && (!best || dist < best.dist)) {
+        best = { id, name: remote.target.name, dist };
+      }
+    }
+    return best;
+  }
+
+  public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number } | null {
+    const remote = this.remotes.get(id);
+    if (!remote || remote.target.mode !== 'driving' || remote.target.vehicleId !== 'bus') {
+      return null;
+    }
+    return {
+      pos: remote.vehicleGroup.position.clone(),
+      yaw: remote.vehicleGroup.rotation.y,
+    };
+  }
+
   private upsertRemote(state: PlayerNetState): void {
     let remote = this.remotes.get(state.id);
     if (!remote) {
       const character = new MaleCharacter(undefined, appearanceForId(state.id));
-      const rickshaw = new AutoRickshaw(state.rx, state.rz);
+      const vehicleGroup = new THREE.Group();
+      vehicleGroup.position.set(state.rx, state.ry ?? 0, state.rz);
       const label = makeNameLabel(state.name);
 
       character.group.position.set(state.px, state.py, state.pz);
-      this.scene.add(rickshaw.group);
+      this.scene.add(vehicleGroup);
       this.scene.add(character.group);
       this.scene.add(label);
 
-      remote = { character, rickshaw, label, target: state };
+      remote = {
+        character,
+        vehicleGroup,
+        vehicleVisual: null,
+        vehicleId: null,
+        wheelSpin: 0,
+        label,
+        target: state,
+      };
       this.remotes.set(state.id, remote);
     } else {
       remote.target = state;
@@ -165,9 +251,32 @@ export class MultiplayerClient {
     const remote = this.remotes.get(id);
     if (!remote) return;
     this.scene.remove(remote.character.group);
-    this.scene.remove(remote.rickshaw.group);
+    this.scene.remove(remote.vehicleGroup);
     this.scene.remove(remote.label);
     this.remotes.delete(id);
+  }
+
+  private ensureRemoteVehicle(remote: RemoteAvatar, vehicleId: string): void {
+    if (remote.vehicleId === vehicleId && remote.vehicleVisual) return;
+
+    if (remote.character.group.parent !== this.scene) {
+      this.scene.add(remote.character.group);
+    }
+    remote.vehicleGroup.clear();
+
+    const def = findVehicle(vehicleId);
+    const visual = buildVehicleVisual(def.id, def.spec);
+    visual.root.position.y = visual.groundDropY ?? 0;
+    remote.vehicleGroup.add(visual.root);
+
+    if (!visual.wheelsAreInPlace) {
+      for (const w of visual.wheels) {
+        remote.vehicleGroup.add(w);
+      }
+    }
+
+    remote.vehicleVisual = visual;
+    remote.vehicleId = vehicleId;
   }
 
   public updateRemotes(dt: number): void {
@@ -175,23 +284,59 @@ export class MultiplayerClient {
     for (const remote of this.remotes.values()) {
       const t = remote.target;
 
-      remote.rickshaw.group.position.x = THREE.MathUtils.lerp(remote.rickshaw.group.position.x, t.rx, alpha);
-      remote.rickshaw.group.position.z = THREE.MathUtils.lerp(remote.rickshaw.group.position.z, t.rz, alpha);
-      remote.rickshaw.group.rotation.y = lerpAngle(remote.rickshaw.group.rotation.y, t.ryaw, alpha);
-      remote.rickshaw.steerAngle = THREE.MathUtils.lerp(remote.rickshaw.steerAngle, t.rsteer, alpha);
-      remote.rickshaw.speed = t.mode === 'driving' ? t.speed : 0;
-      remote.rickshaw.applyVisualWheels(dt);
-
       if (t.mode === 'driving') {
-        remote.character.isSeated = true;
-        if (remote.character.group.parent !== remote.rickshaw.seatAnchor) {
-          remote.rickshaw.seatAnchor.add(remote.character.group);
-          remote.character.group.position.set(0, 0, 0);
-          remote.character.group.rotation.set(0, 0, 0);
+        const vid = t.vehicleId ?? 'auto';
+        this.ensureRemoteVehicle(remote, vid);
+        remote.vehicleGroup.visible = true;
+
+        const def = findVehicle(vid);
+        const fallbackY = Math.max(...def.spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]));
+        remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, t.rx, alpha);
+        remote.vehicleGroup.position.y = THREE.MathUtils.lerp(remote.vehicleGroup.position.y, t.ry ?? fallbackY, alpha);
+        remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, t.rz, alpha);
+        remote.vehicleGroup.rotation.y = lerpAngle(remote.vehicleGroup.rotation.y, t.ryaw, alpha);
+
+        const vis = remote.vehicleVisual;
+        if (vis) {
+          const radius = def.spec.wheels[0]?.radius ?? 0.34;
+          remote.wheelSpin += (t.speed * dt) / Math.max(0.15, radius);
+          if (vis.wheelsAreInPlace && vis.inPlaceWheels) {
+            for (let i = 0; i < vis.inPlaceWheels.length; i++) {
+              const w = vis.inPlaceWheels[i];
+              const isFront = def.spec.wheels[i]?.steer ?? false;
+              const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, isFront ? t.rsteer : 0);
+              const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, remote.wheelSpin);
+              w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
+            }
+          } else {
+            for (let i = 0; i < vis.wheels.length && i < def.spec.wheels.length; i++) {
+              const w = def.spec.wheels[i];
+              const wheelMesh = vis.wheels[i];
+              wheelMesh.position.set(w.mount[0], w.mount[1] - w.suspensionRest, w.mount[2]);
+              wheelMesh.rotation.order = 'YXZ';
+              wheelMesh.rotation.set(remote.wheelSpin, w.steer ? t.rsteer : 0, 0);
+            }
+          }
+
+          remote.character.isSeated = true;
+          remote.character.steerInput = t.rsteer;
+          if (remote.character.group.parent !== vis.seatAnchor) {
+            vis.seatAnchor.add(remote.character.group);
+            remote.character.group.position.set(0, 0, 0);
+            remote.character.group.rotation.set(0, 0, 0);
+            remote.character.group.scale.setScalar(1);
+          }
+          remote.character.playAnimation('Idle', dt);
         }
-        remote.character.playAnimation('Idle', dt);
-        remote.label.position.set(remote.rickshaw.group.position.x, 2.55, remote.rickshaw.group.position.z);
+
+        const labelHeight = def.id === 'bus' ? 4.2 : 2.55;
+        remote.label.position.set(
+          remote.vehicleGroup.position.x,
+          remote.vehicleGroup.position.y + labelHeight,
+          remote.vehicleGroup.position.z,
+        );
       } else {
+        remote.vehicleGroup.visible = false;
         remote.character.isSeated = false;
         if (remote.character.group.parent !== this.scene) {
           this.scene.add(remote.character.group);

@@ -100,6 +100,8 @@ export class GameApp {
   private transitionVehicle: Vehicle | null = null;
   private transitionDoorSide = 1;
   private doorClosed = false;
+  private ridingBusRemoteId: string | null = null;
+  private slapEffects: Array<{ ring: THREE.Mesh; age: number }> = [];
 
   private giantTimer = 0;
   private currentGiantScale = 1;
@@ -149,10 +151,23 @@ export class GameApp {
 
     this.gta = new GtaSystems((spot) => this.teleportTo(spot));
     this.input = new InputManager(this.renderer.domElement);
-    this.mp = new MultiplayerClient(this.scene, (count, statusText) => {
-      this.hudPlayersEl.textContent = `${count}/${MAX_PLAYERS_PER_ROOM}`;
-      this.hudNetStatusEl.textContent = statusText;
-    });
+    this.mp = new MultiplayerClient(
+      this.scene,
+      (count, statusText) => {
+        this.hudPlayersEl.textContent = `${count}/${MAX_PLAYERS_PER_ROOM}`;
+        this.hudNetStatusEl.textContent = statusText;
+      },
+      (attackerName) => {
+        if (this.wastedTimer > 0) return;
+        if (this.mode === 'driving') this.beginExit();
+        this.ridingBusRemoteId = null;
+        this.player.isSeated = false;
+        this.wastedTimer = 2.6;
+        this.sound.playSlap();
+        this.gta.triggerBloodFlash(`KNOCKED OUT BY ${attackerName.toUpperCase()}!`);
+        this.gta.triggerWasted();
+      },
+    );
 
     window.addEventListener('resize', this.onResize);
 
@@ -370,14 +385,39 @@ export class GameApp {
       this.headlightsOn = !this.headlightsOn;
       this.sound.unlock();
     }
-    if (sampled.slapPressed && this.mode === 'foot' && this.player.transitionMode === 'none') {
+    if (sampled.slapPressed && this.mode === 'foot' && !this.ridingBusRemoteId && this.player.transitionMode === 'none') {
       this.sound.unlock();
       this.player.triggerSlap();
       const fwd = new THREE.Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
-      if (this.crowd.slapNearest(this.player.group.position, fwd)) {
+      const hitPos = new THREE.Vector3();
+
+      if (this.crowd.slapNearest(this.player.group.position, fwd, hitPos)) {
         this.sound.playSlap();
+        this.spawnSlapEffect(hitPos);
         this.gta.triggerBloodFlash('SLAP! KNOCKOUT');
         this.gta.reportCrash(0.45);
+      } else {
+        const remoteTarget = this.mp.findNearestRemotePlayer(this.player.group.position, fwd);
+        if (remoteTarget) {
+          this.mp.sendSlap(remoteTarget.id, this.playerName);
+          this.sound.playSlap();
+          this.spawnSlapEffect(remoteTarget.hitPos);
+          this.gta.triggerBloodFlash(`SLAPPED ${remoteTarget.name.toUpperCase()}!`);
+        } else {
+          // Slap any nearby vehicle within close reach (1.65m)
+          const nv = this.findNearestVehicle();
+          if (nv && nv.dist < 1.65) {
+            const vPos = nv.vehicle.group.position;
+            hitPos.set(
+              (this.player.group.position.x + vPos.x) * 0.5,
+              this.player.group.position.y + 1.15,
+              (this.player.group.position.z + vPos.z) * 0.5,
+            );
+            this.sound.playCrash(0.28, 'metal');
+            this.spawnSlapEffect(hitPos);
+            nv.vehicle.physics.body.applyImpulse({ x: fwd.x * 420, y: 80, z: fwd.z * 420 }, true);
+          }
+        }
       }
     }
     if (sampled.giantTogglePressed) {
@@ -413,6 +453,8 @@ export class GameApp {
     // stand off the paintwork and still reach a door.
     const nearVehicle = nearest && nearest.dist < 2.2 ? nearest.vehicle : null;
 
+    const nearBus = this.mp.findNearestRemoteBus(this.player.group.position);
+
     if (this.wastedTimer > 0) {
       this.wastedTimer = Math.max(0, this.wastedTimer - frameDt);
       if (this.wastedTimer === 0) {
@@ -421,8 +463,18 @@ export class GameApp {
     }
 
     if (sampled.interactPressed && this.player.transitionMode === 'none' && this.wastedTimer === 0) {
-      if (this.mode === 'foot') {
-        if (nearVehicle) {
+      if (this.ridingBusRemoteId) {
+        const busPose = this.mp.getRemoteBusPose(this.ridingBusRemoteId);
+        this.ridingBusRemoteId = null;
+        this.player.isSeated = false;
+        if (busPose) {
+          this.player.teleport(busPose.pos.x + 2.2, 0.15, busPose.pos.z);
+        }
+      } else if (this.mode === 'foot') {
+        if (nearBus) {
+          this.ridingBusRemoteId = nearBus.id;
+          this.player.isSeated = true;
+        } else if (nearVehicle) {
           this.beginEnter(nearVehicle);
         }
       } else {
@@ -443,7 +495,25 @@ export class GameApp {
         v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
       }
 
-      if (this.mode === 'foot') {
+      if (this.ridingBusRemoteId) {
+        const busPose = this.mp.getRemoteBusPose(this.ridingBusRemoteId);
+        if (!busPose) {
+          this.ridingBusRemoteId = null;
+          this.player.isSeated = false;
+        } else {
+          const seatLocal = new THREE.Vector3(-0.62, 1.32, 1.4).applyAxisAngle(
+            new THREE.Vector3(0, 1, 0),
+            busPose.yaw,
+          );
+          const wx = busPose.pos.x + seatLocal.x;
+          const wy = busPose.pos.y + seatLocal.y;
+          const wz = busPose.pos.z + seatLocal.z;
+          this.player.group.position.set(wx, wy, wz);
+          this.player.yaw = busPose.yaw;
+          this.player.group.rotation.set(0, busPose.yaw, 0);
+          this.player.playAnimation('Idle', FIXED_DT);
+        }
+      } else if (this.mode === 'foot') {
         this.player.update(FIXED_DT, sampled, this.input.cameraYaw);
       } else {
         const av = this.activeVehicle;
@@ -466,10 +536,16 @@ export class GameApp {
     for (const v of this.vehicles) v.interpolate(alpha);
 
     // ---- Interaction prompt -------------------------------------------------
-    const showPrompt = this.mode === 'foot' && nearVehicle !== null && this.player.transitionMode === 'none';
-    this.interactPromptEl.hidden = !showPrompt;
-    if (showPrompt && nearVehicle) {
-      this.interactPromptEl.innerHTML = `Press <kbd>E</kbd> to Drive ${nearVehicle.definition.prompt}`;
+    const showDrivePrompt =
+      this.mode === 'foot' && !this.ridingBusRemoteId && (nearVehicle !== null || nearBus !== null) && this.player.transitionMode === 'none';
+    const showBusExit = Boolean(this.ridingBusRemoteId);
+    this.interactPromptEl.hidden = !showDrivePrompt && !showBusExit;
+    if (showBusExit) {
+      this.interactPromptEl.innerHTML = `Press <kbd>E</kbd> to Exit Bus`;
+    } else if (showDrivePrompt) {
+      this.interactPromptEl.innerHTML = nearBus
+        ? `Press <kbd>E</kbd> to Ride ${nearBus.name}'s Bus`
+        : `Press <kbd>E</kbd> to Drive ${nearVehicle!.definition.prompt}`;
     }
 
     // ---- HUD ---------------------------------------------------------------
@@ -505,6 +581,7 @@ export class GameApp {
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
     this.skyAtmosphere.update(frameDt);
+    this.updateSlapEffects(frameDt);
     this.monsoon.update(frameDt, activeFocusPos);
     this.wet.update(frameDt);
     this.clouds.update(frameDt);
@@ -600,9 +677,11 @@ export class GameApp {
       yaw: this.player.yaw,
       speed: speedMps,
       rx: av ? av.group.position.x : worldPlayerPos.x,
+      ry: av ? av.group.position.y : worldPlayerPos.y,
       rz: av ? av.group.position.z : worldPlayerPos.z,
       ryaw: av ? av.yaw : this.player.yaw,
       rsteer: av ? av.steerAngle : 0,
+      vehicleId: av ? av.definition.id : undefined,
     });
     this.mp.updateRemotes(frameDt);
 
@@ -679,6 +758,41 @@ export class GameApp {
     this.sound.playCrash(0.75, 'soft');
     this.gta.triggerBloodFlash('PEDESTRIAN IMPACT!');
     this.gta.reportCrash(0.9 * hits);
+  }
+
+  private spawnSlapEffect(pos: THREE.Vector3): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.28, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb703,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      }),
+    );
+    ring.position.copy(pos);
+    ring.lookAt(this.camera.position);
+    this.scene.add(ring);
+    this.slapEffects.push({ ring, age: 0 });
+  }
+
+  private updateSlapEffects(dt: number): void {
+    for (let i = this.slapEffects.length - 1; i >= 0; i--) {
+      const fx = this.slapEffects[i];
+      fx.age += dt;
+      const t = fx.age / 0.28;
+      if (t >= 1) {
+        this.scene.remove(fx.ring);
+        fx.ring.geometry.dispose();
+        (fx.ring.material as THREE.Material).dispose();
+        this.slapEffects.splice(i, 1);
+        continue;
+      }
+      const scale = 1 + t * 4.5;
+      fx.ring.scale.setScalar(scale);
+      fx.ring.lookAt(this.camera.position);
+      (fx.ring.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - t);
+    }
   }
 
   private teleportTo(spot: TeleportSpot): void {

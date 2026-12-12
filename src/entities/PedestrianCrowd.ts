@@ -411,9 +411,14 @@ export class PedestrianCrowd {
   }
 
   /**
-   * Slaps the nearest pedestrian in front of/near `playerPos` and knocks them down.
+   * Slaps the nearest pedestrian in close front range (`1.65m`) and knocks them down.
    */
-  public slapNearest(playerPos: THREE.Vector3, forwardDir: THREE.Vector3, range = 2.6): boolean {
+  public slapNearest(
+    playerPos: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    outHitPos?: THREE.Vector3,
+    range = 1.65,
+  ): boolean {
     let best: PedestrianAgent | null = null;
     let bestDistSq = range * range;
 
@@ -424,12 +429,16 @@ export class PedestrianCrowd {
       const distSq = dx * dx + dz * dz;
       if (distSq > bestDistSq) continue;
       const dot = dx * forwardDir.x + dz * forwardDir.z;
-      if (distSq > 0.64 && dot < -0.2) continue;
+      if (distSq > 0.35 && dot < 0.25) continue;
       bestDistSq = distSq;
       best = agent;
     }
 
     if (!best) return false;
+
+    if (outHitPos) {
+      outHitPos.set(best.root.position.x, best.root.position.y + 1.35, best.root.position.z);
+    }
 
     const dx = best.root.position.x - playerPos.x;
     const dz = best.root.position.z - playerPos.z;
@@ -439,9 +448,9 @@ export class PedestrianCrowd {
 
     best.deadTimer = 6.0;
     best.fallTilt = 0;
-    best.velX = nx * 4.8;
-    best.velZ = nz * 4.8;
-    best.velY = 2.4;
+    best.velX = nx * 5.2;
+    best.velZ = nz * 5.2;
+    best.velY = 2.6;
     return true;
   }
 

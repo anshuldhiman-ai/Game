@@ -18,9 +18,11 @@ export interface PlayerNetState {
   yaw: number;
   speed: number;
   rx: number;
+  ry?: number;
   rz: number;
   ryaw: number;
   rsteer: number;
+  vehicleId?: string;
   timestamp: number;
 }
 
