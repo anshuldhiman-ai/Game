@@ -138,34 +138,33 @@ export class VoiceChat {
       return;
     }
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    // Request getUserMedia IMMEDIATELY inside the user gesture before any async
+    // AudioContext resume so browsers never drop user-activation permission.
     let ctx: AudioContext | null = null;
-    if (AudioCtx) {
-      try {
-        ctx = new AudioCtx();
-        if (ctx.state === 'suspended') {
-          await ctx.resume();
-        }
-      } catch {
-        ctx = null;
-      }
-    }
-
     try {
-      this.rawStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
+      try {
+        this.rawStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (innerErr) {
+        const name = (innerErr as { name?: string })?.name;
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          throw innerErr;
+        }
+        // Fallback to plain audio:true if constrained audio fails on this device
+        this.rawStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
 
-      // Use rawStream directly at 100% gain for maximum WebRTC reliability;
-      // only route through AudioContext GainNode if user adjusts gain != 100%.
-      if (Math.abs(this.micGainValue - 1.0) >= 0.02 && ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (Math.abs(this.micGainValue - 1.0) >= 0.02 && AudioCtx) {
+        ctx = new AudioCtx();
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
@@ -184,7 +183,6 @@ export class VoiceChat {
           this.localStream = this.rawStream;
         }
       } else {
-        if (ctx) void ctx.close().catch(() => {});
         this.localStream = this.rawStream;
       }
 
@@ -197,10 +195,17 @@ export class VoiceChat {
       for (const peerId of this.getPeerIds()) {
         await this.attachLocalStreamAndOffer(peerId);
       }
-    } catch {
+    } catch (err) {
       if (ctx) void ctx.close().catch(() => {});
       this.enabled = false;
-      this.onStateChange(false, 'Mic Blocked');
+      const name = (err as { name?: string })?.name;
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        this.onStateChange(false, 'No Mic Found');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        this.onStateChange(false, 'Mic Busy');
+      } else {
+        this.onStateChange(false, 'Allow Mic in Browser');
+      }
     }
   }
 
