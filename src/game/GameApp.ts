@@ -8,6 +8,7 @@ import { Vehicle, type VehicleDefinition } from '../entities/Vehicle';
 import { VEHICLE_CATALOGUE, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
 import { InputManager } from '../input/InputManager';
 import { MAX_PLAYERS_PER_ROOM, MultiplayerClient } from '../net/MultiplayerClient';
+import { VoiceChat } from '../net/VoiceChat';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { PlayerMode } from '../types';
 import { CityLandmarks } from '../world/CityLandmarks';
@@ -73,6 +74,7 @@ export class GameApp {
   private cameraViewIndex = 0; // 0: Chase, 1: Close, 2: Hood/Cockpit, 3: Top-Down
   private input: InputManager;
   private mp: MultiplayerClient;
+  private voice!: VoiceChat;
 
   private mode: PlayerMode = 'foot';
   private playerName: string;
@@ -125,6 +127,7 @@ export class GameApp {
   private hudPlayersEl = document.getElementById('hud-players')!;
   private hudNetStatusEl = document.getElementById('hud-net-status')!;
   private hudFxEl = document.getElementById('hud-fx');
+  private hudMicBtn = document.getElementById('hud-mic-btn') as HTMLButtonElement | null;
 
   constructor(container: HTMLElement, playerName: string) {
     this.playerName = playerName;
@@ -167,7 +170,27 @@ export class GameApp {
         this.gta.triggerBloodFlash(`KNOCKED OUT BY ${attackerName.toUpperCase()}!`);
         this.gta.triggerWasted();
       },
+      (env) => {
+        void this.voice?.handleSignal(env);
+      },
+      (peerId) => {
+        this.voice?.removePeer(peerId);
+      },
     );
+
+    this.voice = new VoiceChat(
+      this.mp.localId,
+      (toPeerId, signal) => this.mp.sendVoiceSignal(toPeerId, signal),
+      () => this.mp.getPeerIds(),
+      (enabled, label) => {
+        if (!this.hudMicBtn) return;
+        this.hudMicBtn.textContent = `🎤 ${label}`;
+        this.hudMicBtn.classList.toggle('live', enabled);
+      },
+    );
+    this.hudMicBtn?.addEventListener('click', () => {
+      void this.voice.toggle();
+    });
 
     window.addEventListener('resize', this.onResize);
 
@@ -384,6 +407,9 @@ export class GameApp {
     if (sampled.headlightTogglePressed && this.mode === 'driving') {
       this.headlightsOn = !this.headlightsOn;
       this.sound.unlock();
+    }
+    if (sampled.voiceTogglePressed) {
+      void this.voice.toggle();
     }
     if (sampled.slapPressed && this.mode === 'foot' && !this.ridingBusRemoteId && this.player.transitionMode === 'none') {
       this.sound.unlock();
@@ -1437,6 +1463,7 @@ export class GameApp {
     this.postfx.dispose();
     this.envTarget?.dispose();
     this.pmrem.dispose();
+    this.voice.dispose();
     await this.mp.disconnect();
     this.renderer.dispose();
     this.renderer.domElement.remove();

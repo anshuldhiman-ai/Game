@@ -4,6 +4,7 @@ import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
 import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/VehicleBuilders';
 import { findVehicle } from '../entities/vehicle/VehicleCatalogue';
 import type { PlayerNetState } from '../types';
+import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
 export const MAX_PLAYERS_PER_ROOM = 5;
 
@@ -60,15 +61,21 @@ export class MultiplayerClient {
   private onPlayerCountChange: (count: number, statusText: string) => void;
   private lastBroadcastAt = 0;
   private onSlapCallback?: (attackerName: string) => void;
+  private onVoiceSignalCallback?: (env: VoiceSignalEnvelope) => void;
+  private onPeerLeftCallback?: (peerId: string) => void;
 
   constructor(
     scene: THREE.Scene,
     onPlayerCountChange: (count: number, statusText: string) => void,
     onSlap?: (attackerName: string) => void,
+    onVoiceSignal?: (env: VoiceSignalEnvelope) => void,
+    onPeerLeft?: (peerId: string) => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
     this.onSlapCallback = onSlap;
+    this.onVoiceSignalCallback = onVoiceSignal;
+    this.onPeerLeftCallback = onPeerLeft;
   }
 
   public async connect(roomCode: string, playerName: string): Promise<{ ok: boolean; error?: string }> {
@@ -101,6 +108,13 @@ export class MultiplayerClient {
       const data = payload as { targetId?: string; attackerName?: string } | undefined;
       if (data?.targetId === this.localId) {
         this.onSlapCallback?.(data.attackerName || 'Another Player');
+      }
+    });
+
+    channel.on('broadcast', { event: 'voice' }, ({ payload }) => {
+      const env = payload as VoiceSignalEnvelope | undefined;
+      if (env && env.from && env.signal) {
+        this.onVoiceSignalCallback?.(env);
       }
     });
 
@@ -163,6 +177,23 @@ export class MultiplayerClient {
       event: 'slap',
       payload: { targetId, attackerName },
     });
+  }
+
+  public sendVoiceSignal(toPeerId: string | undefined, signal: VoiceSignalPayload): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'voice',
+      payload: {
+        from: this.localId,
+        to: toPeerId,
+        signal,
+      } satisfies VoiceSignalEnvelope,
+    });
+  }
+
+  public getPeerIds(): string[] {
+    return Array.from(this.remotes.keys());
   }
 
   public findNearestRemotePlayer(
@@ -254,6 +285,7 @@ export class MultiplayerClient {
     this.scene.remove(remote.vehicleGroup);
     this.scene.remove(remote.label);
     this.remotes.delete(id);
+    this.onPeerLeftCallback?.(id);
   }
 
   private ensureRemoteVehicle(remote: RemoteAvatar, vehicleId: string): void {

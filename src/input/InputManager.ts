@@ -17,6 +17,7 @@ export class InputManager {
   private postQualityQueued = false;
   private headlightToggleQueued = false;
   private slapQueued = false;
+  private voiceToggleQueued = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private domElement: HTMLElement;
@@ -65,6 +66,9 @@ export class InputManager {
     }
     if (!e.repeat && e.code === 'KeyQ') {
       this.slapQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyV') {
+      this.voiceToggleQueued = true;
     }
     this.keys.add(e.code);
   };
@@ -146,6 +150,8 @@ export class InputManager {
     this.headlightToggleQueued = false;
     const slapPressed = this.slapQueued;
     this.slapQueued = false;
+    const voiceTogglePressed = this.voiceToggleQueued;
+    this.voiceToggleQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -164,6 +170,7 @@ export class InputManager {
       postQualityPressed,
       headlightTogglePressed,
       slapPressed,
+      voiceTogglePressed,
     };
   }
 
