@@ -274,7 +274,9 @@ export class IndiaWorld {
 
     // Main east-west avenue, split at x = 0 junction so zero planes overlap.
     addRoad(-63.5, 14, 14, 113, Math.PI / 2);
-    addRoad(63.5, 14, 14, 113, Math.PI / 2);
+    addRoad(45, 14, 14, 60, Math.PI / 2);
+    // East avenue extension leading through the East gateway onto the 2 km Airport Runway!
+    addRoad(106.5, 14, 14, 36, Math.PI / 2);
     // North-south avenue, split cleanly between z=14 and z=96 junctions.
     addRoad(0, 55.25, 14, 68.5, 0);
     addRoad(0, 114.5, 14, 24, 0);
@@ -571,6 +573,47 @@ export class IndiaWorld {
     signBoard.position.set(0, 6.1, 0);
     gantry.add(signBoard);
     this.group.add(gantry);
+
+    // 7b. Indian NHAI Green Highway Gantry for 2KM Airport Speedway (x = 92, z = 14)
+    const airGantry = new THREE.Group();
+    airGantry.position.set(92, 0, 14);
+    airGantry.rotation.y = Math.PI / 2;
+    for (const gx of [-8.2, 8.2]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 6.6, 10), steelMat);
+      post.position.set(gx, 3.3, 0);
+      post.castShadow = true;
+      airGantry.add(post);
+      this.physics.addStaticBox(92, 3.3, 14 + gx, 0.5, 6.6, 0.5);
+    }
+    const airBeam = new THREE.Mesh(new THREE.BoxGeometry(17.2, 0.36, 0.36), steelMat);
+    airBeam.position.set(0, 6.4, 0);
+    airGantry.add(airBeam);
+
+    const airCanvas = document.createElement('canvas');
+    airCanvas.width = 512;
+    airCanvas.height = 128;
+    const actx = airCanvas.getContext('2d')!;
+    actx.fillStyle = '#14532d';
+    actx.fillRect(0, 0, 512, 128);
+    actx.strokeStyle = '#ffffff';
+    actx.lineWidth = 6;
+    actx.strokeRect(8, 8, 496, 112);
+    actx.fillStyle = '#ffffff';
+    actx.font = 'bold 32px sans-serif';
+    actx.textAlign = 'center';
+    actx.fillText('AIRPORT 2KM SPEEDWAY  ↑', 256, 52);
+    actx.font = 'bold 21px sans-serif';
+    actx.fillStyle = '#fde047';
+    actx.fillText('NHAI EXPRESSWAY  •  MAX SPEED TEST', 256, 94);
+    const airTex = new THREE.CanvasTexture(airCanvas);
+    airTex.colorSpace = THREE.SRGBColorSpace;
+    const airBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(9.2, 2.1, 0.14),
+      new THREE.MeshStandardMaterial({ map: airTex, roughness: 0.4 }),
+    );
+    airBoard.position.set(0, 6.1, 0);
+    airGantry.add(airBoard);
+    this.group.add(airGantry);
 
     // 8. 3D Traffic Signals at Main Intersection (0, 14)
     const greenLightMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.5 });
@@ -1363,7 +1406,9 @@ export class IndiaWorld {
       [0, -WORLD_HALF_SIZE, len, 1.5],
       [0, WORLD_HALF_SIZE, len, 1.5],
       [-WORLD_HALF_SIZE, 0, 1.5, len],
-      [WORLD_HALF_SIZE, 0, 1.5, len],
+      // East wall split at z = 14 (z = 2..26) so cars drive straight onto the 2 km Airport Track!
+      [WORLD_HALF_SIZE, -59, 1.5, 122],
+      [WORLD_HALF_SIZE, 73, 1.5, 94],
     ];
 
     for (const [x, z, w, d] of walls) {

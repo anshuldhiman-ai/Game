@@ -1308,40 +1308,71 @@ export class GameApp {
     if (!ctx) return;
 
     const size = 144;
-    const scale = size / 240;
+    const scale = size / 290;
     const toMap = (wx: number, wz: number): [number, number] => [
-      size / 2 + wx * scale,
+      size / 2 + (wx - 12) * scale,
       size / 2 + wz * scale,
     ];
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#0d1522';
+    ctx.fillStyle = '#0b1320';
     ctx.fillRect(0, 0, size, size);
 
+    // City road grid + East Airport connector
     ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 6;
     const [r1x1, r1y1] = toMap(-115, 14);
-    const [r1x2, r1y2] = toMap(115, 14);
+    const [r1x2, r1y2] = toMap(135, 14);
     ctx.beginPath();
     ctx.moveTo(r1x1, r1y1);
     ctx.lineTo(r1x2, r1y2);
     ctx.stroke();
 
+    // 2 km Airport Runway strip on East edge
+    const [ax1, ay1] = toMap(135, 0);
+    const [ax2, ay2] = toMap(135, 140);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(ax1, ay1);
+    ctx.lineTo(ax2, ay2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 6;
     const [r2x1, r2y1] = toMap(0, 10);
-    const [r2x2, r2y2] = toMap(0, 118);
+    const [r2x2, r2y2] = toMap(0, 122);
     ctx.beginPath();
     ctx.moveTo(r2x1, r2y1);
     ctx.lineTo(r2x2, r2y2);
     ctx.stroke();
 
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4;
     const [lx1, ly1] = toMap(-82, -104);
     const [lx2, ly2] = toMap(82, 96);
     ctx.strokeRect(lx1, ly1, lx2 - lx1, ly2 - ly1);
 
-    const [tx, ty] = toMap(0, -64);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(tx - 6, ty - 6, 12, 12);
+    // Indian Landmark Markers
+    const drawPin = (wx: number, wz: number, bg: string, label: string) => {
+      const [mx, my] = toMap(wx, wz);
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(mx, my, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, mx, my + 0.5);
+    };
+    drawPin(0, -64, '#e2e8f0', 'T');
+    ctx.fillStyle = '#0f172a';
+    const [tmx, tmy] = toMap(0, -64);
+    ctx.fillText('T', tmx, tmy + 0.5);
+    drawPin(0, 122, '#d97706', 'I');
+    drawPin(28, 112, '#16a34a', 'P');
+    drawPin(-96, 0, '#6366f1', 'F');
+    drawPin(135, 24, '#0284c7', 'A');
 
     const drawDot = (wx: number, wz: number, color: string, r: number) => {
       const [mx, my] = toMap(wx, wz);
@@ -1357,23 +1388,43 @@ export class GameApp {
         v.group.position.x,
         v.group.position.z,
         isActive ? '#22c55e' : '#ff6a00',
-        isActive ? 4 : 3,
+        isActive ? 3.5 : 2.5,
       );
     }
     for (const ai of this.aiTraffic) {
-      drawDot(ai.mesh.group.position.x, ai.mesh.group.position.z, '#facc15', 2.4);
+      drawDot(ai.mesh.group.position.x, ai.mesh.group.position.z, '#facc15', 2.0);
     }
 
+    // Player directional heading arrow
     const av = this.activeVehicle;
     const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    const heading = this.mode === 'driving' && av ? av.yaw : this.player.yaw;
     const [px, py] = toMap(focus.x, focus.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-heading + Math.PI);
     ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(px, py, 4.2, 0, Math.PI * 2);
-    ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4.5, 5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-4.5, 5);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
+    // N / S / E / W Compass
+    ctx.fillStyle = 'rgba(255, 153, 51, 0.9)';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', size / 2, 9);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
+    ctx.fillText('S', size / 2, size - 7);
+    ctx.fillText('W', 8, size / 2 + 3);
+    ctx.fillText('E', size - 8, size / 2 + 3);
   }
 
   public async dispose(): Promise<void> {

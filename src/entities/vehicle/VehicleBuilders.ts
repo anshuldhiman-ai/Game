@@ -1496,10 +1496,10 @@ export function buildVehicleVisual(
     case 'bus':
       visual = buildGlbVehicle(
         spec,
-        '/models/volvo_style_coach_v2.glb',
+        '/models/volvo_style_coach_v4_lod2.glb',
         11.8,
         ['Steer_FL', 'Steer_FR', 'Wheel_DL', 'Wheel_TL', 'Wheel_DR', 'Wheel_TR'],
-        [0.72, 1.32, 4.45],
+        [-0.42, 1.32, 4.45],
         0,
         0xdc2626,
       );
