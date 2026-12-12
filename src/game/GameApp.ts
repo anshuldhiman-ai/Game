@@ -50,8 +50,6 @@ export class GameApp {
   private headlightMode: 0 | 1 | 2 = 0; // 0: OFF, 1: LOW BEAM, 2: HIGH BEAM
   private headlightL!: THREE.SpotLight;
   private headlightR!: THREE.SpotLight;
-  private headConeL!: THREE.Mesh;
-  private headConeR!: THREE.Mesh;
   private readonly hlFwd = new THREE.Vector3();
   private readonly hlRight = new THREE.Vector3();
   private timeOfDayIndex = 0; // 0: Morning East, 1: Noon South, 2: Sunset West, 3: Night North
@@ -189,6 +187,14 @@ export class GameApp {
       (peerId) => {
         this.voice?.removePeer(peerId);
       },
+      (timeOfDayIndex, monsoonActive) => {
+        this.timeOfDayIndex = ((timeOfDayIndex % 4) + 4) % 4;
+        this.headlightMode = this.timeOfDayIndex >= 2 ? (this.headlightMode || 1) : 0;
+        this.applyTimeOfDay();
+        if (typeof monsoonActive === 'boolean' && monsoonActive !== this.monsoon.active) {
+          this.applyMonsoonState(monsoonActive);
+        }
+      },
     );
 
     this.voice = new VoiceChat(
@@ -288,42 +294,10 @@ export class GameApp {
     // Realistic Sun corona, cratered Moon & drifting 3D clouds
     this.skyAtmosphere = new SkyAtmosphere(this.scene);
 
-    // Dual Real Vehicle Headlights + Feathered Volumetric Light Cones
-    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 60, Math.PI / 3.8, 0.72, 1.2);
-    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 60, Math.PI / 3.8, 0.72, 1.2);
+    // Dual Real Vehicle Headlights (real SpotLights only, no fake cone meshes)
+    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
     this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target);
-
-    const beamCanvas = document.createElement('canvas');
-    beamCanvas.width = 64;
-    beamCanvas.height = 128;
-    const bCtx = beamCanvas.getContext('2d');
-    if (bCtx) {
-      const grad = bCtx.createLinearGradient(0, 0, 0, 128);
-      grad.addColorStop(0, 'rgba(255, 245, 210, 0.85)');
-      grad.addColorStop(0.35, 'rgba(255, 245, 210, 0.32)');
-      grad.addColorStop(1, 'rgba(255, 245, 210, 0)');
-      bCtx.fillStyle = grad;
-      bCtx.fillRect(0, 0, 64, 128);
-    }
-    const beamTex = new THREE.CanvasTexture(beamCanvas);
-
-    const coneGeo = new THREE.ConeGeometry(2.1, 11, 16, 1, true);
-    coneGeo.translate(0, -5.5, 0);
-    coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xfff3c4,
-      map: beamTex,
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    this.headConeL = new THREE.Mesh(coneGeo, coneMat);
-    this.headConeR = new THREE.Mesh(coneGeo, coneMat);
-    this.headConeL.visible = false;
-    this.headConeR.visible = false;
-    this.scene.add(this.headConeL, this.headConeR);
   }
 
   /**
@@ -456,6 +430,7 @@ export class GameApp {
       this.timeOfDayIndex = (this.timeOfDayIndex + 1) % 4;
       this.headlightMode = this.timeOfDayIndex >= 2 ? (this.headlightMode || 1) : 0;
       this.applyTimeOfDay();
+      this.mp.sendWorldEnv(this.timeOfDayIndex, this.monsoon.active);
     }
     if (sampled.headlightTogglePressed && this.mode === 'driving') {
       this.headlightMode = ((this.headlightMode + 1) % 3) as 0 | 1 | 2;
@@ -507,17 +482,9 @@ export class GameApp {
       this.updateFxHud();
     }
     if (sampled.weatherTogglePressed) {
-      const raining = this.monsoon.toggle();
-      this.sound.unlock();
-      this.sound.setMonsoonRain(raining);
-      this.gta.setMonsoonActive(raining);
-      this.wet.setWet(raining);
-      // The deck thickens and darkens with the rain, then clears again.
-      this.clouds.setStormy(raining ? 1 : 0);
-      this.clouds.setLook(
-        (['morning', 'noon', 'sunset', 'night'] as const)[this.timeOfDayIndex],
-        this.sunDirection,
-      );
+      const raining = !this.monsoon.active;
+      this.applyMonsoonState(raining);
+      this.mp.sendWorldEnv(this.timeOfDayIndex, raining);
     }
     if (sampled.hornPressed && this.mode === 'driving') {
       this.sound.playHorn(engineProfileFor(this.activeVehicle));
@@ -1244,6 +1211,21 @@ export class GameApp {
     if (this.hudFxEl) this.hudFxEl.textContent = this.postfx.currentQuality.toUpperCase();
   }
 
+  private applyMonsoonState(raining: boolean): void {
+    if (this.monsoon.active !== raining) {
+      this.monsoon.toggle();
+    }
+    this.sound.unlock();
+    this.sound.setMonsoonRain(raining);
+    this.gta.setMonsoonActive(raining);
+    this.wet.setWet(raining);
+    this.clouds.setStormy(raining ? 1 : 0);
+    this.clouds.setLook(
+      (['morning', 'noon', 'sunset', 'night'] as const)[this.timeOfDayIndex],
+      this.sunDirection,
+    );
+  }
+
   private applyTimeOfDay(): void {
     const skyUniforms = this.sky.material.uniforms;
     const isNight = this.timeOfDayIndex === 3;
@@ -1333,8 +1315,6 @@ export class GameApp {
     if (this.mode !== 'driving' || !av || this.headlightMode === 0) {
       this.headlightL.intensity = 0;
       this.headlightR.intensity = 0;
-      this.headConeL.visible = false;
-      this.headConeR.visible = false;
       return;
     }
 
@@ -1347,19 +1327,17 @@ export class GameApp {
 
     const isLowLight = this.timeOfDayIndex >= 2;
     const isHighBeam = this.headlightMode === 2;
-    const spotPower = isHighBeam ? (isLowLight ? 380 : 185) : isLowLight ? 150 : 75;
-    const spotDist = isHighBeam ? 125 : 60;
+    const spotPower = isHighBeam ? (isLowLight ? 420 : 210) : isLowLight ? 175 : 85;
+    const spotDist = isHighBeam ? 135 : 65;
     const spotAngle = isHighBeam ? Math.PI / 5.4 : Math.PI / 3.8;
-    const spotPenumbra = isHighBeam ? 0.52 : 0.72;
-    const spotDecay = isHighBeam ? 0.95 : 1.2;
-    const aimDist = isHighBeam ? 44 : 17;
+    const spotPenumbra = isHighBeam ? 0.55 : 0.78;
+    const spotDecay = isHighBeam ? 0.92 : 1.15;
+    const aimDist = isHighBeam ? 46 : 18;
     const aimDrop = isHighBeam ? -0.55 : -1.75;
-    const coneOpacity = isHighBeam ? (isLowLight ? 0.28 : 0.14) : isLowLight ? 0.16 : 0.08;
-    (this.headConeL.material as THREE.MeshBasicMaterial).opacity = coneOpacity;
 
-    for (const [spot, cone, side] of [
-      [this.headlightL, this.headConeL, -1],
-      [this.headlightR, this.headConeR, 1],
+    for (const [spot, side] of [
+      [this.headlightL, -1],
+      [this.headlightR, 1],
     ] as const) {
       spot.distance = spotDist;
       spot.angle = spotAngle;
@@ -1374,15 +1352,6 @@ export class GameApp {
       spot.target.position.copy(spot.position).addScaledVector(this.hlFwd, aimDist);
       spot.target.position.y += aimDrop;
       spot.intensity = spotPower;
-
-      cone.position.copy(spot.position);
-      cone.lookAt(spot.target.position);
-      if (isHighBeam) {
-        cone.scale.set(1.25, 1.25, 1.85);
-      } else {
-        cone.scale.set(0.95, 0.95, 0.85);
-      }
-      cone.visible = true;
     }
   }
 

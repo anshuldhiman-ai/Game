@@ -63,6 +63,7 @@ export class MultiplayerClient {
   private onSlapCallback?: (attackerName: string, dirX: number, dirZ: number) => void;
   private onVoiceSignalCallback?: (env: VoiceSignalEnvelope) => void;
   private onPeerLeftCallback?: (peerId: string) => void;
+  private onWorldEnvCallback?: (timeOfDayIndex: number, monsoonActive?: boolean) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -70,12 +71,14 @@ export class MultiplayerClient {
     onSlap?: (attackerName: string, dirX: number, dirZ: number) => void,
     onVoiceSignal?: (env: VoiceSignalEnvelope) => void,
     onPeerLeft?: (peerId: string) => void,
+    onWorldEnv?: (timeOfDayIndex: number, monsoonActive?: boolean) => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
     this.onSlapCallback = onSlap;
     this.onVoiceSignalCallback = onVoiceSignal;
     this.onPeerLeftCallback = onPeerLeft;
+    this.onWorldEnvCallback = onWorldEnv;
   }
 
   public async connect(roomCode: string, playerName: string): Promise<{ ok: boolean; error?: string }> {
@@ -115,6 +118,13 @@ export class MultiplayerClient {
       const env = payload as VoiceSignalEnvelope | undefined;
       if (env && env.from && env.signal) {
         this.onVoiceSignalCallback?.(env);
+      }
+    });
+
+    channel.on('broadcast', { event: 'world_env' }, ({ payload }) => {
+      const data = payload as { timeOfDayIndex?: number; monsoonActive?: boolean } | undefined;
+      if (typeof data?.timeOfDayIndex === 'number') {
+        this.onWorldEnvCallback?.(data.timeOfDayIndex, data.monsoonActive);
       }
     });
 
@@ -176,6 +186,15 @@ export class MultiplayerClient {
       type: 'broadcast',
       event: 'slap',
       payload: { targetId, attackerName, dirX, dirZ },
+    });
+  }
+
+  public sendWorldEnv(timeOfDayIndex: number, monsoonActive: boolean): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'world_env',
+      payload: { timeOfDayIndex, monsoonActive },
     });
   }
 
