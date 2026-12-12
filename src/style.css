@@ -607,8 +607,155 @@ kbd {
   font-size: 12px;
 }
 
-@media (max-width: 768px) {
+.touch-btn.action.small {
+  height: 38px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.touch-btn.action.wide {
+  width: 100%;
+}
+
+.action-row {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.audio-mixer-panel {
+  position: absolute;
+  top: 56px;
+  left: 16px;
+  width: 268px;
+  background: rgba(11, 15, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  border-radius: 14px;
+  padding: 12px 14px;
+  pointer-events: auto;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+  z-index: 25;
+}
+
+.mixer-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ff9933;
+  margin-bottom: 10px;
+}
+
+.mixer-row {
+  display: grid;
+  grid-template-columns: 1fr 90px 38px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.mixer-row:last-child {
+  margin-bottom: 0;
+}
+
+.mixer-row input[type='range'] {
+  width: 100%;
+  accent-color: #ff9933;
+  cursor: pointer;
+}
+
+.mixer-row strong {
+  text-align: right;
+  font-size: 11px;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+}
+
+.beam-badge {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #64748b;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.beam-badge.low {
+  color: #fef08a;
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.18);
+}
+
+.beam-badge.high {
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+}
+
+@media (max-width: 900px) {
   .hud-bottom-left {
     display: none;
+  }
+
+  .hud-top-left {
+    max-width: calc(100vw - 140px);
+    gap: 6px;
+    top: 10px;
+    left: 10px;
+  }
+
+  .pill {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
+  .hud-top-right {
+    top: 10px;
+    right: 10px;
+  }
+
+  .minimap {
+    width: 96px;
+    height: 96px;
+  }
+
+  .hud-bottom-right {
+    top: 114px;
+    bottom: auto;
+    right: 10px;
+  }
+
+  .speedo-card {
+    width: 132px;
+    padding: 8px 10px;
+  }
+
+  .speed-gauge {
+    width: 98px;
+    height: 56px;
+  }
+
+  .speed-readout {
+    margin-top: -28px;
+  }
+
+  .speed-readout span {
+    font-size: 22px;
+  }
+
+  .action-pad {
+    bottom: 18px;
+    right: 12px;
+  }
+
+  .dpad {
+    bottom: 18px;
+    left: 12px;
   }
 }

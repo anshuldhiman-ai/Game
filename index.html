@@ -49,6 +49,26 @@
         <div class="pill">FPS <strong id="hud-fps">60</strong></div>
         <div class="pill">FX <strong id="hud-fx">BALANCED</strong></div>
         <button id="hud-mic-btn" type="button" class="pill mic-btn">🎤 Mic OFF (V)</button>
+        <button id="hud-audio-btn" type="button" class="pill mic-btn">🔊 Audio</button>
+      </div>
+
+      <div id="audio-mixer-panel" class="audio-mixer-panel" hidden>
+        <div class="mixer-title">Audio &amp; Voice Mixer</div>
+        <label class="mixer-row">
+          <span>Game Sound</span>
+          <input id="vol-game" type="range" min="0" max="100" value="90" />
+          <strong id="vol-game-val">90%</strong>
+        </label>
+        <label class="mixer-row">
+          <span>My Mic (Others Hear)</span>
+          <input id="vol-mic" type="range" min="0" max="200" value="100" />
+          <strong id="vol-mic-val">100%</strong>
+        </label>
+        <label class="mixer-row">
+          <span>Friends Voice</span>
+          <input id="vol-friends" type="range" min="0" max="100" value="100" />
+          <strong id="vol-friends-val">100%</strong>
+        </label>
       </div>
 
       <div class="hud-top-right">
@@ -83,6 +103,7 @@
         <div class="speedo-card">
           <div class="speedo-top-row">
             <span id="hud-gear" class="gear-badge">P</span>
+            <span id="hud-beam-badge" class="beam-badge off">LIGHTS OFF</span>
             <span id="hud-nitro" class="nitro-badge">NITRO</span>
           </div>
           <svg class="speed-gauge" viewBox="0 0 120 70">
@@ -114,8 +135,16 @@
           <button type="button" data-key="KeyD" class="touch-btn right">▶</button>
         </div>
         <div class="action-pad">
-          <button type="button" id="touch-interact" class="touch-btn action">E</button>
-          <button type="button" data-key="Space" class="touch-btn action">JUMP / BRK</button>
+          <div class="action-row">
+            <button type="button" data-key="KeyL" class="touch-btn action small">LIGHTS</button>
+            <button type="button" data-key="KeyC" class="touch-btn action small">CAM</button>
+            <button type="button" data-key="KeyQ" class="touch-btn action small">SLAP</button>
+          </div>
+          <div class="action-row">
+            <button type="button" data-key="ShiftLeft" class="touch-btn action">NITRO / SPR</button>
+            <button type="button" id="touch-interact" class="touch-btn action">DRIVE / EXIT</button>
+          </div>
+          <button type="button" data-key="Space" class="touch-btn action wide">JUMP / BRAKE</button>
         </div>
       </div>
     </div>

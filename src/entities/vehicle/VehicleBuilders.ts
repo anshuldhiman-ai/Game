@@ -1214,7 +1214,7 @@ export function buildMiniTruck(spec: VehicleSpec): VehicleVisual {
 // ---------------------------------------------------------------------------
 // Supercar — keeps the sculpted GLB, rebuilt around the new physics
 // ---------------------------------------------------------------------------
-function buildSupercar(spec: VehicleSpec): VehicleVisual {
+function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
   const root = new THREE.Group();
   const brakeMat = VEHICLE_MATERIALS.brake();
   const reverseMat = new THREE.MeshStandardMaterial({
@@ -1274,6 +1274,16 @@ function buildSupercar(spec: VehicleSpec): VehicleVisual {
   void loadSupercarModel().then((model) => {
     if (!model) return;
     root.remove(placeholder);
+    if (color !== undefined) {
+      model.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (mat && mat.name && /color1|paint|body/i.test(mat.name) && !/glass|window|tire|wheel|interior|lamp|light/i.test(mesh.name)) {
+          mesh.material = makePaint(color);
+        }
+      });
+    }
     root.add(model);
 
     // Group CarConcept.glb door meshes under front-hinged pivots on their actual side!
@@ -1516,7 +1526,7 @@ export function buildVehicleVisual(
       );
       break;
     case 'supercar':
-      visual = buildSupercar(spec);
+      visual = buildSupercar(spec, color);
       break;
     default:
       visual = buildSedan(spec);

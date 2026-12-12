@@ -168,51 +168,70 @@ export function makeAsphaltMaps(): SurfaceMaps {
   const ctx = alb.ctx;
 
   // Shoulder/curb strips down each edge of the tile.
-  ctx.fillStyle = '#6a665e';
+  ctx.fillStyle = '#5f5c55';
   ctx.fillRect(0, 0, 24, S);
   ctx.fillRect(S - 24, 0, 24, S);
 
-  // Deep uniform asphalt base.
-  ctx.fillStyle = '#26292f';
+  // Forza Horizon-grade deep charcoal bitumen asphalt base.
+  ctx.fillStyle = '#181b20';
   ctx.fillRect(24, 0, S - 48, S);
 
-  // Fine aggregate speckle for crisp tarmac texture without blotchy patches.
-  for (let i = 0; i < 24000; i++) {
-    const v = 30 + Math.floor(Math.random() * 34);
+  // Subtle twin lane tire-wear tracks for photorealistic highway depth.
+  const leftTrack = ctx.createLinearGradient(70, 0, 210, 0);
+  leftTrack.addColorStop(0, 'rgba(12,14,17,0)');
+  leftTrack.addColorStop(0.5, 'rgba(10,12,15,0.34)');
+  leftTrack.addColorStop(1, 'rgba(12,14,17,0)');
+  ctx.fillStyle = leftTrack;
+  ctx.fillRect(70, 0, 140, S);
+
+  const rightTrack = ctx.createLinearGradient(S - 210, 0, S - 70, 0);
+  rightTrack.addColorStop(0, 'rgba(12,14,17,0)');
+  rightTrack.addColorStop(0.5, 'rgba(10,12,15,0.34)');
+  rightTrack.addColorStop(1, 'rgba(12,14,17,0)');
+  ctx.fillStyle = rightTrack;
+  ctx.fillRect(S - 210, 0, 140, S);
+
+  // Crisp fine mineral aggregate micro-grain (Forza-style tarmac detail).
+  for (let i = 0; i < 36000; i++) {
+    const v = 22 + Math.floor(Math.random() * 44);
     ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-    const sz = Math.random() > 0.85 ? 2 : 1;
+    const sz = Math.random() > 0.88 ? 2 : 1;
     ctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, sz, sz);
   }
 
-  // Centre line: Indian highways use dashed amber. One tile covers 16 m of
-  // road, so a 160 px step is a 5 m gap with a 2.25 m painted dash.
-  ctx.fillStyle = 'rgba(240,196,74,0.9)';
+  // Centre line: crisp Indian highway dashed amber markings.
+  ctx.fillStyle = 'rgba(245,198,66,0.95)';
   for (let y = 4; y < S; y += 160) {
-    ctx.fillRect(S / 2 - 5, y, 10, 72);
+    ctx.fillRect(S / 2 - 5, y, 10, 74);
   }
-  // White shoulder lines.
-  ctx.fillStyle = 'rgba(240,242,246,0.86)';
+  // Crisp white shoulder edge lines.
+  ctx.fillStyle = 'rgba(244,246,250,0.9)';
   ctx.fillRect(32, 0, 5, S);
   ctx.fillRect(S - 37, 0, 5, S);
 
-  // Rub the paint slightly so it does not look freshly applied.
-  ctx.globalAlpha = 0.35;
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillStyle = 'rgba(35,38,43,0.7)';
+  // Light weathering speckles on road markings.
+  ctx.globalAlpha = 0.25;
+  for (let i = 0; i < 1800; i++) {
+    ctx.fillStyle = 'rgba(24,27,32,0.75)';
     ctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, 2, 2);
   }
   ctx.globalAlpha = 1;
 
-  // --- roughness (uniform matte tarmac, no fake shining patches) ----------
+  // --- roughness (balanced matte-satin asphalt so headlights & sun catch grain cleanly) ---
   const rough = canvas(S);
   const rctx = rough.ctx;
-  rctx.fillStyle = '#e2e2e2';
+  rctx.fillStyle = '#d4d4d4';
   rctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 8000; i++) {
+    const rv = 185 + Math.floor(Math.random() * 45);
+    rctx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, 2, 2);
+  }
   void heights;
 
   return {
     albedo: finishAlbedo(alb.c, repeat),
-    normal: heightToNormal(hgt.c, 2.6, repeat),
+    normal: heightToNormal(hgt.c, 3.1, repeat),
     roughness: finishData(rough.c, repeat),
   };
 }

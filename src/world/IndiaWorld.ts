@@ -323,26 +323,64 @@ export class IndiaWorld {
       this.group.add(pad);
     }
 
-    // Glowing Cat-Eye Road Reflectors along the main avenues
-    const studGeo = new THREE.BoxGeometry(0.16, 0.035, 0.16);
-    const studMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-    const studPositions: Array<[number, number]> = [];
+    // Indian Cat-Eye Road Reflectors (beveled aluminum housing + glowing amber/red/white studs)
+    const housingGeo = new THREE.BoxGeometry(0.24, 0.026, 0.24);
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.75,
+      roughness: 0.28,
+    });
+    const studGeo = new THREE.BoxGeometry(0.16, 0.036, 0.09);
+    const amberMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
+
+    const centerPositions: Array<[number, number, number]> = [];
+    const edgePositions: Array<[number, number, number]> = [];
+
+    // East-West Rajpath / Janpath Avenue (z = 14)
     for (let x = -74; x <= 74; x += 8) {
       if (Math.abs(x) < 9) continue;
-      studPositions.push([x, 14]);
+      centerPositions.push([x, 14, Math.PI / 2]);
+      edgePositions.push([x, 14 - 5.9, Math.PI / 2], [x, 14 + 5.9, Math.PI / 2]);
     }
+    // North-South Avenue (x = 0)
     for (let z = 24; z <= 86; z += 8) {
       if (Math.abs(z - 52) < 6) continue;
-      studPositions.push([0, z]);
+      centerPositions.push([0, z, 0]);
+      edgePositions.push([-5.9, z, 0], [5.9, z, 0]);
     }
-    const studs = new THREE.InstancedMesh(studGeo, studMat, studPositions.length);
+    // 2 km Airport Runway / Speed Track (x = 115, z = 0..1760)
+    for (let z = 10; z <= 1760; z += 18) {
+      centerPositions.push([115, z, 0]);
+      edgePositions.push([115 - 8.5, z, 0], [115 + 8.5, z, 0]);
+    }
+
+    const totalStuds = centerPositions.length + edgePositions.length;
+    const housings = new THREE.InstancedMesh(housingGeo, housingMat, totalStuds);
+    const centerStuds = new THREE.InstancedMesh(studGeo, amberMat, centerPositions.length);
+    const edgeStuds = new THREE.InstancedMesh(studGeo, edgeMat, edgePositions.length);
     const sDummy = new THREE.Object3D();
-    studPositions.forEach(([sx, sz], idx) => {
-      sDummy.position.set(sx, ROAD_Y + 0.018, sz);
+
+    centerPositions.forEach(([sx, sz, rotY], idx) => {
+      sDummy.position.set(sx, ROAD_Y + 0.013, sz);
+      sDummy.rotation.set(0, rotY, 0);
       sDummy.updateMatrix();
-      studs.setMatrixAt(idx, sDummy.matrix);
+      housings.setMatrixAt(idx, sDummy.matrix);
+      sDummy.position.set(sx, ROAD_Y + 0.02, sz);
+      sDummy.updateMatrix();
+      centerStuds.setMatrixAt(idx, sDummy.matrix);
     });
-    this.group.add(studs);
+    edgePositions.forEach(([sx, sz, rotY], idx) => {
+      const hIdx = centerPositions.length + idx;
+      sDummy.position.set(sx, ROAD_Y + 0.013, sz);
+      sDummy.rotation.set(0, rotY, 0);
+      sDummy.updateMatrix();
+      housings.setMatrixAt(hIdx, sDummy.matrix);
+      sDummy.position.set(sx, ROAD_Y + 0.02, sz);
+      sDummy.updateMatrix();
+      edgeStuds.setMatrixAt(idx, sDummy.matrix);
+    });
+    this.group.add(housings, centerStuds, edgeStuds);
   }
 
   private build3DRoadDetailsAndRoundabout(): void {

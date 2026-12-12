@@ -47,11 +47,13 @@ export class GameApp {
   private clouds!: CloudLayer;
   private skyAtmosphere!: SkyAtmosphere;
   private sunDirection = new THREE.Vector3();
-  private headlightsOn = false;
+  private headlightMode: 0 | 1 | 2 = 0; // 0: OFF, 1: LOW BEAM, 2: HIGH BEAM
   private headlightL!: THREE.SpotLight;
   private headlightR!: THREE.SpotLight;
   private headConeL!: THREE.Mesh;
   private headConeR!: THREE.Mesh;
+  private readonly hlFwd = new THREE.Vector3();
+  private readonly hlRight = new THREE.Vector3();
   private timeOfDayIndex = 0; // 0: Morning East, 1: Noon South, 2: Sunset West, 3: Night North
   private sound = new SoundManager();
   private aiTraffic: Array<{ mesh: AutoRickshaw; progress: number; speed: number }> = [];
@@ -128,6 +130,15 @@ export class GameApp {
   private hudNetStatusEl = document.getElementById('hud-net-status')!;
   private hudFxEl = document.getElementById('hud-fx');
   private hudMicBtn = document.getElementById('hud-mic-btn') as HTMLButtonElement | null;
+  private hudBeamBadge = document.getElementById('hud-beam-badge');
+  private hudAudioBtn = document.getElementById('hud-audio-btn') as HTMLButtonElement | null;
+  private audioMixerPanel = document.getElementById('audio-mixer-panel');
+  private volGameInput = document.getElementById('vol-game') as HTMLInputElement | null;
+  private volMicInput = document.getElementById('vol-mic') as HTMLInputElement | null;
+  private volFriendsInput = document.getElementById('vol-friends') as HTMLInputElement | null;
+  private volGameVal = document.getElementById('vol-game-val');
+  private volMicVal = document.getElementById('vol-mic-val');
+  private volFriendsVal = document.getElementById('vol-friends-val');
 
   constructor(container: HTMLElement, playerName: string) {
     this.playerName = playerName;
@@ -194,6 +205,29 @@ export class GameApp {
       void this.voice.toggle();
     });
 
+    this.hudAudioBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hudAudioBtn?.blur();
+      if (this.audioMixerPanel) {
+        this.audioMixerPanel.hidden = !this.audioMixerPanel.hidden;
+      }
+    });
+    this.volGameInput?.addEventListener('input', () => {
+      const pct = Number(this.volGameInput!.value);
+      this.sound.setMasterVolume(pct / 100);
+      if (this.volGameVal) this.volGameVal.textContent = `${pct}%`;
+    });
+    this.volMicInput?.addEventListener('input', () => {
+      const pct = Number(this.volMicInput!.value);
+      this.voice.setMicGain(pct / 100);
+      if (this.volMicVal) this.volMicVal.textContent = `${pct}%`;
+    });
+    this.volFriendsInput?.addEventListener('input', () => {
+      const pct = Number(this.volFriendsInput!.value);
+      this.voice.setRemoteVolume(pct / 100);
+      if (this.volFriendsVal) this.volFriendsVal.textContent = `${pct}%`;
+    });
+
     window.addEventListener('resize', this.onResize);
 
     // Audio is the one subsystem a test cannot see in a screenshot, so expose
@@ -252,16 +286,31 @@ export class GameApp {
     // Realistic Sun corona, cratered Moon & drifting 3D clouds
     this.skyAtmosphere = new SkyAtmosphere(this.scene);
 
-    // Dual Real Vehicle Headlights + Volumetric Light Cones
-    this.headlightL = new THREE.SpotLight(0xfff5d6, 0, 65, Math.PI / 5, 0.45, 1.15);
-    this.headlightR = new THREE.SpotLight(0xfff5d6, 0, 65, Math.PI / 5, 0.45, 1.15);
+    // Dual Real Vehicle Headlights + Feathered Volumetric Light Cones
+    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 60, Math.PI / 3.8, 0.72, 1.2);
+    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 60, Math.PI / 3.8, 0.72, 1.2);
     this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target);
 
-    const coneGeo = new THREE.ConeGeometry(2.2, 11, 16, 1, true);
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 64;
+    beamCanvas.height = 128;
+    const bCtx = beamCanvas.getContext('2d');
+    if (bCtx) {
+      const grad = bCtx.createLinearGradient(0, 0, 0, 128);
+      grad.addColorStop(0, 'rgba(255, 245, 210, 0.85)');
+      grad.addColorStop(0.35, 'rgba(255, 245, 210, 0.32)');
+      grad.addColorStop(1, 'rgba(255, 245, 210, 0)');
+      bCtx.fillStyle = grad;
+      bCtx.fillRect(0, 0, 64, 128);
+    }
+    const beamTex = new THREE.CanvasTexture(beamCanvas);
+
+    const coneGeo = new THREE.ConeGeometry(2.1, 11, 16, 1, true);
     coneGeo.translate(0, -5.5, 0);
     coneGeo.rotateX(-Math.PI / 2);
     const coneMat = new THREE.MeshBasicMaterial({
       color: 0xfff3c4,
+      map: beamTex,
       transparent: true,
       opacity: 0.14,
       depthWrite: false,
@@ -403,11 +452,11 @@ export class GameApp {
     }
     if (sampled.timeTogglePressed) {
       this.timeOfDayIndex = (this.timeOfDayIndex + 1) % 4;
-      this.headlightsOn = this.timeOfDayIndex >= 2;
+      this.headlightMode = this.timeOfDayIndex >= 2 ? (this.headlightMode || 1) : 0;
       this.applyTimeOfDay();
     }
     if (sampled.headlightTogglePressed && this.mode === 'driving') {
-      this.headlightsOn = !this.headlightsOn;
+      this.headlightMode = ((this.headlightMode + 1) % 3) as 0 | 1 | 2;
       this.sound.unlock();
     }
     if (sampled.voiceTogglePressed) {
@@ -1265,7 +1314,20 @@ export class GameApp {
 
   private updateHeadlight(): void {
     const av = this.activeVehicle;
-    if (this.mode !== 'driving' || !av || !this.headlightsOn) {
+    if (this.hudBeamBadge) {
+      if (this.mode !== 'driving' || this.headlightMode === 0) {
+        this.hudBeamBadge.textContent = 'LIGHTS OFF';
+        this.hudBeamBadge.className = 'beam-badge off';
+      } else if (this.headlightMode === 1) {
+        this.hudBeamBadge.textContent = 'LOW BEAM';
+        this.hudBeamBadge.className = 'beam-badge low';
+      } else {
+        this.hudBeamBadge.textContent = 'HIGH BEAM';
+        this.hudBeamBadge.className = 'beam-badge high';
+      }
+    }
+
+    if (this.mode !== 'driving' || !av || this.headlightMode === 0) {
       this.headlightL.intensity = 0;
       this.headlightR.intensity = 0;
       this.headConeL.visible = false;
@@ -1274,34 +1336,49 @@ export class GameApp {
     }
 
     const half = av.definition.spec.half;
-    const fwd = new THREE.Vector3(Math.sin(av.yaw), 0, Math.cos(av.yaw));
-    const right = new THREE.Vector3(Math.cos(av.yaw), 0, -Math.sin(av.yaw));
+    this.hlFwd.set(Math.sin(av.yaw), 0, Math.cos(av.yaw));
+    this.hlRight.set(Math.cos(av.yaw), 0, -Math.sin(av.yaw));
     const frontOffset = half[2] * 0.96;
     const sideOffset = half[0] * 0.64;
     const height = av.definition.id === 'bus' ? 1.05 : half[1] * 0.68;
 
     const isLowLight = this.timeOfDayIndex >= 2;
-    const spotPower = isLowLight ? 210 : 95;
-    const coneOpacity = isLowLight ? 0.22 : 0.1;
+    const isHighBeam = this.headlightMode === 2;
+    const spotPower = isHighBeam ? (isLowLight ? 380 : 185) : isLowLight ? 150 : 75;
+    const spotDist = isHighBeam ? 125 : 60;
+    const spotAngle = isHighBeam ? Math.PI / 5.4 : Math.PI / 3.8;
+    const spotPenumbra = isHighBeam ? 0.52 : 0.72;
+    const spotDecay = isHighBeam ? 0.95 : 1.2;
+    const aimDist = isHighBeam ? 44 : 17;
+    const aimDrop = isHighBeam ? -0.55 : -1.75;
+    const coneOpacity = isHighBeam ? (isLowLight ? 0.28 : 0.14) : isLowLight ? 0.16 : 0.08;
     (this.headConeL.material as THREE.MeshBasicMaterial).opacity = coneOpacity;
 
     for (const [spot, cone, side] of [
       [this.headlightL, this.headConeL, -1],
       [this.headlightR, this.headConeR, 1],
     ] as const) {
+      spot.distance = spotDist;
+      spot.angle = spotAngle;
+      spot.penumbra = spotPenumbra;
+      spot.decay = spotDecay;
       spot.position
         .copy(av.group.position)
-        .add(new THREE.Vector3(0, height, 0))
-        .addScaledVector(fwd, frontOffset)
-        .addScaledVector(right, side * sideOffset);
-      spot.target.position
-        .copy(spot.position)
-        .addScaledVector(fwd, 28)
-        .add(new THREE.Vector3(0, -1.6, 0));
+        .addScaledVector(this.hlFwd, frontOffset)
+        .addScaledVector(this.hlRight, side * sideOffset);
+      spot.position.y += height;
+
+      spot.target.position.copy(spot.position).addScaledVector(this.hlFwd, aimDist);
+      spot.target.position.y += aimDrop;
       spot.intensity = spotPower;
 
       cone.position.copy(spot.position);
       cone.lookAt(spot.target.position);
+      if (isHighBeam) {
+        cone.scale.set(1.25, 1.25, 1.85);
+      } else {
+        cone.scale.set(0.95, 0.95, 0.85);
+      }
       cone.visible = true;
     }
   }

@@ -96,14 +96,11 @@ export function findVehicle(id: string): VehicleDefinition {
  * carriageway (India drives on the left) and clear of the static geometry.
  */
 export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: number; color?: number }> = [
-  // All vehicles parked neatly in the India Gate Parking Plaza (x = 18..40, z = 102..122).
+  // Curated fleet in India Gate Parking: 3 Rath Supercars (different liveries), Samrat 4x4, Auto, and Volvo Bus.
   { id: 'supercar', x: 20, z: 106, yaw: -Math.PI / 2 },
-  // { id: 'ferrari', x: 20, z: 112, yaw: -Math.PI / 2 },
-  { id: 'hatchback', x: 20, z: 112, yaw: -Math.PI / 2, color: 0xf97316 },
+  { id: 'supercar', x: 20, z: 112, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  { id: 'supercar', x: 27, z: 102, yaw: 0, color: 0x10b981 },
   { id: 'premium-suv', x: 20, z: 118, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'sedan', x: 27, z: 102, yaw: 0, color: 0x2563eb },
-  { id: 'boxy-suv', x: 27, z: 122, yaw: Math.PI, color: 0x15803d },
-  { id: 'offroader', x: 34, z: 112, yaw: -Math.PI / 2, color: 0x1e293b },
   { id: 'auto', x: 34, z: 106, yaw: -Math.PI / 2 },
   { id: 'bus', x: 34, z: 118, yaw: -Math.PI / 2 },
 ];

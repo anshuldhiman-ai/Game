@@ -103,7 +103,10 @@ export class InputManager {
   };
 
   private setupMobileButtons(): void {
-    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const isTouch =
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0 ||
+      window.matchMedia('(pointer: coarse)').matches;
     const mobileControls = document.getElementById('mobile-controls');
     if (isTouch && mobileControls) {
       mobileControls.hidden = false;
@@ -115,6 +118,16 @@ export class InputManager {
       btn.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         this.keys.add(code);
+        if (code === 'KeyQ') this.slapQueued = true;
+        else if (code === 'KeyL') this.headlightToggleQueued = true;
+        else if (code === 'KeyC') this.cameraSwitchQueued = true;
+        else if (code === 'KeyR') this.radioQueued = true;
+        else if (code === 'KeyV') this.voiceToggleQueued = true;
+        else if (code === 'KeyH') this.hornQueued = true;
+        else if (code === 'KeyT') this.timeToggleQueued = true;
+        else if (code === 'KeyG') this.giantToggleQueued = true;
+        else if (code === 'KeyK') this.weatherToggleQueued = true;
+        else if (code === 'KeyP') this.postQualityQueued = true;
       });
       const release = () => this.keys.delete(code);
       btn.addEventListener('pointerup', release);

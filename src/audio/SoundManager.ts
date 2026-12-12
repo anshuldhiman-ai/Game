@@ -82,6 +82,18 @@ export class SoundManager {
   private prevThrottle = 0;
   private crashVariant = 0;
   private synthSilenced = false;
+  private masterVolume = 0.9;
+
+  public setMasterVolume(vol: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, vol));
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
+  }
 
   // -------------------------------------------------------------------------
   // Graph setup
@@ -105,7 +117,7 @@ export class SoundManager {
       comp.release.value = 0.18;
 
       this.master = ctx.createGain();
-      this.master.gain.value = 0.9;
+      this.master.gain.value = this.masterVolume;
       this.master.connect(comp);
       comp.connect(ctx.destination);
 

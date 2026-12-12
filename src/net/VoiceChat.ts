@@ -22,7 +22,12 @@ const RTC_CONFIG: RTCConfiguration = {
  * Realtime broadcast channel. Works out of the box with zero extra servers.
  */
 export class VoiceChat {
+  private rawStream: MediaStream | null = null;
   private localStream: MediaStream | null = null;
+  private micCtx: AudioContext | null = null;
+  private micGainNode: GainNode | null = null;
+  private micGainValue = 1.0;
+  private remoteVolume = 1.0;
   private peers = new Map<string, { pc: RTCPeerConnection; audio: HTMLAudioElement }>();
   private enabled = false;
   private localId: string;
@@ -46,6 +51,28 @@ export class VoiceChat {
     return this.enabled;
   }
 
+  public setMicGain(gain: number): void {
+    this.micGainValue = Math.max(0, Math.min(2, gain));
+    if (this.micGainNode && this.micCtx) {
+      this.micGainNode.gain.setTargetAtTime(this.micGainValue, this.micCtx.currentTime, 0.02);
+    }
+  }
+
+  public getMicGain(): number {
+    return this.micGainValue;
+  }
+
+  public setRemoteVolume(vol: number): void {
+    this.remoteVolume = Math.max(0, Math.min(1, vol));
+    for (const entry of this.peers.values()) {
+      entry.audio.volume = this.remoteVolume;
+    }
+  }
+
+  public getRemoteVolume(): number {
+    return this.remoteVolume;
+  }
+
   public async toggle(): Promise<void> {
     if (this.enabled) {
       this.disable();
@@ -62,7 +89,7 @@ export class VoiceChat {
     }
 
     try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
+      this.rawStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -70,6 +97,25 @@ export class VoiceChat {
         },
         video: false,
       });
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(this.rawStream);
+        const gain = ctx.createGain();
+        gain.gain.value = this.micGainValue;
+        const dest = ctx.createMediaStreamDestination();
+        src.connect(gain);
+        gain.connect(dest);
+        this.micCtx = ctx;
+        this.micGainNode = gain;
+        this.localStream = dest.stream;
+      } else {
+        this.localStream = this.rawStream;
+      }
+
       this.enabled = true;
       this.onStateChange(true, 'Voice LIVE (V)');
 
@@ -88,11 +134,22 @@ export class VoiceChat {
 
   public disable(): void {
     this.enabled = false;
+    if (this.rawStream) {
+      for (const track of this.rawStream.getTracks()) {
+        track.stop();
+      }
+      this.rawStream = null;
+    }
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         track.stop();
       }
       this.localStream = null;
+    }
+    if (this.micCtx) {
+      void this.micCtx.close().catch(() => {});
+      this.micCtx = null;
+      this.micGainNode = null;
     }
     for (const peerId of Array.from(this.peers.keys())) {
       this.removePeer(peerId);
@@ -117,6 +174,7 @@ export class VoiceChat {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     const audio = document.createElement('audio');
     audio.autoplay = true;
+    audio.volume = this.remoteVolume;
     audio.setAttribute('playsinline', 'true');
     document.body.appendChild(audio);
 
