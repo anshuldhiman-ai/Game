@@ -13,6 +13,7 @@ interface RemoteAvatar {
   vehicleGroup: THREE.Group;
   vehicleVisual: VehicleVisual | null;
   vehicleId: string | null;
+  vehicleColor?: number;
   wheelSpin: number;
   label: THREE.Sprite;
   target: PlayerNetState;
@@ -215,6 +216,16 @@ export class MultiplayerClient {
     return Array.from(this.remotes.keys());
   }
 
+  public getOccupiedVehicleIndices(): Set<number> {
+    const occupied = new Set<number>();
+    for (const remote of this.remotes.values()) {
+      if (remote.target.mode === 'driving' && typeof remote.target.vehicleSpawnIndex === 'number') {
+        occupied.add(remote.target.vehicleSpawnIndex);
+      }
+    }
+    return occupied;
+  }
+
   public findNearestRemotePlayer(
     pos: THREE.Vector3,
     fwd: THREE.Vector3,
@@ -307,8 +318,14 @@ export class MultiplayerClient {
     this.onPeerLeftCallback?.(id);
   }
 
-  private ensureRemoteVehicle(remote: RemoteAvatar, vehicleId: string): void {
-    if (remote.vehicleId === vehicleId && remote.vehicleVisual) return;
+  private ensureRemoteVehicle(remote: RemoteAvatar, vehicleId: string, vehicleColor?: number): void {
+    if (
+      remote.vehicleId === vehicleId &&
+      remote.vehicleColor === vehicleColor &&
+      remote.vehicleVisual
+    ) {
+      return;
+    }
 
     if (remote.character.group.parent !== this.scene) {
       this.scene.add(remote.character.group);
@@ -316,7 +333,7 @@ export class MultiplayerClient {
     remote.vehicleGroup.clear();
 
     const def = findVehicle(vehicleId);
-    const visual = buildVehicleVisual(def.id, def.spec);
+    const visual = buildVehicleVisual(def.id, def.spec, vehicleColor);
     visual.root.position.y = visual.groundDropY ?? 0;
     remote.vehicleGroup.add(visual.root);
 
@@ -328,6 +345,7 @@ export class MultiplayerClient {
 
     remote.vehicleVisual = visual;
     remote.vehicleId = vehicleId;
+    remote.vehicleColor = vehicleColor;
   }
 
   public updateRemotes(dt: number): void {
@@ -337,7 +355,7 @@ export class MultiplayerClient {
 
       if (t.mode === 'driving') {
         const vid = t.vehicleId ?? 'auto';
-        this.ensureRemoteVehicle(remote, vid);
+        this.ensureRemoteVehicle(remote, vid, t.vehicleColor);
         remote.vehicleGroup.visible = true;
 
         const def = findVehicle(vid);

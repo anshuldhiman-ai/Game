@@ -736,9 +736,23 @@ export class GameApp {
       ryaw: av ? av.yaw : this.player.yaw,
       rsteer: av ? av.steerAngle : 0,
       vehicleId: av ? av.definition.id : undefined,
+      vehicleColor: av ? av.color : undefined,
+      vehicleSpawnIndex: this.activeIndex >= 0 ? this.activeIndex : undefined,
       giantScale: this.currentGiantScale,
     });
     this.mp.updateRemotes(frameDt);
+
+    // Hide local parked duplicates when a remote player is driving that vehicle slot
+    const occupiedIndices = this.mp.getOccupiedVehicleIndices();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      if (i === this.activeIndex) continue;
+      const v = this.vehicles[i];
+      const remoteUsing = occupiedIndices.has(i);
+      if (v.group.visible === remoteUsing) {
+        v.group.visible = !remoteUsing;
+        v.physics.body.setEnabled(!remoteUsing);
+      }
+    }
 
     // Speed-driven smear and lens vignette, then the post chain itself (or the
     // plain forward render when post-processing is switched off).

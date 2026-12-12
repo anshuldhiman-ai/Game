@@ -85,6 +85,7 @@ export class Vehicle {
   }
 
   private visual: VehicleVisual;
+  public readonly color?: number;
   private driveGroup = new THREE.Group();
   private prevPos = new THREE.Vector3();
   private physPos = new THREE.Vector3();
@@ -107,6 +108,7 @@ export class Vehicle {
     color?: number,
   ) {
     this.definition = definition;
+    this.color = color;
 
     // Spawn with the wheels just touching: chassis origin sits one suspension
     // rest length plus one tyre radius above the road, plus a hair so it does
