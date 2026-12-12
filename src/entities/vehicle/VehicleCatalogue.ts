@@ -4,6 +4,7 @@ import {
   BOXY_SUV,
   BULLDOZER,
   CITY_BUS,
+  CITY_BUS_V2,
   HATCHBACK,
   OFFROADER,
   PREMIUM_SUV,
@@ -83,6 +84,13 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     drivable: true,
   },
   {
+    id: 'bus-v2',
+    name: 'Volvo v2',
+    prompt: 'Volvo Coach v2',
+    spec: CITY_BUS_V2,
+    drivable: true,
+  },
+  {
     id: 'bulldozer',
     name: 'Garuda',
     prompt: 'Garuda Bulldozer',
@@ -104,12 +112,13 @@ export function findVehicle(id: string): VehicleDefinition {
  * carriageway (India drives on the left) and clear of the static geometry.
  */
 export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: number; color?: number }> = [
-  // Curated fleet in India Gate Parking: 3 Rath Supercars (different liveries), Samrat 4x4, Auto, and Volvo Bus.
-  { id: 'supercar', x: 20, z: 106, yaw: -Math.PI / 2 },
-  { id: 'supercar', x: 20, z: 112, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  { id: 'supercar', x: 27, z: 102, yaw: 0, color: 0x10b981 },
-  { id: 'premium-suv', x: 20, z: 118, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'auto', x: 34, z: 106, yaw: -Math.PI / 2 },
-  { id: 'bus', x: 34, z: 118, yaw: -Math.PI / 2 },
-  { id: 'bulldozer', x: 27, z: 112, yaw: -Math.PI / 2, color: 0xf59e0b },
+  // Ordered India Gate Parking bays (all safely inside z <= 116 < 120 world wall).
+  { id: 'supercar', x: 22, z: 94, yaw: -Math.PI / 2 },
+  { id: 'supercar', x: 22, z: 100, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  { id: 'supercar', x: 22, z: 106, yaw: -Math.PI / 2, color: 0x10b981 },
+  { id: 'premium-suv', x: 22, z: 112, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'auto', x: 39, z: 93, yaw: -Math.PI / 2 },
+  { id: 'bulldozer', x: 39, z: 100, yaw: -Math.PI / 2, color: 0xf59e0b },
+  { id: 'bus', x: 39, z: 107, yaw: -Math.PI / 2 },
+  { id: 'bus-v2', x: 39, z: 114, yaw: -Math.PI / 2, color: 0x0ea5e9 },
 ];

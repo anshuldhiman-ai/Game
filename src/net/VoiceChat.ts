@@ -30,10 +30,10 @@ export class VoiceChat {
   private remoteVolume = 1.0;
   private peers = new Map<
     string,
-    { pc: RTCPeerConnection; audio: HTMLAudioElement; pendingIce: RTCIceCandidateInit[] }
+    { pc: RTCPeerConnection; audio: HTMLAudioElement; pendingIce: RTCIceCandidateInit[]; disconnectTimer?: number }
   >();
   private autoplayBlocked = false;
-  private retryAutoplayBound = false;
+  private retryAutoplayHandler: (() => void) | null = null;
   private enabled = false;
   private localId: string;
   private sendSignal: (toPeerId: string | undefined, signal: VoiceSignalPayload) => void;
@@ -237,11 +237,36 @@ export class VoiceChat {
   public removePeer(peerId: string): void {
     const entry = this.peers.get(peerId);
     if (!entry) return;
+    if (entry.disconnectTimer !== undefined) {
+      window.clearTimeout(entry.disconnectTimer);
+    }
+    entry.pc.onicecandidate = null;
+    entry.pc.ontrack = null;
+    entry.pc.onconnectionstatechange = null;
     entry.pc.close();
     entry.audio.pause();
     entry.audio.srcObject = null;
     entry.audio.remove();
     this.peers.delete(peerId);
+    if (this.enabled) {
+      this.updateLiveLabel();
+    }
+  }
+
+  /**
+   * Immediately tear down any peer audio / RTCPeerConnection whose owner is no
+   * longer present in the room (e.g. when everyone else leaves).
+   */
+  public syncActivePeers(activePeerIds: string[]): void {
+    const activeSet = new Set(activePeerIds);
+    for (const peerId of Array.from(this.peers.keys())) {
+      if (!activeSet.has(peerId)) {
+        this.removePeer(peerId);
+      }
+    }
+    if (this.enabled) {
+      this.updateLiveLabel();
+    }
   }
 
   private getOrCreatePeer(peerId: string): RTCPeerConnection {
@@ -275,6 +300,11 @@ export class VoiceChat {
       }
       audio.muted = false;
       audio.volume = this.remoteVolume;
+      e.track.onended = () => {
+        audio.pause();
+        audio.srcObject = null;
+        this.removePeer(peerId);
+      };
       void audio.play().catch(() => {
         this.autoplayBlocked = true;
         this.ensureAutoplayRetry();
@@ -282,7 +312,17 @@ export class VoiceChat {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      const entry = this.peers.get(peerId);
+      if (pc.connectionState === 'connected' && entry?.disconnectTimer !== undefined) {
+        window.clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = undefined;
+      } else if (pc.connectionState === 'disconnected' && entry && entry.disconnectTimer === undefined) {
+        entry.disconnectTimer = window.setTimeout(() => {
+          if (pc.connectionState !== 'connected') {
+            this.removePeer(peerId);
+          }
+        }, 2500);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.removePeer(peerId);
       }
       if (this.enabled) this.updateLiveLabel();
@@ -302,9 +342,8 @@ export class VoiceChat {
   }
 
   private ensureAutoplayRetry(): void {
-    if (this.retryAutoplayBound) return;
-    this.retryAutoplayBound = true;
-    const retry = () => {
+    if (this.retryAutoplayHandler) return;
+    this.retryAutoplayHandler = () => {
       if (!this.autoplayBlocked) return;
       this.autoplayBlocked = false;
       for (const entry of this.peers.values()) {
@@ -313,8 +352,8 @@ export class VoiceChat {
         });
       }
     };
-    window.addEventListener('pointerdown', retry, { passive: true });
-    window.addEventListener('keydown', retry, { passive: true });
+    window.addEventListener('pointerdown', this.retryAutoplayHandler, { passive: true });
+    window.addEventListener('keydown', this.retryAutoplayHandler, { passive: true });
   }
 
   public onPeerJoined(peerId: string): void {
@@ -343,8 +382,11 @@ export class VoiceChat {
   }
 
   public async handleSignal(env: VoiceSignalEnvelope): Promise<void> {
-    if (env.from === this.localId) return;
+    if (!env || typeof env.from !== 'string' || !env.from || env.from === this.localId) return;
     if (env.to && env.to !== this.localId) return;
+    if (!env.signal || typeof env.signal !== 'object') return;
+    // Reject WebRTC signals from senders not verified in the current room
+    if (!this.getPeerIds().includes(env.from)) return;
 
     const { from, signal } = env;
     if (signal.type === 'ready') {
@@ -355,6 +397,9 @@ export class VoiceChat {
     }
 
     if (signal.type === 'offer') {
+      if (!signal.sdp || signal.sdp.type !== 'offer' || typeof signal.sdp.sdp !== 'string' || signal.sdp.sdp.length > 65536) {
+        return;
+      }
       const pc = this.getOrCreatePeer(from);
       if (pc.signalingState !== 'stable') {
         if (this.localId > from) return; // Impolite peer ignores glare offer
@@ -377,6 +422,9 @@ export class VoiceChat {
     }
 
     if (signal.type === 'answer') {
+      if (!signal.sdp || signal.sdp.type !== 'answer' || typeof signal.sdp.sdp !== 'string' || signal.sdp.sdp.length > 65536) {
+        return;
+      }
       const entry = this.peers.get(from);
       if (!entry) return;
       await entry.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
@@ -385,10 +433,15 @@ export class VoiceChat {
     }
 
     if (signal.type === 'ice') {
+      if (!signal.candidate || typeof signal.candidate.candidate !== 'string' || signal.candidate.candidate.length > 2048) {
+        return;
+      }
       const entry = this.peers.get(from);
       if (!entry) return;
       if (!entry.pc.remoteDescription) {
-        entry.pendingIce.push(signal.candidate);
+        if (entry.pendingIce.length < 100) {
+          entry.pendingIce.push(signal.candidate);
+        }
         return;
       }
       try {
@@ -414,5 +467,10 @@ export class VoiceChat {
 
   public dispose(): void {
     this.disable();
+    if (this.retryAutoplayHandler) {
+      window.removeEventListener('pointerdown', this.retryAutoplayHandler);
+      window.removeEventListener('keydown', this.retryAutoplayHandler);
+      this.retryAutoplayHandler = null;
+    }
   }
 }

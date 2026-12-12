@@ -3,6 +3,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import {
   RapierVehicle,
   type VehicleControls,
+  type VehiclePerformanceTuning,
   type VehicleSpec,
 } from '../physics/VehiclePhysics';
 import type { InputState } from '../types';
@@ -93,11 +94,22 @@ export class Vehicle {
   private physQuat = new THREE.Quaternion();
 
   private boostActive = false;
+  public damageHits = 0;
+  public isBurning = false;
+  private fireGroup: THREE.Group | null = null;
+  private flamePuffs: Array<{ mesh: THREE.Mesh; phase: number; speed: number; radius: number }> = [];
+  private smokePuffs: Array<{ mesh: THREE.Mesh; phase: number; speed: number; driftX: number; driftZ: number }> = [];
+  private fireTime = 0;
   private doorTarget = 0;
   private doorCurrent = 0;
   /** Which side's door is open: +1 right, -1 left, 0 none. */
   private openSide = 1;
   private wheelSpin: number[] = [];
+  private readonly rearWheelIndices: [number, number];
+  private readonly driftWheelPositions = [new THREE.Vector3(), new THREE.Vector3()];
+  private readonly driftBodyPosition = new THREE.Vector3();
+  private readonly driftBodyRotation = new THREE.Quaternion();
+  private readonly driftWheelLocal = new THREE.Vector3();
 
   constructor(
     physics: PhysicsWorld,
@@ -114,6 +126,17 @@ export class Vehicle {
     // rest length plus one tyre radius above the road, plus a hair so it does
     // not start interpenetrating the ground.
     const spec = definition.spec;
+    const rearZ = Math.min(...spec.wheels.map((wheel) => wheel.mount[2]));
+    const rearWheels = spec.wheels
+      .map((wheel, index) => ({ wheel, index }))
+      .filter(({ wheel }) => wheel.mount[2] === rearZ);
+    const leftRear = rearWheels.reduce((left, current) =>
+      current.wheel.mount[0] < left.wheel.mount[0] ? current : left,
+    );
+    const rightRear = rearWheels.reduce((right, current) =>
+      current.wheel.mount[0] > right.wheel.mount[0] ? current : right,
+    );
+    this.rearWheelIndices = [leftRear.index, rightRear.index];
     const spawnY =
       Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
 
@@ -164,15 +187,45 @@ export class Vehicle {
     this.physPos.set(t.x, t.y, t.z);
     this.physQuat.set(r.x, r.y, r.z, r.w);
 
-    this.syncWheels();
+    this.syncWheels(dt);
     this.syncDoorVisual(dt);
     this.syncDetails(dt);
+    this.updateFireAnimation(dt);
+  }
+
+  public setPerformanceTuning(tuning: VehiclePerformanceTuning | null): void {
+    this.physics.setPerformanceTuning(tuning);
+  }
+
+  /** Rear tire contact points in world space, reused by persistent drift marks. */
+  public getDriftWheelPositions(): readonly THREE.Vector3[] {
+    const translation = this.physics.body.translation();
+    const rotation = this.physics.body.rotation();
+    this.driftBodyPosition.set(translation.x, translation.y, translation.z);
+    this.driftBodyRotation.set(rotation.x, rotation.y, rotation.z, rotation.w);
+
+    for (let side = 0; side < this.rearWheelIndices.length; side++) {
+      const index = this.rearWheelIndices[side];
+      const wheel = this.definition.spec.wheels[index];
+      const state = this.physics.wheelVisual(index);
+      this.driftWheelLocal
+        .set(
+          wheel.mount[0],
+          wheel.mount[1] - state.suspension - wheel.radius + 0.025,
+          wheel.mount[2],
+        )
+        .applyQuaternion(this.driftBodyRotation);
+      this.driftWheelPositions[side].copy(this.driftBodyPosition).add(this.driftWheelLocal);
+    }
+
+    return this.driftWheelPositions;
   }
 
   /** Build controls from the raw input state. */
   public controlsFromInput(input: InputState, hasDriver: boolean): VehicleControls {
     if (!hasDriver) {
-      return { throttle: 0, brake: 0, handbrake: 0, steer: 0 };
+      // Engage parking brake when unmanned so buses/cars never creep on their own
+      return { throttle: 0, brake: 0, handbrake: 1, steer: 0 };
     }
     this.boostActive = Boolean(input.sprint && input.forward);
     return {
@@ -209,8 +262,9 @@ export class Vehicle {
    * Place every wheel from the sim: suspension travel along Y, steering about
    * Y, and the accumulated spin about X, so the tyres genuinely track the road.
    */
-  private syncWheels(): void {
+  private syncWheels(dt: number): void {
     const spec = this.definition.spec;
+    const tuned = this.physics.hasPerformanceTuning;
 
     // Wheels that are part of a loaded model only rotate; they are already
     // modelled in the right place, so repositioning them would tear the car
@@ -223,10 +277,15 @@ export class Vehicle {
         const specIdx = w.specIndex ?? i;
         if (specIdx >= spec.wheels.length) continue;
         const state = this.physics.wheelVisual(specIdx);
-        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.08, spec.maxSuspensionTravel * 0.55);
+        const rotation = tuned
+          ? (this.wheelSpin[specIdx] +=
+              (this.physics.forwardSpeed / spec.wheels[specIdx].radius) * dt)
+          : state.rotation;
+        if (!tuned) this.wheelSpin[specIdx] = state.rotation;
+        const travel = THREE.MathUtils.clamp(w.restLen * 0.68 - state.suspension, -0.16, spec.maxSuspensionTravel * 0.85);
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
-        const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, state.rotation);
+        const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, rotation);
         w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
       }
       return;
@@ -236,13 +295,16 @@ export class Vehicle {
       const wheel = this.visual.wheels[i];
       const w = spec.wheels[i];
       const state = this.physics.wheelVisual(i);
+      const rotation = tuned
+        ? (this.wheelSpin[i] += (this.physics.forwardSpeed / w.radius) * dt)
+        : state.rotation;
       const minSusp = w.suspensionRest - spec.maxSuspensionTravel * 0.55;
       const clampedSusp = Math.max(minSusp, state.suspension);
 
       wheel.position.set(w.mount[0], w.mount[1] - clampedSusp, w.mount[2]);
       wheel.rotation.order = 'YXZ';
-      wheel.rotation.set(state.rotation, state.steer, 0);
-      this.wheelSpin[i] = state.rotation;
+      wheel.rotation.set(rotation, state.steer, 0);
+      this.wheelSpin[i] = rotation;
     }
   }
 
@@ -388,5 +450,135 @@ export class Vehicle {
     const t = this.physics.body.translation();
     this.physics.teleportTo(t.x, t.y + 1.1, t.z, this.yaw + Math.PI);
     this.setDoor(false);
+  }
+
+  public applyExplosionDamage(hits = 1): void {
+    this.setDamageLevel(this.damageHits + hits);
+  }
+
+  public setDamageLevel(level: number): void {
+    this.damageHits = Math.max(0, Math.min(4, level));
+    if (this.damageHits === 0) {
+      this.visual.root.rotation.set(0, 0, 0);
+      this.isBurning = false;
+      if (this.fireGroup) {
+        this.driveGroup.remove(this.fireGroup);
+        this.fireGroup = null;
+        this.flamePuffs = [];
+        this.smokePuffs = [];
+      }
+      return;
+    }
+
+    // Visible body denting/warping proportional to damage hits
+    const tiltSide = this.damageHits % 2 === 0 ? 1 : -1;
+    this.visual.root.rotation.z = tiltSide * 0.045 * Math.min(3, this.damageHits);
+    this.visual.root.rotation.x = -0.03 * Math.min(3, this.damageHits);
+
+    if (this.damageHits >= 2 && !this.isBurning) {
+      this.isBurning = true;
+      const fg = new THREE.Group();
+      const half = this.definition.spec.half;
+      fg.position.set(0, half[1] * 0.78, half[2] * 0.52);
+
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const flameMat = new THREE.MeshBasicMaterial({
+        color: 0xff4d00,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const emberMat = new THREE.MeshBasicMaterial({
+        color: 0xff8800,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const puffGeo = new THREE.DodecahedronGeometry(0.24, 1);
+      for (let i = 0; i < 10; i++) {
+        const mat = (i % 3 === 0 ? coreMat : i % 3 === 1 ? flameMat : emberMat).clone();
+        const m = new THREE.Mesh(puffGeo, mat);
+        fg.add(m);
+        this.flamePuffs.push({
+          mesh: m,
+          phase: i / 10,
+          speed: 1.6 + (i % 4) * 0.35,
+          radius: 0.16 + (i % 3) * 0.14,
+        });
+      }
+
+      const smokeGeo = new THREE.DodecahedronGeometry(0.36, 1);
+      for (let i = 0; i < 6; i++) {
+        const sMat = new THREE.MeshStandardMaterial({
+          color: 0x181c24,
+          roughness: 0.95,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        });
+        const sm = new THREE.Mesh(smokeGeo, sMat);
+        fg.add(sm);
+        this.smokePuffs.push({
+          mesh: sm,
+          phase: i / 6,
+          speed: 0.55 + (i % 3) * 0.12,
+          driftX: ((i % 2) * 2 - 1) * 0.35,
+          driftZ: -0.45 - (i % 2) * 0.25,
+        });
+      }
+
+      this.driveGroup.add(fg);
+      this.fireGroup = fg;
+    }
+  }
+
+  public repairAndReset(x: number, z: number, yaw: number): void {
+    this.setDamageLevel(0);
+    const spec = this.definition.spec;
+    const spawnY = Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
+    this.teleport(x, spawnY, z, yaw);
+    this.setDoor(false);
+  }
+
+  private updateFireAnimation(dt: number): void {
+    if (!this.isBurning) return;
+    this.fireTime += dt;
+
+    for (const f of this.flamePuffs) {
+      const t = (this.fireTime * f.speed + f.phase) % 1;
+      const angle = f.phase * Math.PI * 2 + this.fireTime * 4.0;
+      f.mesh.position.set(
+        Math.cos(angle) * f.radius * (1 - t * 0.6),
+        t * 1.45,
+        Math.sin(angle) * f.radius * (1 - t * 0.6),
+      );
+      const s = (1 - t * 0.72) * (0.85 + Math.sin(this.fireTime * 18 + f.phase * 9) * 0.22);
+      f.mesh.scale.set(s, s * (1.2 + t * 0.8), s);
+      f.mesh.rotation.y += dt * 4;
+      (f.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.88;
+    }
+
+    for (const sm of this.smokePuffs) {
+      const t = (this.fireTime * sm.speed + sm.phase) % 1;
+      sm.mesh.position.set(
+        sm.driftX * t * 1.6 + Math.sin(this.fireTime * 2.5 + sm.phase * 6) * 0.18,
+        0.75 + t * 3.1,
+        sm.driftZ * t * 1.5,
+      );
+      const s = 0.75 + t * 2.1;
+      sm.mesh.scale.setScalar(s);
+      sm.mesh.rotation.x += dt * 1.1;
+      sm.mesh.rotation.y += dt * 1.4;
+      (sm.mesh.material as THREE.MeshStandardMaterial).opacity = Math.sin(t * Math.PI) * 0.58;
+    }
   }
 }

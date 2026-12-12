@@ -54,4 +54,7 @@ export interface InputState {
   headlightTogglePressed?: boolean;
   slapPressed?: boolean;
   voiceTogglePressed?: boolean;
+  speedCheatTogglePressed?: boolean;
+  resetCarsPressed?: boolean;
+  grenadeHeld?: boolean;
 }

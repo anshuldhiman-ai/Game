@@ -3,6 +3,8 @@ import { injectSpeedInsights } from '@vercel/speed-insights';
 import { GameApp } from './game/GameApp';
 import { isSupabaseConfigured } from './net/MultiplayerClient';
 
+declare const __APP_BUILD_ID__: string;
+
 // This is a Vite app, not Next.js, so the `<SpeedInsights />` component does not
 // exist here. The vanilla build injects the same beacon.
 injectSpeedInsights();
@@ -22,10 +24,10 @@ const leaveBtn = document.getElementById('leave-btn')!;
 let activeGame: GameApp | null = null;
 
 if (isSupabaseConfigured()) {
-  hintEl.textContent = 'Supabase Realtime detected: multiplayer rooms (up to 5 players) are active.';
+  hintEl.textContent = 'Supabase Realtime detected: multiplayer rooms (up to 10 players) are active.';
 } else {
   hintEl.textContent =
-    'No Supabase keys in .env yet — you will launch in Offline Solo Mode. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable 5-player online rooms.';
+    'No Supabase keys in .env yet — you will launch in Offline Solo Mode. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable 10-player online rooms.';
 }
 
 joinForm.addEventListener('submit', async (e) => {
@@ -65,3 +67,49 @@ leaveBtn.addEventListener('click', async () => {
   hudEl.hidden = true;
   lobbyOverlay.hidden = false;
 });
+
+window.addEventListener('pagehide', () => {
+  if (activeGame) {
+    void activeGame.dispose();
+    activeGame = null;
+  }
+});
+
+// Poll /version.json every 30s so players get a live "Update Now" banner
+// after any new commit deploys, triggering a cache-busted hard reload.
+const updateBanner = document.getElementById('update-banner');
+const updateNowBtn = document.getElementById('update-now-btn') as HTMLButtonElement | null;
+
+updateNowBtn?.addEventListener('click', async () => {
+  updateNowBtn.disabled = true;
+  updateNowBtn.textContent = 'Updating...';
+  if (activeGame) {
+    await activeGame.dispose().catch(() => {});
+    activeGame = null;
+  }
+  if ('caches' in window) {
+    const keys = await caches.keys().catch(() => [] as string[]);
+    await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.set('_v', String(Date.now()));
+  window.location.replace(url.toString());
+});
+
+async function checkForLiveUpdate(): Promise<void> {
+  if (import.meta.env.DEV || !updateBanner) return;
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = (await res.json()) as { buildId?: string };
+    if (data?.buildId && data.buildId !== __APP_BUILD_ID__) {
+      updateBanner.hidden = false;
+    }
+  } catch {
+    // Ignore transient network errors
+  }
+}
+
+window.setInterval(() => {
+  void checkForLiveUpdate();
+}, 30000);

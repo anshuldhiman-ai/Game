@@ -69,6 +69,8 @@ export class MaleCharacter {
   private body: RAPIER.RigidBody | null = null;
   private controller: RAPIER.KinematicCharacterController | null = null;
   private slapTimer = 0;
+  private throwTimer = 0;
+  public isCookingGrenade = false;
 
   // Smooth articulated human skeleton
   private rootVisual = new THREE.Group();
@@ -386,6 +388,10 @@ export class MaleCharacter {
     this.slapTimer = 0.34;
   }
 
+  public triggerThrow(): void {
+    this.throwTimer = 0.42;
+  }
+
   public teleport(x: number, y: number, z: number): void {
     if (this.body) {
       this.body.setTranslation({ x, y: y + 0.85, z }, true);
@@ -514,6 +520,9 @@ export class MaleCharacter {
     if (this.slapTimer > 0) {
       this.slapTimer = Math.max(0, this.slapTimer - dt);
     }
+    if (this.throwTimer > 0) {
+      this.throwTimer = Math.max(0, this.throwTimer - dt);
+    }
 
     let desiredHeadYaw = cameraYaw + Math.PI - this.yaw;
     while (desiredHeadYaw > Math.PI) desiredHeadYaw -= Math.PI * 2;
@@ -620,8 +629,21 @@ export class MaleCharacter {
       this.headGroup.rotation.z = 0;
     }
 
-    // Overlay brisk right-arm slap swing when triggered
-    if (this.slapTimer > 0) {
+    // Overlay brisk right-arm slap swing or realistic human grenade throw
+    if (this.throwTimer > 0) {
+      const p = 1 - this.throwTimer / 0.42;
+      this.rightShoulder.rotation.x = THREE.MathUtils.lerp(-2.35, 0.75, Math.min(1, p * 1.4));
+      this.rightShoulder.rotation.z = -0.22;
+      this.rightElbow.rotation.x = THREE.MathUtils.lerp(-1.25, -0.15, p);
+      this.leftShoulder.rotation.x = THREE.MathUtils.lerp(-0.65, 0.25, p);
+      this.torsoGroup.rotation.y += (0.5 - p) * 0.65;
+    } else if (this.isCookingGrenade) {
+      this.rightShoulder.rotation.x = -2.25;
+      this.rightShoulder.rotation.z = -0.25;
+      this.rightElbow.rotation.x = -1.25;
+      this.leftShoulder.rotation.x = -0.65;
+      this.torsoGroup.rotation.y += 0.28;
+    } else if (this.slapTimer > 0) {
       const p = 1 - this.slapTimer / 0.34;
       const swing = Math.sin(p * Math.PI);
       this.rightShoulder.rotation.x = -1.75 * swing;

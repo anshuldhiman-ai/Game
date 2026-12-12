@@ -29,12 +29,12 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
  * quality never triggers a shader recompile.
  */
 
-export type PostQuality = 'off' | 'performance' | 'balanced' | 'quality';
+export type PostQuality = 'off' | 'performance' | 'balanced' | 'high' | 'quality';
 
 export const POST_QUALITY_ORDER: readonly PostQuality[] = [
-  'off',
   'performance',
   'balanced',
+  'high',
   'quality',
 ] as const;
 
@@ -47,33 +47,30 @@ interface Preset {
   ao: { radius: number; blend: number } | null;
 }
 
-/**
- * Measured on a 1280x720 viewport (ANGLE/D3D11, integrated Adreno): the plain
- * forward render with no post-processing runs at about 41 fps here, so the
- * cheap tier has to buy its budget back with resolution.
- *
- * Ambient occlusion is the expensive one — GTAOPass re-renders the whole scene
- * into a normal/depth buffer before it does any AO work, which is roughly a
- * second geometry pass. It lives in `quality` only and is opt-in.
- */
 const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
   performance: {
-    renderScale: 0.7,
+    renderScale: 0.78,
     msaa: 0,
-    bloom: { strength: 0.45, radius: 0.5, threshold: 1.05 },
+    bloom: { strength: 0, radius: 0, threshold: 2.0 },
     ao: null,
   },
   balanced: {
     renderScale: 1.0,
+    msaa: 0,
+    bloom: { strength: 0, radius: 0, threshold: 2.0 },
+    ao: null,
+  },
+  high: {
+    renderScale: 0.96,
     msaa: 2,
-    bloom: { strength: 0.6, radius: 0.6, threshold: 0.95 },
+    bloom: { strength: 0.62, radius: 0.6, threshold: 0.90 },
     ao: null,
   },
   quality: {
     renderScale: 1.0,
     msaa: 2,
-    bloom: { strength: 0.78, radius: 0.72, threshold: 0.88 },
-    ao: { radius: 0.95, blend: 1.0 },
+    bloom: { strength: 0.65, radius: 0.62, threshold: 0.88 },
+    ao: null,
   },
 };
 
@@ -292,6 +289,7 @@ export class PostFX {
   }
 
   public setSize(width: number, height: number): void {
+    this.basePixelRatio = this.renderer.getPixelRatio();
     this.cssWidth = Math.max(1, width);
     this.cssHeight = Math.max(1, height);
     const scale = this.basePixelRatio * this.preset.renderScale;
@@ -312,8 +310,8 @@ export class PostFX {
   }
 
   public render(dt: number): void {
-    if (this.quality === 'off') {
-      // Straight to the canvas, exactly as the renderer behaved before.
+    if (this.quality === 'off' || this.quality === 'performance' || this.quality === 'balanced') {
+      // Direct hardware-antialiased ACES forward render for 120 FPS in Performance & Medium modes.
       this.renderer.render(this.scene, this.camera);
       return;
     }

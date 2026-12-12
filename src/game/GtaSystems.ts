@@ -150,7 +150,7 @@ export class GtaSystems {
         inset: 0;
         pointer-events: none;
         z-index: 12;
-        font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+        font-family: 'DM Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
       }
       .gta-wanted-wrap {
         position: absolute;
@@ -412,32 +412,39 @@ export class GtaSystems {
       .gta-teleport-bar {
         position: absolute;
         top: 214px;
-        right: 16px;
+        left: 16px;
         display: flex;
         flex-direction: column;
         gap: 5px;
-        align-items: flex-end;
+        align-items: flex-start;
         pointer-events: auto;
-        background: rgba(10, 14, 22, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        backdrop-filter: blur(10px);
-        padding: 6px 8px;
-        border-radius: 14px;
+        background: rgba(13, 18, 27, 0.82);
+        border: 1px solid rgba(227, 233, 243, 0.13);
+        backdrop-filter: blur(16px) saturate(130%);
+        padding: 8px;
+        border-radius: 15px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.055);
       }
       .gta-tp-btn {
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: #e2e8f0;
-        font-size: 11px;
-        font-weight: 700;
-        padding: 4px 10px;
-        border-radius: 999px;
+        background: rgba(230, 235, 243, 0.07);
+        border: 1px solid rgba(227, 233, 243, 0.12);
+        color: #e5e8ed;
+        font: 600 11px 'DM Sans', 'Segoe UI', sans-serif;
+        padding: 6px 10px;
+        border-radius: 9px;
         cursor: pointer;
-        transition: background 0.15s ease, color 0.15s ease;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
       .gta-tp-btn:hover {
-        background: rgba(255, 153, 51, 0.85);
-        color: #0f172a;
+        background: rgba(243, 166, 74, 0.18);
+        border-color: rgba(243, 166, 74, 0.4);
+        color: #ffe0b6;
+      }
+      @media (max-width: 900px) {
+        .gta-teleport-bar {
+          top: 214px;
+          left: 10px;
+        }
       }
     `;
     document.head.appendChild(this.styleEl);

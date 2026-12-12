@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { makeAsphaltMaps, surfaceMaterial } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
 
 /**
@@ -112,6 +113,37 @@ export class CityLandmarks {
       // Ground-level collider for each concrete pier
       physics.addStaticBox(x, 3.75, pz, 2.0, 7.5, 2.0);
     }
+
+    // Drivable Flyover Access Road INSIDE the map joining 2 km Airport Track (x=135) -> Ramp (x=108, z=54..92) -> Metro Train Deck (x=100, z=92..110)
+    const rampH = 7.8;
+    const rampZLen = 38;
+    const rampHyp = Math.hypot(rampZLen, rampH);
+    const rampPitch = -Math.atan2(rampH, rampZLen);
+    const rampAsphalt = surfaceMaterial(makeAsphaltMaps(), { repeatX: 1, repeatY: 3 });
+
+    // Ground connector road joining City East Road (x=82) -> Flyover Ramp (x=108) -> 2 km Airport Track (x=135) at z=54
+    const airportJoin = new THREE.Mesh(new THREE.PlaneGeometry(58, 9), rampAsphalt);
+    airportJoin.rotation.x = -Math.PI / 2;
+    airportJoin.position.set(109, 0.052, 54);
+    airportJoin.receiveShadow = true;
+    viaduct.add(airportJoin);
+
+    // Rising ramp from z=54 (y=0) up to z=92 (y=7.8) at x=108
+    const accessRamp = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.55, rampHyp), rampAsphalt);
+    accessRamp.position.set(108, rampH / 2 - 0.28, 54 + rampZLen / 2);
+    accessRamp.rotation.x = rampPitch;
+    accessRamp.castShadow = true;
+    accessRamp.receiveShadow = true;
+    viaduct.add(accessRamp);
+    physics.addStaticBoxPitch(108, rampH / 2 - 0.28, 54 + rampZLen / 2, 6.2, 0.55, rampHyp, rampPitch);
+
+    // Elevated bridge platform joining top of ramp (x=108, z=92..108) onto Metro Train Deck (x=100, y=7.8)
+    const topBridge = new THREE.Mesh(new THREE.BoxGeometry(14, 0.6, 16), rampAsphalt);
+    topBridge.position.set(104, 7.8, 100);
+    topBridge.castShadow = true;
+    topBridge.receiveShadow = true;
+    viaduct.add(topBridge);
+    physics.addStaticBox(104, 7.8, 100, 14, 0.6, 16);
 
     // Elevated deck (z = -110 to +110 => length 220m, y = 7.5 to 8.1)
     const deckLength = 220;
@@ -905,41 +937,58 @@ export class CityLandmarks {
   // 7. India Gate Parking Plaza (x = 28, z = 112) — All Vehicles Accessible Here
   // ---------------------------------------------------------------------------
   private buildIndiaGateParking(physics: PhysicsWorld): void {
-    const px = 28;
-    const pz = 112;
+    const px = 31;
+    const pz = 104;
     const lot = new THREE.Group();
 
-    const tarmacMat = new THREE.MeshStandardMaterial({ color: 0x2a2e36, roughness: 0.88 });
-    const lineMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 });
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.85 });
+    const tarmacMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 3, repeatY: 3 });
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.82 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
 
-    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(26, 0.06, 24), tarmacMat);
+    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(36, 0.06, 28), tarmacMat);
     tarmac.position.set(px, 0.03, pz);
     tarmac.receiveShadow = true;
     lot.add(tarmac);
 
-    // Painted bay dividers on West (x = 20) and East (x = 34) columns
-    for (const colX of [20, 34]) {
-      for (const lineZ of [103, 109, 115, 121]) {
-        const line = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.02, 0.16), lineMat);
-        line.position.set(colX, 0.07, lineZ);
-        lot.add(line);
-      }
-      for (const bayZ of [106, 112, 118]) {
-        const stop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 2.2), curbMat);
-        stop.position.set(colX + 2.6, 0.12, bayZ);
-        lot.add(stop);
-      }
+    // West Row (x = 22): 4 ordered car/SUV bays (well inside z < 120 world wall)
+    for (const lineZ of [91, 97, 103, 109, 115]) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), lineMat);
+      line.position.set(22, 0.07, lineZ);
+      lot.add(line);
+    }
+    for (const bayZ of [94, 100, 106, 112]) {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 2.2), curbMat);
+      stop.position.set(25.8, 0.09, bayZ);
+      lot.add(stop);
     }
 
-    // Entrance Gantry Sign at West entrance (x = 15.5, z = 112)
-    for (const zOff of [-3.2, 3.2]) {
+    // East Row (x = 39): Wide heavy-vehicle bays (Auto, Bulldozer, Volvo Bus v1 & v2)
+    for (const lineZ of [90, 96.5, 103.5, 110.5, 117.5]) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.02, 0.18), lineMat);
+      line.position.set(39.5, 0.07, lineZ);
+      lot.add(line);
+    }
+    for (const bayZ of [93, 100, 107, 114]) {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 2.4), curbMat);
+      stop.position.set(47.2, 0.09, bayZ);
+      lot.add(stop);
+    }
+
+    // Center drive-aisle dashed guide line
+    for (let z = 92; z <= 116; z += 4) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 1.8), lineMat);
+      dash.position.set(30.2, 0.07, z);
+      lot.add(dash);
+    }
+
+    // Entrance Gantry Sign at West entrance (x = 13.5, z = 104)
+    for (const zOff of [-3.4, 3.4]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.4, 10), poleMat);
-      post.position.set(15.2, 2.2, pz + zOff);
+      post.position.set(13.2, 2.2, pz + zOff);
       post.castShadow = true;
       lot.add(post);
-      physics.addStaticBox(15.2, 2.2, pz + zOff, 0.35, 4.4, 0.35);
+      physics.addStaticBox(13.2, 2.2, pz + zOff, 0.35, 4.4, 0.35);
     }
 
     const signTex = makeCanvasTexture(512, 128, (ctx, w, h) => {
@@ -959,10 +1008,10 @@ export class CityLandmarks {
     });
 
     const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 1.4, 6.8),
+      new THREE.BoxGeometry(0.25, 1.4, 7.2),
       new THREE.MeshBasicMaterial({ map: signTex }),
     );
-    board.position.set(15.2, 4.4, pz);
+    board.position.set(13.2, 4.4, pz);
     lot.add(board);
 
     this.group.add(lot);
@@ -977,14 +1026,16 @@ export class CityLandmarks {
     const len = 2020;
     const track = new THREE.Group();
 
-    const tarmacMat = new THREE.MeshStandardMaterial({ color: 0x242830, roughness: 0.9, metalness: 0.02 });
+    const tarmacMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 1, repeatY: 125 });
+    const connMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 1, repeatY: 3 });
+
     const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
     const amberLightMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
     const redLightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 
     // Connector road from East Perimeter Road (x = 82, z = 14) onto the Runway
-    const conn = new THREE.Mesh(new THREE.PlaneGeometry(42, 14), tarmacMat);
+    const conn = new THREE.Mesh(new THREE.PlaneGeometry(42, 14), connMat);
     conn.rotation.x = -Math.PI / 2;
     conn.position.set(105, 0.042, 14);
     conn.receiveShadow = true;

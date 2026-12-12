@@ -192,9 +192,11 @@ export class SoundManager {
       //   coasting at 7000 rpm      -> 0.42 * 0.90 * 0.45 = 0.170
       //   full throttle at redline  -> 0.42 * 1.00 * 1.00 = 0.420
       const presence = 0.34 + 0.66 * Math.min(1, rpmNorm);
-      const level = 0.56 * presence * (0.48 + 0.52 * load) * (boosting ? 1.18 : 1);
+      const busMult = profile === 'bus' ? 1.24 : 1.0;
+      const level = 0.56 * busMult * presence * (0.48 + 0.52 * load) * (boosting ? 1.18 : 1);
       this.engineBus.gain.setTargetAtTime(level, now, 0.07);
-      const cutoff = 520 + 2200 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
+      const baseCut = 520 + 2200 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
+      const cutoff = profile === 'bus' ? baseCut * 0.8 : baseCut;
       this.engineTone.frequency.setTargetAtTime(cutoff, now, 0.06);
     }
 
@@ -435,7 +437,7 @@ export class SoundManager {
       g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
       src.connect(filter);
       filter.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.sfxBus as GainNode);
       src.start();
       src.stop(ctx.currentTime + 0.12);
     }
@@ -448,7 +450,7 @@ export class SoundManager {
     pGain.gain.setValueAtTime(0.24, ctx.currentTime);
     pGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
     pop.connect(pGain);
-    pGain.connect(ctx.destination);
+    pGain.connect(this.sfxBus as GainNode);
     pop.start();
     pop.stop(ctx.currentTime + 0.1);
   }

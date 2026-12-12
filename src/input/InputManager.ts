@@ -4,7 +4,9 @@ export class InputManager {
   public cameraYaw = 0;
   public cameraPitch = 0.24;
   public cameraDistance = 9.0;
+  public cameraSensitivity = 1.0;
   public isDragging = false;
+  private isTouchDevice = false;
 
   private keys = new Set<string>();
   private interactQueued = false;
@@ -18,6 +20,9 @@ export class InputManager {
   private headlightToggleQueued = false;
   private slapQueued = false;
   private voiceToggleQueued = false;
+  private speedCheatToggleQueued = false;
+  private resetCarsQueued = false;
+  private lastSpeedCheatDigitAt = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private domElement: HTMLElement;
@@ -70,6 +75,19 @@ export class InputManager {
     if (!e.repeat && e.code === 'KeyV') {
       this.voiceToggleQueued = true;
     }
+    if (!e.repeat && e.code === 'KeyU') {
+      this.resetCarsQueued = true;
+    }
+    if (!e.repeat && (e.code === 'Digit6' || e.code === 'Numpad6')) {
+      this.lastSpeedCheatDigitAt = performance.now();
+    } else if (!e.repeat && (e.code === 'Digit9' || e.code === 'Numpad9')) {
+      if (performance.now() - this.lastSpeedCheatDigitAt <= 1500) {
+        this.speedCheatToggleQueued = true;
+      }
+      this.lastSpeedCheatDigitAt = 0;
+    } else if (!e.repeat && this.lastSpeedCheatDigitAt > 0) {
+      this.lastSpeedCheatDigitAt = 0;
+    }
     this.keys.add(e.code);
   };
 
@@ -90,8 +108,8 @@ export class InputManager {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
 
-    this.cameraYaw -= dx * 0.0055;
-    this.cameraPitch = Math.max(0.12, Math.min(1.15, this.cameraPitch + dy * 0.0045));
+    this.cameraYaw -= dx * 0.0055 * this.cameraSensitivity;
+    this.cameraPitch = Math.max(0.12, Math.min(1.15, this.cameraPitch + dy * 0.0045 * this.cameraSensitivity));
   };
 
   private onPointerUp = (): void => {
@@ -102,13 +120,19 @@ export class InputManager {
     this.cameraDistance = Math.max(4.5, Math.min(18, this.cameraDistance + e.deltaY * 0.008));
   };
 
+  public setTouchMode(mode: 'auto' | 'on' | 'off'): void {
+    const mobileControls = document.getElementById('mobile-controls');
+    if (!mobileControls) return;
+    mobileControls.hidden = mode === 'off' ? true : mode === 'on' ? false : !this.isTouchDevice;
+  }
+
   private setupMobileButtons(): void {
-    const isTouch =
+    this.isTouchDevice =
       'ontouchstart' in window ||
       navigator.maxTouchPoints > 0 ||
       window.matchMedia('(pointer: coarse)').matches;
     const mobileControls = document.getElementById('mobile-controls');
-    if (isTouch && mobileControls) {
+    if (this.isTouchDevice && mobileControls) {
       mobileControls.hidden = false;
     }
 
@@ -165,6 +189,10 @@ export class InputManager {
     this.slapQueued = false;
     const voiceTogglePressed = this.voiceToggleQueued;
     this.voiceToggleQueued = false;
+    const speedCheatTogglePressed = this.speedCheatToggleQueued;
+    this.speedCheatToggleQueued = false;
+    const resetCarsPressed = this.resetCarsQueued;
+    this.resetCarsQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -184,6 +212,9 @@ export class InputManager {
       headlightTogglePressed,
       slapPressed,
       voiceTogglePressed,
+      speedCheatTogglePressed,
+      resetCarsPressed,
+      grenadeHeld: this.keys.has('KeyX'),
     };
   }
 

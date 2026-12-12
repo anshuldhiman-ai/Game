@@ -2,10 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#090d14" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <title>Mini India 3D — Multiplayer</title>
   </head>
   <body>
+    <div id="update-banner" class="update-banner" hidden>
+      <span>🚀 New update deployed!</span>
+      <button id="update-now-btn" type="button">Update Now</button>
+    </div>
     <div id="app"></div>
 
     <!-- Lobby Overlay -->
@@ -50,6 +58,47 @@
         <div class="pill">FX <strong id="hud-fx">BALANCED</strong></div>
         <button id="hud-mic-btn" type="button" class="pill mic-btn">🎤 Mic OFF (V)</button>
         <button id="hud-audio-btn" type="button" class="pill mic-btn">🔊 Audio</button>
+        <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset All Cars (U)">🔄 Reset Cars</button>
+        <button id="hud-settings-btn" type="button" class="pill mic-btn" title="Controls & Display Settings">⚙️</button>
+      </div>
+
+      <div id="settings-panel" class="audio-mixer-panel settings-panel" hidden>
+        <div class="mixer-title">Controls &amp; Display</div>
+        <button id="btn-fullscreen-rotate" type="button" class="settings-action-btn">⛶ Fullscreen &amp; Rotate Landscape</button>
+        <label class="mixer-row">
+          <span>Touch Controls</span>
+          <select id="touch-mode-select" class="settings-select">
+            <option value="auto">Auto</option>
+            <option value="on">Always ON</option>
+            <option value="off">OFF</option>
+          </select>
+          <span></span>
+        </label>
+        <label class="mixer-row">
+          <span>Button Size</span>
+          <input id="touch-scale" type="range" min="75" max="140" value="100" />
+          <strong id="touch-scale-val">100%</strong>
+        </label>
+        <label class="mixer-row">
+          <span>Button Opacity</span>
+          <input id="touch-opacity" type="range" min="35" max="100" value="88" />
+          <strong id="touch-opacity-val">88%</strong>
+        </label>
+        <label class="mixer-row">
+          <span>Camera Speed</span>
+          <input id="cam-sens" type="range" min="50" max="200" value="100" />
+          <strong id="cam-sens-val">1.0x</strong>
+        </label>
+        <label class="mixer-row">
+          <span>Graphics (P)</span>
+          <select id="settings-fx-select" class="settings-select">
+            <option value="performance">Performance</option>
+            <option value="balanced">Medium</option>
+            <option value="high">High</option>
+            <option value="quality">Ultra</option>
+          </select>
+          <span></span>
+        </label>
       </div>
 
       <div id="audio-mixer-panel" class="audio-mixer-panel" hidden>
@@ -76,6 +125,17 @@
         <canvas id="minimap" class="minimap" width="176" height="176"></canvas>
       </div>
 
+      <div id="speed-cheat-panel" class="hud-speed-cheat" hidden>
+        <label>
+          <span>Acceleration <strong id="speed-cheat-accel-value">700 km/h/s</strong></span>
+          <input id="speed-cheat-accel" type="range" min="0" max="1800" step="25" value="700" />
+        </label>
+        <label>
+          <span>Max speed <strong id="speed-cheat-max-value">2000 km/h</strong></span>
+          <input id="speed-cheat-max" type="range" min="300" max="2100" step="25" value="2000" />
+        </label>
+      </div>
+
       <div id="crosshair" class="crosshair" aria-hidden="true">
         <span class="ch-dot"></span>
         <span class="ch-tick ch-top"></span>
@@ -89,9 +149,14 @@
         Press <kbd>E</kbd> to Drive Vehicle
       </div>
 
+      <div id="grenade-hud" class="grenade-hud" hidden>
+        <span>💣 COOKING GRENADE — RELEASE <kbd>X</kbd> TO THROW!</span>
+        <strong id="grenade-timer">3.5s</strong>
+      </div>
+
       <div class="hud-bottom-left">
         <div class="controls-box">
-          <div class="ctrl-row"><span class="ctrl-label">Walk</span> <kbd>WASD</kbd> <kbd>Shift</kbd> Sprint <kbd>Space</kbd> <kbd>Q</kbd> Slap</div>
+          <div class="ctrl-row"><span class="ctrl-label">Walk</span> <kbd>WASD</kbd> <kbd>Shift</kbd> Sprint <kbd>Space</kbd> <kbd>Q</kbd> Slap <kbd>X</kbd> Grenade</div>
           <div class="ctrl-row"><span class="ctrl-label">Drive</span> <kbd>W/S</kbd> <kbd>A/D</kbd> <kbd>L</kbd> Lights <kbd>Shift</kbd> Nitro <kbd>Space</kbd> Brake</div>
           <div class="ctrl-row"><span class="ctrl-label">Action</span> <kbd>E</kbd> Enter/Exit • <kbd>C</kbd> View • <kbd>G</kbd> Giant • <kbd>R</kbd> Radio • <kbd>T</kbd> Time • <kbd>K</kbd> Monsoon • <kbd>P</kbd> Graphics</div>
           <!-- Required credit for the recorded assets. See public/audio/CREDITS.txt. -->
@@ -136,6 +201,7 @@
         </div>
         <div class="action-pad">
           <div class="action-row">
+            <button type="button" data-key="KeyX" class="touch-btn action small">💣 GRENADE</button>
             <button type="button" data-key="KeyL" class="touch-btn action small">LIGHTS</button>
             <button type="button" data-key="KeyC" class="touch-btn action small">CAM</button>
             <button type="button" data-key="KeyQ" class="touch-btn action small">SLAP</button>

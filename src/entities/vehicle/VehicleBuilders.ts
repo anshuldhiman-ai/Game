@@ -109,10 +109,13 @@ function loadNormalizedGlb(
       root.traverse((o) => {
         const mesh = o as THREE.Mesh;
         if (mesh.isMesh) {
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          const isSmallDetail = /seat|frame|cushion|back|shell|headrest|arm|handrail|tray|buckle|belt|dash|steering|rim|lip|barrel|glass|lamp|light|handle|gap/i.test(
+            mesh.name,
+          );
+          mesh.castShadow = !isSmallDetail;
+          mesh.receiveShadow = !isSmallDetail;
           const mat = mesh.material as THREE.MeshStandardMaterial;
-          if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.35;
+          if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
         }
       });
       return root;
@@ -176,7 +179,16 @@ function loadSupercarModel(): Promise<THREE.Group | null> {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.85;
+            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
+            if (mat && /paint|body/i.test(mat.name)) {
+              if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.32, mat.roughness);
+              if ('clearcoat' in mat && typeof mat.clearcoat === 'number') {
+                mat.clearcoat = Math.min(0.65, mat.clearcoat);
+              }
+              if ('clearcoatRoughness' in mat && typeof mat.clearcoatRoughness === 'number') {
+                mat.clearcoatRoughness = Math.max(0.14, mat.clearcoatRoughness);
+              }
+            }
           }
         });
         return root;
@@ -1662,6 +1674,17 @@ export function buildVehicleVisual(
         [-0.42, 1.32, 4.45],
         0,
         0xdc2626,
+      );
+      break;
+    case 'bus-v2':
+      visual = buildGlbVehicle(
+        spec,
+        '/models/volvo_style_coach_v5_lod0.glb',
+        11.8,
+        ['Steer_FL', 'Steer_FR', 'Wheel_DL', 'Wheel_TL', 'Wheel_DR', 'Wheel_TR'],
+        [-0.45, 1.42, 4.35],
+        0,
+        0x0ea5e9,
       );
       break;
     case 'minitruck':

@@ -17,6 +17,7 @@ import { IndiaWorld } from '../world/IndiaWorld';
 import { MonsoonWeather } from '../world/MonsoonWeather';
 import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
+import { DriftMarks } from './DriftMarks';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { PostFX } from './PostFX';
 
@@ -28,7 +29,7 @@ type EngineProfile = 'rickshaw' | 'car' | 'bus' | null;
 function engineProfileFor(v: Vehicle | null): EngineProfile {
   if (!v) return null;
   if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
-  if (v.definition.id === 'bus') return 'bus';
+  if (v.definition.id === 'bus' || v.definition.id === 'bus-v2') return 'bus';
   return 'car';
 }
 
@@ -50,6 +51,7 @@ export class GameApp {
   private headlightMode: 0 | 1 | 2 = 0; // 0: OFF, 1: LOW BEAM, 2: HIGH BEAM
   private headlightL!: THREE.SpotLight;
   private headlightR!: THREE.SpotLight;
+  private headBounceLight!: THREE.PointLight;
   private readonly hlFwd = new THREE.Vector3();
   private readonly hlRight = new THREE.Vector3();
   private timeOfDayIndex = 0; // 0: Morning East, 1: Noon South, 2: Sunset West, 3: Night North
@@ -65,12 +67,18 @@ export class GameApp {
   private postfx: PostFX;
   /** Rain response for the world's opaque surfaces. */
   private wet = new WetSurfaces();
+  private driftMarks!: DriftMarks;
 
   /** Every drivable vehicle in the world. */
   private vehicles: Vehicle[] = [];
   /** Index into `vehicles` of the car being driven, or -1 on foot. */
   private activeIndex = -1;
+  private speedCheatEnabled = false;
+  private speedCheatTuning = { accelerationMps2: 700 / 3.6, maxSpeedMps: 2000 / 3.6 };
   private wastedTimer = 0;
+  private slapHitsReceived = 0;
+  private lastSlapHitAt = 0;
+  private spectatingAttackerId: string | null = null;
   private cameraViewIndex = 0; // 0: Chase, 1: Close, 2: Hood/Cockpit, 3: Top-Down
   private input: InputManager;
   private mp: MultiplayerClient;
@@ -104,6 +112,21 @@ export class GameApp {
   private doorClosed = false;
   private ridingBusRemoteId: string | null = null;
   private slapEffects: Array<{ ring: THREE.Mesh; age: number }> = [];
+  private grenadeCooking = false;
+  private grenadeFuse = 0;
+  private grenades: Array<{
+    mesh: THREE.Group;
+    vx: number;
+    vy: number;
+    vz: number;
+    fuse: number;
+    age: number;
+  }> = [];
+  private fireballs: Array<{ mesh: THREE.Mesh; age: number }> = [];
+  private grenadeHudEl = document.getElementById('grenade-hud');
+  private grenadeTimerEl = document.getElementById('grenade-timer');
+  private aimLine!: THREE.Line;
+  private aimRing!: THREE.Mesh;
   private debrisList: Array<{
     mesh: THREE.Mesh;
     vx: number;
@@ -146,6 +169,11 @@ export class GameApp {
   private volGameVal = document.getElementById('vol-game-val');
   private volMicVal = document.getElementById('vol-mic-val');
   private volFriendsVal = document.getElementById('vol-friends-val');
+  private speedCheatPanel = document.getElementById('speed-cheat-panel');
+  private speedCheatAccelerationInput = document.getElementById('speed-cheat-accel') as HTMLInputElement | null;
+  private speedCheatMaxSpeedInput = document.getElementById('speed-cheat-max') as HTMLInputElement | null;
+  private speedCheatAccelerationValue = document.getElementById('speed-cheat-accel-value');
+  private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
 
   constructor(container: HTMLElement, playerName: string) {
     this.playerName = playerName;
@@ -161,6 +189,8 @@ export class GameApp {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0038);
+    this.driftMarks = new DriftMarks();
+    this.scene.add(this.driftMarks.group);
 
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 950);
     this.setupSkyAndLighting();
@@ -178,16 +208,31 @@ export class GameApp {
         this.hudPlayersEl.textContent = `${count}/${MAX_PLAYERS_PER_ROOM}`;
         this.hudNetStatusEl.textContent = statusText;
       },
-      (attackerName, dirX, dirZ) => {
+      (attackerName, dirX, dirZ, attackerId) => {
         if (this.wastedTimer > 0) return;
+        const now = performance.now();
+        if (now - this.lastSlapHitAt > 15000) this.slapHitsReceived = 0;
+        this.lastSlapHitAt = now;
+        this.slapHitsReceived++;
+        this.sound.playSlap();
+
+        if (this.slapHitsReceived < 10) {
+          if (this.mode === 'foot') {
+            this.player.launch(dirX * 3.8, 2.8, dirZ * 3.8);
+          }
+          this.gta.triggerBloodFlash(`SLAPPED BY ${attackerName.toUpperCase()} (${this.slapHitsReceived}/10)!`);
+          return;
+        }
+
+        // 10th slap triggers full knockout + smooth attacker POV spectator mode
+        this.slapHitsReceived = 0;
         if (this.mode === 'driving') this.beginExit();
         this.ridingBusRemoteId = null;
         this.player.isSeated = false;
-        this.wastedTimer = 2.6;
-        // Launch the slapped player into the air with proper knockback transition
+        this.wastedTimer = 6.0;
+        this.spectatingAttackerId = attackerId ?? null;
         this.player.launch(dirX * 9.5, 8.8, dirZ * 9.5);
-        this.sound.playSlap();
-        this.gta.triggerBloodFlash(`KNOCKED OUT BY ${attackerName.toUpperCase()}!`);
+        this.gta.triggerBloodFlash(`KNOCKED OUT! SPECTATING ${attackerName.toUpperCase()}`);
         this.gta.triggerWasted();
       },
       (env) => {
@@ -211,6 +256,18 @@ export class GameApp {
       (structureId) => {
         this.demolishStructure(structureId, false);
       },
+      (activePeerIds) => {
+        this.voice?.syncActivePeers(activePeerIds);
+      },
+      (px, py, pz, vx, vy, vz, fuse) => {
+        this.spawnThrownGrenade(px, py, pz, vx, vy, vz, fuse);
+      },
+      (spawnIndex, damageLevel) => {
+        this.vehicles[spawnIndex]?.setDamageLevel(damageLevel);
+      },
+      () => {
+        this.resetAllCars(false);
+      },
     );
 
     this.voice = new VoiceChat(
@@ -232,9 +289,17 @@ export class GameApp {
     this.hudAudioBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.hudAudioBtn?.blur();
+      const settingsPanel = document.getElementById('settings-panel');
+      if (settingsPanel) settingsPanel.hidden = true;
       if (this.audioMixerPanel) {
         this.audioMixerPanel.hidden = !this.audioMixerPanel.hidden;
       }
+    });
+    this.setupMobileSettingsPanel();
+    document.getElementById('hud-reset-cars-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.resetAllCars(true);
     });
     this.volGameInput?.addEventListener('input', () => {
       const pct = Number(this.volGameInput!.value);
@@ -250,6 +315,16 @@ export class GameApp {
       const pct = Number(this.volFriendsInput!.value);
       this.voice.setRemoteVolume(pct / 100);
       if (this.volFriendsVal) this.volFriendsVal.textContent = `${pct}%`;
+    });
+    this.speedCheatAccelerationInput?.addEventListener('input', () => {
+      const value = Number(this.speedCheatAccelerationInput!.value);
+      this.speedCheatTuning.accelerationMps2 = value / 3.6;
+      if (this.speedCheatAccelerationValue) this.speedCheatAccelerationValue.textContent = `${value} km/h/s`;
+    });
+    this.speedCheatMaxSpeedInput?.addEventListener('input', () => {
+      const value = Number(this.speedCheatMaxSpeedInput!.value);
+      this.speedCheatTuning.maxSpeedMps = value / 3.6;
+      if (this.speedCheatMaxSpeedValue) this.speedCheatMaxSpeedValue.textContent = `${value} km/h`;
     });
 
     window.addEventListener('resize', this.onResize);
@@ -310,10 +385,11 @@ export class GameApp {
     // Realistic Sun corona, cratered Moon & drifting 3D clouds
     this.skyAtmosphere = new SkyAtmosphere(this.scene);
 
-    // Dual Real Vehicle Headlights (real SpotLights only, no fake cone meshes)
-    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
-    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
-    this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target);
+    // Dual Real Vehicle LED White Headlights (real SpotLights only, no fake cone meshes)
+    this.headlightL = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
+    this.headlightR = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
+    this.headBounceLight = new THREE.PointLight(0xe6f0ff, 0, 34, 1.5);
+    this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target, this.headBounceLight);
   }
 
   /**
@@ -366,16 +442,6 @@ export class GameApp {
     this.scene.add(this.player.group);
 
     this.spawnVehicles();
-
-    // 2 Lightweight AI Auto-Rickshaws cruising the outer road loop
-    for (const [startProg, spd] of [
-      [0.12, 8.5],
-      [0.62, 9.2],
-    ]) {
-      const aiAuto = new AutoRickshaw(0, 0);
-      this.scene.add(aiAuto.group);
-      this.aiTraffic.push({ mesh: aiAuto, progress: startProg, speed: spd });
-    }
 
     // Spawn Giant Titan Power-Up Orbs
     const orbGeo = new THREE.OctahedronGeometry(0.65, 1);
@@ -440,6 +506,10 @@ export class GameApp {
     }
 
     const sampled = this.input.sample();
+    if (sampled.speedCheatTogglePressed) {
+      this.speedCheatEnabled = !this.speedCheatEnabled;
+      if (this.speedCheatPanel) this.speedCheatPanel.hidden = !this.speedCheatEnabled;
+    }
     if (sampled.cameraSwitchPressed) {
       this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
     }
@@ -498,6 +568,9 @@ export class GameApp {
       this.postfx.cycleQuality();
       this.updateFxHud();
     }
+    if (sampled.resetCarsPressed) {
+      this.resetAllCars(true);
+    }
     if (sampled.weatherTogglePressed) {
       const raining = !this.monsoon.active;
       this.applyMonsoonState(raining);
@@ -521,6 +594,7 @@ export class GameApp {
     if (this.wastedTimer > 0) {
       this.wastedTimer = Math.max(0, this.wastedTimer - frameDt);
       if (this.wastedTimer === 0) {
+        this.spectatingAttackerId = null;
         this.player.teleport(0, 0.15, -10);
       }
     }
@@ -555,6 +629,7 @@ export class GameApp {
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         const driven = this.mode === 'driving' && i === this.activeIndex;
+        v.setPerformanceTuning(driven && this.speedCheatEnabled ? this.speedCheatTuning : null);
         v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
       }
 
@@ -597,6 +672,11 @@ export class GameApp {
     const alpha = this.physicsAccumulator / FIXED_DT;
     this.player.interpolateVisual(alpha);
     for (const v of this.vehicles) v.interpolate(alpha);
+    if (this.mode === 'driving' && this.activeVehicle) {
+      this.driftMarks.update(this.activeVehicle);
+    } else {
+      this.driftMarks.update(null);
+    }
 
     // ---- Interaction prompt -------------------------------------------------
     const showDrivePrompt =
@@ -604,11 +684,11 @@ export class GameApp {
     const showBusExit = Boolean(this.ridingBusRemoteId);
     this.interactPromptEl.hidden = !showDrivePrompt && !showBusExit;
     if (showBusExit) {
-      this.interactPromptEl.innerHTML = `Press <kbd>E</kbd> to Exit Bus`;
+      this.setInteractPrompt('Exit Bus');
     } else if (showDrivePrompt) {
-      this.interactPromptEl.innerHTML = nearBus
-        ? `Press <kbd>E</kbd> to Ride ${nearBus.name}'s Bus`
-        : `Press <kbd>E</kbd> to Drive ${nearVehicle!.definition.prompt}`;
+      this.setInteractPrompt(
+        nearBus ? `Ride ${nearBus.name}'s Bus` : `Drive ${nearVehicle!.definition.prompt}`,
+      );
     }
 
     // ---- HUD ---------------------------------------------------------------
@@ -631,7 +711,11 @@ export class GameApp {
             ? 'SPRINTING'
             : 'ON FOOT';
     if (this.speedArcEl) {
-      const maxKmh = av?.definition.id === 'bus' || ridingBusPose ? 1000 : 320;
+      const maxKmh = this.speedCheatEnabled
+        ? this.speedCheatTuning.maxSpeedMps * 3.6
+        : av?.definition.id === 'bus' || av?.definition.id === 'bus-v2' || ridingBusPose
+          ? 1000
+          : 320;
       const ratio = Math.min(1, kmh / maxKmh);
       this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
     }
@@ -670,6 +754,7 @@ export class GameApp {
     this.skyAtmosphere.update(frameDt);
     this.updateSlapEffects(frameDt);
     this.updateDebris(frameDt);
+    this.updateGrenades(frameDt, Boolean(sampled.grenadeHeld), activeFocusPos);
     this.monsoon.update(frameDt, activeFocusPos);
     this.wet.update(frameDt);
     this.clouds.update(frameDt);
@@ -1004,6 +1089,298 @@ export class GameApp {
     }
   }
 
+  private spawnThrownGrenade(
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    fuse: number,
+  ): void {
+    const grp = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.55, metalness: 0.4 }),
+    );
+    const led = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+    );
+    led.position.y = 0.16;
+    grp.add(body, led);
+    grp.position.set(px, py, pz);
+    this.scene.add(grp);
+    this.grenades.push({ mesh: grp, vx, vy, vz, fuse, age: 0 });
+  }
+
+  private resetAllCars(broadcast: boolean): void {
+    if (this.mode === 'driving') {
+      this.beginExit();
+    }
+    for (let i = 0; i < this.vehicles.length && i < VEHICLE_SPAWNS.length; i++) {
+      const s = VEHICLE_SPAWNS[i];
+      this.vehicles[i].repairAndReset(s.x, s.z, s.yaw);
+    }
+    if (broadcast) {
+      this.mp.sendResetCars();
+    }
+    this.gta.triggerBloodFlash('ALL VEHICLES REPAIRED & RESET!');
+  }
+
+  private computeCrosshairThrowVel(baseSpeed = 0): { vx: number; vy: number; vz: number; yaw: number } {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const flatLen = Math.hypot(dir.x, dir.z) || 1;
+    const yaw = Math.atan2(dir.x, dir.z);
+    const speed = 21 + baseSpeed * 0.65;
+    const vx = (dir.x / flatLen) * speed * Math.max(0.55, flatLen);
+    const vz = (dir.z / flatLen) * speed * Math.max(0.55, flatLen);
+    const vy = THREE.MathUtils.clamp(dir.y * 18 + 6.8, 3.2, 16.5);
+    return { vx, vy, vz, yaw };
+  }
+
+  private updateGrenades(dt: number, held: boolean, focusPos: THREE.Vector3): void {
+    if (!this.aimLine) {
+      const pts = Array.from({ length: 24 }, () => new THREE.Vector3());
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      this.aimLine = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 }),
+      );
+      this.aimLine.visible = false;
+      this.aimRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.55, 0.85, 24),
+        new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+      );
+      this.aimRing.rotation.x = -Math.PI / 2;
+      this.aimRing.visible = false;
+      this.scene.add(this.aimLine, this.aimRing);
+    }
+
+    // 1. Cooking & crosshair-aimed throwing logic
+    if (held && this.wastedTimer === 0 && this.player.transitionMode === 'none') {
+      if (!this.grenadeCooking) {
+        this.grenadeCooking = true;
+        this.grenadeFuse = 3.5;
+      }
+      this.player.isCookingGrenade = true;
+      this.grenadeFuse -= dt;
+      if (this.grenadeHudEl) this.grenadeHudEl.hidden = false;
+      if (this.grenadeTimerEl) this.grenadeTimerEl.textContent = `${Math.max(0, this.grenadeFuse).toFixed(1)}s`;
+
+      // Aim player & live parabolic crosshair trajectory arc
+      const baseSpd = this.mode === 'driving' && this.activeVehicle ? Math.max(0, this.activeVehicle.speed) : 0;
+      const tv = this.computeCrosshairThrowVel(baseSpd);
+      if (this.mode === 'foot') {
+        this.player.yaw = tv.yaw;
+      }
+      const startX = focusPos.x + Math.sin(tv.yaw) * 0.9;
+      const startY = focusPos.y + 1.5;
+      const startZ = focusPos.z + Math.cos(tv.yaw) * 0.9;
+      const posAttr = this.aimLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      let landX = startX;
+      let landZ = startZ;
+      for (let k = 0; k < 24; k++) {
+        const tStep = k * 0.085;
+        const px = startX + tv.vx * tStep;
+        const py = startY + tv.vy * tStep - 0.5 * 14.5 * tStep * tStep;
+        const pz = startZ + tv.vz * tStep;
+        posAttr.setXYZ(k, px, Math.max(0.12, py), pz);
+        if (py >= 0.12) {
+          landX = px;
+          landZ = pz;
+        }
+      }
+      posAttr.needsUpdate = true;
+      this.aimLine.visible = true;
+      this.aimRing.position.set(landX, 0.14, landZ);
+      this.aimRing.visible = true;
+
+      if (this.grenadeFuse <= 0) {
+        // Explode in hand -> eliminate player!
+        this.grenadeCooking = false;
+        this.player.isCookingGrenade = false;
+        this.aimLine.visible = false;
+        this.aimRing.visible = false;
+        if (this.grenadeHudEl) this.grenadeHudEl.hidden = true;
+        this.triggerExplosion(focusPos);
+        if (this.mode === 'driving') this.beginExit();
+        this.ridingBusRemoteId = null;
+        this.player.isSeated = false;
+        this.wastedTimer = 3.5;
+        this.player.launch(0, 10.5, 0);
+        this.gta.triggerBloodFlash('ELIMINATED BY YOUR OWN GRENADE!');
+        this.gta.triggerWasted();
+      }
+    } else if (this.grenadeCooking) {
+      // Released before fuse expired -> human throw animation + launch along crosshair!
+      const remaining = Math.max(0.25, this.grenadeFuse);
+      this.grenadeCooking = false;
+      this.player.isCookingGrenade = false;
+      this.aimLine.visible = false;
+      this.aimRing.visible = false;
+      if (this.grenadeHudEl) this.grenadeHudEl.hidden = true;
+      this.player.triggerThrow();
+
+      const baseSpd = this.mode === 'driving' && this.activeVehicle ? Math.max(0, this.activeVehicle.speed) : 0;
+      const tv = this.computeCrosshairThrowVel(baseSpd);
+      const sx = focusPos.x + Math.sin(tv.yaw) * 0.95;
+      const sy = focusPos.y + 1.5;
+      const sz = focusPos.z + Math.cos(tv.yaw) * 0.95;
+      this.spawnThrownGrenade(sx, sy, sz, tv.vx, tv.vy, tv.vz, remaining);
+      this.mp.sendGrenade(sx, sy, sz, tv.vx, tv.vy, tv.vz, remaining);
+    } else {
+      this.player.isCookingGrenade = false;
+      if (this.aimLine) this.aimLine.visible = false;
+      if (this.aimRing) this.aimRing.visible = false;
+      if (this.grenadeHudEl && !this.grenadeHudEl.hidden) {
+        this.grenadeHudEl.hidden = true;
+      }
+    }
+
+    // 2. Step flying grenades (gravity, bounce, vehicle direct-hit & fuse detonation)
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const g = this.grenades[i];
+      g.age += dt;
+      g.fuse -= dt;
+      g.vy -= 14.5 * dt;
+      g.mesh.position.x += g.vx * dt;
+      g.mesh.position.y += g.vy * dt;
+      g.mesh.position.z += g.vz * dt;
+      g.mesh.rotation.x += dt * 9;
+      g.mesh.rotation.z += dt * 6;
+
+      if (g.mesh.position.y < 0.18) {
+        g.mesh.position.y = 0.18;
+        g.vy = Math.abs(g.vy) * 0.42;
+        g.vx *= 0.72;
+        g.vz *= 0.72;
+      }
+
+      let hitCar = false;
+      if (g.age > 0.18) {
+        for (let vi = 0; vi < this.vehicles.length; vi++) {
+          const v = this.vehicles[vi];
+          if (!v.group.visible) continue;
+          const half = v.definition.spec.half;
+          const hitR = Math.max(half[0], half[2]) + 0.4;
+          if (g.mesh.position.distanceTo(v.group.position) < hitR && g.mesh.position.y < v.group.position.y + half[1] * 2.2) {
+            hitCar = true;
+            break;
+          }
+        }
+      }
+
+      if (g.fuse <= 0 || hitCar) {
+        const expPos = g.mesh.position.clone();
+        this.scene.remove(g.mesh);
+        this.grenades.splice(i, 1);
+        this.triggerExplosion(expPos);
+      }
+    }
+
+    // 3. Step expanding explosion fireballs
+    for (let i = this.fireballs.length - 1; i >= 0; i--) {
+      const fb = this.fireballs[i];
+      fb.age += dt;
+      const t = fb.age / 0.55;
+      if (t >= 1) {
+        this.scene.remove(fb.mesh);
+        fb.mesh.geometry.dispose();
+        (fb.mesh.material as THREE.Material).dispose();
+        this.fireballs.splice(i, 1);
+        continue;
+      }
+      fb.mesh.scale.setScalar(1 + t * 9.5);
+      (fb.mesh.material as THREE.MeshBasicMaterial).opacity = 0.92 * (1 - t);
+    }
+  }
+
+  private triggerExplosion(pos: THREE.Vector3): void {
+    this.sound.playCrash(1.0, 'stone');
+    this.sound.playCrash(0.95, 'metal');
+    this.gta.reportCrash(1.0);
+    this.spawnSlapEffect(pos);
+
+    // Expanding glowing fireball core
+    const fb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.9, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff6b00, transparent: true, opacity: 0.92 }),
+    );
+    fb.position.copy(pos);
+    this.scene.add(fb);
+    this.fireballs.push({ mesh: fb, age: 0 });
+
+    // Flying fire/smoke debris chunks
+    const emberMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const smokeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 });
+    for (let i = 0; i < 20; i++) {
+      const sz = 0.25 + Math.random() * 0.45;
+      const chunk = new THREE.Mesh(new THREE.BoxGeometry(sz, sz, sz), i % 2 === 0 ? emberMat : smokeMat);
+      chunk.position.set(pos.x, pos.y + 0.4, pos.z);
+      this.scene.add(chunk);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 7 + Math.random() * 16;
+      this.debrisList.push({
+        mesh: chunk,
+        vx: Math.cos(ang) * spd,
+        vy: 6 + Math.random() * 13,
+        vz: Math.sin(ang) * spd,
+        rx: (Math.random() - 0.5) * 12,
+        ry: (Math.random() - 0.5) * 12,
+        age: 0.4,
+      });
+    }
+
+    // Real Rapier physics shockwave + visible damage & fire on nearby vehicles
+    const blastRadius = 13.5;
+    for (let vi = 0; vi < this.vehicles.length; vi++) {
+      const v = this.vehicles[vi];
+      if (!v.group.visible) continue;
+      const dist = v.group.position.distanceTo(pos);
+      if (dist < blastRadius) {
+        v.applyExplosionDamage(1);
+        this.mp.sendCarDamage(vi, v.damageHits);
+        const falloff = 1 - dist / blastRadius;
+        const dx = v.group.position.x - pos.x;
+        const dz = v.group.position.z - pos.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const mass = v.definition.spec.mass;
+        const impulseMag = mass * 14.5 * falloff;
+        v.physics.body.applyImpulse(
+          {
+            x: (dx / len) * impulseMag,
+            y: mass * 7.8 * falloff,
+            z: (dz / len) * impulseMag,
+          },
+          true,
+        );
+        v.physics.body.applyTorqueImpulse(
+          {
+            x: (Math.random() - 0.5) * mass * 6.5 * falloff,
+            y: (Math.random() - 0.5) * mass * 5.0 * falloff,
+            z: (Math.random() - 0.5) * mass * 6.5 * falloff,
+          },
+          true,
+        );
+      }
+    }
+
+    // Launch nearby pedestrians & remote players
+    const hitPos = new THREE.Vector3();
+    for (const ang of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      this.crowd.slapNearest(pos, new THREE.Vector3(Math.sin(ang), 0, Math.cos(ang)), hitPos, 9.5);
+    }
+    const remoteVictim = this.mp.findNearestRemotePlayer(pos, new THREE.Vector3(0, 0, 1), 9.5);
+    if (remoteVictim) {
+      const dx = remoteVictim.hitPos.x - pos.x;
+      const dz = remoteVictim.hitPos.z - pos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      this.mp.sendSlap(remoteVictim.id, `${this.playerName}'s Grenade`, dx / len, dz / len);
+    }
+  }
+
   private teleportTo(spot: TeleportSpot): void {
     if (this.mode === 'driving') {
       const av = this.activeVehicle;
@@ -1247,6 +1624,27 @@ export class GameApp {
   }
 
   private updateCamera(dt: number): void {
+    // Smooth attacker POV spectator mode after 10-slap knockout
+    if (this.wastedTimer > 0 && this.spectatingAttackerId) {
+      const spec = this.mp.getRemoteSpectatePose(this.spectatingAttackerId);
+      if (spec) {
+        const fwd = new THREE.Vector3(Math.sin(spec.yaw), 0, Math.cos(spec.yaw));
+        const eyeY = spec.driving ? 2.1 : 1.75;
+        const backDist = spec.driving ? 6.5 : 4.2;
+        const desiredPos = spec.pos
+          .clone()
+          .add(new THREE.Vector3(0, eyeY + 1.2, 0))
+          .addScaledVector(fwd, -backDist);
+        const lookAt = spec.pos
+          .clone()
+          .add(new THREE.Vector3(0, eyeY, 0))
+          .addScaledVector(fwd, 12);
+        this.camera.position.lerp(desiredPos, 1 - Math.exp(-14 * dt));
+        this.camera.lookAt(lookAt);
+        return;
+      }
+    }
+
     const target = new THREE.Vector3();
     const giantMult = Math.max(1, this.currentGiantScale);
     const av = this.activeVehicle;
@@ -1259,7 +1657,7 @@ export class GameApp {
       // View 2: Hood / First-Person Forward Cam
       if (this.cameraViewIndex === 2) {
         const fwd = new THREE.Vector3(Math.sin(av.yaw), 0, Math.cos(av.yaw));
-        const isBus = av.definition.id === 'bus';
+        const isBus = av.definition.id === 'bus' || av.definition.id === 'bus-v2';
         const hoodY = (isBus ? 1.25 : half[1] + 0.35) * giantMult;
         const hoodFwd = (isBus ? half[2] + 0.15 : half[2] * 0.35) * giantMult;
         const camPos = av.group.position
@@ -1361,8 +1759,161 @@ export class GameApp {
     this.postfx.setSize(window.innerWidth, window.innerHeight);
   };
 
+  private setupMobileSettingsPanel(): void {
+    const settingsBtn = document.getElementById('hud-settings-btn') as HTMLButtonElement | null;
+    const settingsPanel = document.getElementById('settings-panel');
+    const fsRotateBtn = document.getElementById('btn-fullscreen-rotate') as HTMLButtonElement | null;
+    const touchModeSel = document.getElementById('touch-mode-select') as HTMLSelectElement | null;
+    const touchScaleInput = document.getElementById('touch-scale') as HTMLInputElement | null;
+    const touchScaleVal = document.getElementById('touch-scale-val');
+    const touchOpacityInput = document.getElementById('touch-opacity') as HTMLInputElement | null;
+    const touchOpacityVal = document.getElementById('touch-opacity-val');
+    const camSensInput = document.getElementById('cam-sens') as HTMLInputElement | null;
+    const camSensVal = document.getElementById('cam-sens-val');
+    const fxSel = document.getElementById('settings-fx-select') as HTMLSelectElement | null;
+    const mobileControls = document.getElementById('mobile-controls');
+
+    settingsBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settingsBtn.blur();
+      if (this.audioMixerPanel) this.audioMixerPanel.hidden = true;
+      if (settingsPanel) settingsPanel.hidden = !settingsPanel.hidden;
+    });
+
+    const updateFsLabel = () => {
+      if (!fsRotateBtn) return;
+      fsRotateBtn.textContent = document.fullscreenElement
+        ? '⛶ Exit Fullscreen'
+        : '⛶ Fullscreen & Rotate Landscape';
+    };
+    document.addEventListener('fullscreenchange', updateFsLabel);
+
+    fsRotateBtn?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+          const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+          if (orient?.lock) {
+            await orient.lock('landscape').catch(() => {});
+          }
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Browser may restrict fullscreen or orientation lock; ignore cleanly
+      }
+      updateFsLabel();
+    });
+
+    const savedMode = (localStorage.getItem('mi_touch_mode') as 'auto' | 'on' | 'off' | null) ?? 'auto';
+    if (touchModeSel) {
+      touchModeSel.value = savedMode;
+      this.input.setTouchMode(savedMode);
+      touchModeSel.addEventListener('change', () => {
+        const mode = touchModeSel.value as 'auto' | 'on' | 'off';
+        localStorage.setItem('mi_touch_mode', mode);
+        this.input.setTouchMode(mode);
+      });
+    }
+
+    const applyTouchScale = (pct: number) => {
+      mobileControls?.style.setProperty('--touch-scale', String(pct / 100));
+      if (touchScaleVal) touchScaleVal.textContent = `${pct}%`;
+    };
+    const savedScale = Number(localStorage.getItem('mi_touch_scale') || '100');
+    if (touchScaleInput) {
+      touchScaleInput.value = String(savedScale);
+      applyTouchScale(savedScale);
+      touchScaleInput.addEventListener('input', () => {
+        const pct = Number(touchScaleInput.value);
+        localStorage.setItem('mi_touch_scale', String(pct));
+        applyTouchScale(pct);
+      });
+    }
+
+    const applyTouchOpacity = (pct: number) => {
+      mobileControls?.style.setProperty('--touch-opacity', String(pct / 100));
+      if (touchOpacityVal) touchOpacityVal.textContent = `${pct}%`;
+    };
+    const savedOpacity = Number(localStorage.getItem('mi_touch_opacity') || '88');
+    if (touchOpacityInput) {
+      touchOpacityInput.value = String(savedOpacity);
+      applyTouchOpacity(savedOpacity);
+      touchOpacityInput.addEventListener('input', () => {
+        const pct = Number(touchOpacityInput.value);
+        localStorage.setItem('mi_touch_opacity', String(pct));
+        applyTouchOpacity(pct);
+      });
+    }
+
+    const applyCamSens = (pct: number) => {
+      this.input.cameraSensitivity = pct / 100;
+      if (camSensVal) camSensVal.textContent = `${(pct / 100).toFixed(1)}x`;
+    };
+    const savedSens = Number(localStorage.getItem('mi_cam_sens') || '100');
+    if (camSensInput) {
+      camSensInput.value = String(savedSens);
+      applyCamSens(savedSens);
+      camSensInput.addEventListener('input', () => {
+        const pct = Number(camSensInput.value);
+        localStorage.setItem('mi_cam_sens', String(pct));
+        applyCamSens(pct);
+      });
+    }
+
+    if (fxSel) {
+      fxSel.value = this.postfx.currentQuality;
+      fxSel.addEventListener('change', () => {
+        this.postfx.setQuality(fxSel.value as 'performance' | 'balanced' | 'high' | 'quality');
+        this.updateFxHud();
+      });
+    }
+  }
+
+  private setInteractPrompt(actionLabel: string): void {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    this.interactPromptEl.replaceChildren(
+      document.createTextNode('Press '),
+      kbd,
+      document.createTextNode(` to ${actionLabel}`),
+    );
+  }
+
   private updateFxHud(): void {
-    if (this.hudFxEl) this.hudFxEl.textContent = this.postfx.currentQuality.toUpperCase();
+    const q = this.postfx.currentQuality;
+    const fxSel = document.getElementById('settings-fx-select') as HTMLSelectElement | null;
+    if (fxSel && fxSel.value !== q) fxSel.value = q;
+    if (this.hudFxEl) {
+      this.hudFxEl.textContent =
+        q === 'quality'
+          ? 'ULTRA'
+          : q === 'high'
+            ? 'HIGH'
+            : q === 'balanced'
+              ? 'MEDIUM'
+              : 'PERFORMANCE';
+    }
+    if (this.renderer && this.sunLight) {
+      const pr =
+        q === 'quality'
+          ? Math.min(window.devicePixelRatio, 1.75)
+          : q === 'high'
+            ? Math.min(window.devicePixelRatio, 1.5)
+            : q === 'balanced'
+              ? Math.min(window.devicePixelRatio, 1.15)
+              : Math.min(window.devicePixelRatio, 0.85);
+      this.renderer.setPixelRatio(pr);
+      this.postfx?.setSize(window.innerWidth, window.innerHeight);
+      const sm = q === 'quality' ? 2048 : q === 'high' ? 1536 : q === 'balanced' ? 1024 : 512;
+      if (this.sunLight.shadow.mapSize.x !== sm) {
+        this.sunLight.shadow.mapSize.set(sm, sm);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.sunLight.shadow.needsUpdate = true;
+      }
+    }
   }
 
   private applyMonsoonState(raining: boolean): void {
@@ -1387,6 +1938,9 @@ export class GameApp {
     this.world.setNightMode(isNight || isSunset);
 
     if (this.timeOfDayIndex === 0) {
+      this.sky.visible = true;
+      this.scene.background = null;
+      this.hemiLight.color.setHex(0xfff5e4);
       // Morning East (+X): shadows stretch West
       const phi = THREE.MathUtils.degToRad(90 - 28);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(90));
@@ -1399,6 +1953,9 @@ export class GameApp {
       this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.003);
       this.renderer.toneMappingExposure = 0.76;
     } else if (this.timeOfDayIndex === 1) {
+      this.sky.visible = true;
+      this.scene.background = null;
+      this.hemiLight.color.setHex(0xfff5e4);
       // Noon South (+Z): crisp overhead South-side shadows pointing North
       const phi = THREE.MathUtils.degToRad(90 - 56);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(180));
@@ -1411,6 +1968,9 @@ export class GameApp {
       this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0028);
       this.renderer.toneMappingExposure = 0.78;
     } else if (this.timeOfDayIndex === 2) {
+      this.sky.visible = true;
+      this.scene.background = null;
+      this.hemiLight.color.setHex(0xffe1c2);
       // Golden Sunset West (-X): long shadows pointing East
       const phi = THREE.MathUtils.degToRad(90 - 10);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(270));
@@ -1423,15 +1983,18 @@ export class GameApp {
       this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0044);
       this.renderer.toneMappingExposure = 0.92;
     } else {
-      // Night North (-Z): cool moonlight shadows pointing South
+      // Night North (-Z): rich Navy Blue night sky with cool moonlight shadows
+      this.sky.visible = false;
+      this.scene.background = new THREE.Color(0x0a1a3a);
       const phi = THREE.MathUtils.degToRad(90 - 24);
       this.sunDirection.setFromSphericalCoords(1, phi, THREE.MathUtils.degToRad(0));
       skyUniforms['sunPosition'].value.set(0, -0.2, -1);
-      this.sunLight.color.setHex(0x6e94c8);
-      this.sunLight.intensity = 0.36;
-      this.hemiLight.intensity = 0.24;
-      this.scene.fog = new THREE.FogExp2(0x0b1322, 0.006);
-      this.renderer.toneMappingExposure = 0.8;
+      this.sunLight.color.setHex(0x7aa4e0);
+      this.sunLight.intensity = 0.42;
+      this.hemiLight.color.setHex(0x284b8c);
+      this.hemiLight.intensity = 0.34;
+      this.scene.fog = new THREE.FogExp2(0x0b1c3d, 0.0046);
+      this.renderer.toneMappingExposure = 0.85;
     }
     this.skyAtmosphere?.updateTimeOfDay(this.timeOfDayIndex, this.sunDirection);
 
@@ -1469,6 +2032,7 @@ export class GameApp {
     if (this.mode !== 'driving' || !av || this.headlightMode === 0) {
       this.headlightL.intensity = 0;
       this.headlightR.intensity = 0;
+      this.headBounceLight.intensity = 0;
       return;
     }
 
@@ -1477,16 +2041,23 @@ export class GameApp {
     this.hlRight.set(Math.cos(av.yaw), 0, -Math.sin(av.yaw));
     const frontOffset = half[2] * 0.96;
     const sideOffset = half[0] * 0.64;
-    const height = av.definition.id === 'bus' ? 1.05 : half[1] * 0.68;
+    const isBus = av.definition.id === 'bus' || av.definition.id === 'bus-v2';
+    const height = isBus ? 1.05 : half[1] * 0.68;
 
     const isLowLight = this.timeOfDayIndex >= 2;
     const isHighBeam = this.headlightMode === 2;
-    const spotPower = isHighBeam ? (isLowLight ? 420 : 210) : isLowLight ? 175 : 85;
-    const spotDist = isHighBeam ? 135 : 65;
+    const spotPower = isBus
+      ? isHighBeam
+        ? isLowLight ? 680 : 340
+        : isLowLight ? 290 : 145
+      : isHighBeam
+        ? isLowLight ? 520 : 260
+        : isLowLight ? 225 : 110;
+    const spotDist = isBus ? (isHighBeam ? 250 : 115) : isHighBeam ? 175 : 85;
     const spotAngle = isHighBeam ? Math.PI / 5.4 : Math.PI / 3.8;
     const spotPenumbra = isHighBeam ? 0.55 : 0.78;
-    const spotDecay = isHighBeam ? 0.92 : 1.15;
-    const aimDist = isHighBeam ? 46 : 18;
+    const spotDecay = isBus ? (isHighBeam ? 1.05 : 1.3) : 1.45;
+    const aimDist = isBus ? (isHighBeam ? 90 : 34) : isHighBeam ? 62 : 24;
     const aimDrop = isHighBeam ? -0.55 : -1.75;
 
     for (const [spot, side] of [
@@ -1507,6 +2078,14 @@ export class GameApp {
       spot.target.position.y += aimDrop;
       spot.intensity = spotPower;
     }
+
+    // Specular road-bounce & hood-glint light when headlights are active
+    this.headBounceLight.position
+      .copy(av.group.position)
+      .addScaledVector(this.hlFwd, frontOffset + (isHighBeam ? 7.5 : 4.2));
+    this.headBounceLight.position.y += 0.75;
+    this.headBounceLight.distance = isBus ? (isHighBeam ? 44 : 28) : isHighBeam ? 34 : 22;
+    this.headBounceLight.intensity = isHighBeam ? (isLowLight ? 36 : 16) : isLowLight ? 16 : 7;
   }
 
   private updateAITraffic(dt: number): void {
@@ -1548,73 +2127,70 @@ export class GameApp {
     if (!ctx) return;
 
     const size = 176;
-    const scale = size / 300;
+    const scale = size / 210; // Player-centered 210m x 210m high-detail GTA radar
+    const av = this.activeVehicle;
+    const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
     const toMap = (wx: number, wz: number): [number, number] => [
-      size / 2 + (wx - 12) * scale,
-      size / 2 + wz * scale,
+      size / 2 + (wx - focus.x) * scale,
+      size / 2 + (wz - focus.z) * scale,
     ];
 
     ctx.clearRect(0, 0, size, size);
-    const bgGrad = ctx.createRadialGradient(size / 2, size / 2, 12, size / 2, size / 2, size * 0.72);
-    bgGrad.addColorStop(0, '#0f1a2e');
-    bgGrad.addColorStop(1, '#070c16');
+    const bgGrad = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size * 0.72);
+    bgGrad.addColorStop(0, '#102038');
+    bgGrad.addColorStop(1, '#060c18');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle radar grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    // Subtle radar rings & grid
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
     ctx.lineWidth = 1;
-    for (let g = 28; g < size; g += 28) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, 42, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, 76, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const drawRoad = (x1: number, z1: number, x2: number, z2: number, w: number, color = '#475569') => {
+      const [mx1, my1] = toMap(x1, z1);
+      const [mx2, my2] = toMap(x2, z2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(g, 0);
-      ctx.lineTo(g, size);
+      ctx.moveTo(mx1, my1);
+      ctx.lineTo(mx2, my2);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, g);
-      ctx.lineTo(size, g);
-      ctx.stroke();
-    }
+    };
 
-    // City road grid + East Airport connector
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 6;
-    const [r1x1, r1y1] = toMap(-115, 14);
-    const [r1x2, r1y2] = toMap(135, 14);
-    ctx.beginPath();
-    ctx.moveTo(r1x1, r1y1);
-    ctx.lineTo(r1x2, r1y2);
-    ctx.stroke();
+    // Full City Road Network + Connectors + 2km Airport Track + Metro Viaduct + Flyover Ramp
+    drawRoad(-115, 14, 135, 14, 9); // Main East-West Rajpath + Airport connector
+    drawRoad(82, 54, 135, 54, 7.5); // Flyover <-> 2km Airport connector
+    drawRoad(0, 10, 0, 122, 9); // North-South India Gate Avenue
+    drawRoad(-82, -104, 82, -104, 7.5); // North Perimeter
+    drawRoad(-82, 96, 82, 96, 7.5); // South Perimeter
+    drawRoad(-82, -104, -82, 96, 7.5); // West Perimeter
+    drawRoad(82, -104, 82, 96, 7.5); // East Perimeter
+    drawRoad(135, 0, 135, 2000, 13, '#64748b'); // 2 km Airport Runway
+    drawRoad(100, -110, 100, 110, 4.5, '#0284c7'); // Metro Train Viaduct
+    drawRoad(108, 54, 108, 96, 4.5, '#f59e0b'); // Metro Flyover Access Ramp
 
-    // 2 km Airport Runway strip on East edge
-    const [ax1, ay1] = toMap(135, 0);
-    const [ax2, ay2] = toMap(135, 140);
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.moveTo(ax1, ay1);
-    ctx.lineTo(ax2, ay2);
-    ctx.stroke();
+    // Landmarks & Buildings Silhouettes
+    const [tx, ty] = toMap(0, -64);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.24)';
+    ctx.fillRect(tx - 15, ty - 15, 30, 30);
+    const [pkx, pky] = toMap(31, 104);
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+    ctx.fillRect(pkx - 15, pky - 12, 30, 24);
 
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 6;
-    const [r2x1, r2y1] = toMap(0, 10);
-    const [r2x2, r2y2] = toMap(0, 122);
-    ctx.beginPath();
-    ctx.moveTo(r2x1, r2y1);
-    ctx.lineTo(r2x2, r2y2);
-    ctx.stroke();
-
-    ctx.lineWidth = 4;
-    const [lx1, ly1] = toMap(-82, -104);
-    const [lx2, ly2] = toMap(82, 96);
-    ctx.strokeRect(lx1, ly1, lx2 - lx1, ly2 - ly1);
-
-    // Indian Landmark Markers
+    // Landmark Pins
     const drawPin = (wx: number, wz: number, bg: string, label: string) => {
       const [mx, my] = toMap(wx, wz);
+      if (mx < -10 || mx > size + 10 || my < -10 || my > size + 10) return;
       ctx.fillStyle = bg;
       ctx.beginPath();
-      ctx.arc(mx, my, 6, 0, Math.PI * 2);
+      ctx.arc(mx, my, 7.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 8px sans-serif';
@@ -1622,17 +2198,19 @@ export class GameApp {
       ctx.textBaseline = 'middle';
       ctx.fillText(label, mx, my + 0.5);
     };
-    drawPin(0, -64, '#e2e8f0', 'T');
+    drawPin(0, -64, '#e2e8f0', 'TAJ');
     ctx.fillStyle = '#0f172a';
-    const [tmx, tmy] = toMap(0, -64);
-    ctx.fillText('T', tmx, tmy + 0.5);
-    drawPin(0, 122, '#d97706', 'I');
-    drawPin(28, 112, '#16a34a', 'P');
-    drawPin(-96, 0, '#6366f1', 'F');
-    drawPin(135, 24, '#0284c7', 'A');
+    if (tx >= -10 && tx <= size + 10 && ty >= -10 && ty <= size + 10) {
+      ctx.fillText('TAJ', tx, ty + 0.5);
+    }
+    drawPin(0, 118, '#d97706', 'IG');
+    drawPin(31, 104, '#16a34a', 'P');
+    drawPin(-96, 0, '#6366f1', 'FLY');
+    drawPin(135, 24, '#0284c7', 'AIR');
 
     const drawDot = (wx: number, wz: number, color: string, r: number) => {
       const [mx, my] = toMap(wx, wz);
+      if (mx < 2 || mx > size - 2 || my < 2 || my > size - 2) return;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
@@ -1640,21 +2218,17 @@ export class GameApp {
     };
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
+      if (!v.group.visible) continue;
       const isActive = i === this.activeIndex;
       drawDot(
         v.group.position.x,
         v.group.position.z,
-        isActive ? '#22c55e' : '#ff6a00',
-        isActive ? 3.5 : 2.5,
+        v.isBurning ? '#ef4444' : isActive ? '#22c55e' : '#ff8c00',
+        isActive ? 4.0 : 3.0,
       );
-    }
-    for (const ai of this.aiTraffic) {
-      drawDot(ai.mesh.group.position.x, ai.mesh.group.position.z, '#facc15', 2.0);
     }
 
     // Online Friends on Minimap (dot + name, or edge arrow + distance if off-map)
-    const av = this.activeVehicle;
-    const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
     const friends = this.mp.getRemoteMapPositions();
     for (const f of friends) {
       const [fx, fy] = toMap(f.x, f.z);
@@ -1664,21 +2238,21 @@ export class GameApp {
       const shortName = f.name.slice(0, 8);
 
       if (inBounds) {
-        ctx.fillStyle = 'rgba(236, 72, 153, 0.28)';
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.32)';
         ctx.beginPath();
-        ctx.arc(fx, fy, 6.5, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 7, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#f472b6';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(fx, fy, 3.6, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 3.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#fdf2f8';
         ctx.font = 'bold 8.5px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(shortName, fx, fy - 7);
+        ctx.fillText(shortName, fx, fy - 8);
       } else {
         const cx = Math.max(pad, Math.min(size - pad, fx));
         const cy = Math.max(pad, Math.min(size - pad, fy));
@@ -1701,20 +2275,19 @@ export class GameApp {
       }
     }
 
-    // Player directional heading arrow
+    // Player directional heading arrow (centered)
     const heading = this.mode === 'driving' && av ? av.yaw : this.player.yaw;
-    const [px, py] = toMap(focus.x, focus.z);
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(size / 2, size / 2);
     ctx.rotate(-heading + Math.PI);
     ctx.fillStyle = '#38bdf8';
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(4.5, 5);
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5, 5);
     ctx.lineTo(0, 2.5);
-    ctx.lineTo(-4.5, 5);
+    ctx.lineTo(-5, 5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1736,6 +2309,7 @@ export class GameApp {
     cancelAnimationFrame(this.animFrameId);
     window.removeEventListener('resize', this.onResize);
     this.input.dispose();
+    this.driftMarks.dispose();
     this.sound.dispose();
     this.gta.dispose();
     this.postfx.dispose();

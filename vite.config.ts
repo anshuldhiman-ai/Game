@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const buildId = String(Date.now());
 
   const supabaseUrl =
     process.env.VITE_SUPABASE_URL ||
@@ -23,9 +24,22 @@ export default defineConfig(({ mode }) => {
 
   return {
     define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
     },
+    plugins: [
+      {
+        name: 'emit-version-json',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify({ buildId }),
+          });
+        },
+      },
+    ],
     build: {
       chunkSizeWarningLimit: 5000,
       rollupOptions: {

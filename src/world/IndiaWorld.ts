@@ -1516,9 +1516,10 @@ export class IndiaWorld {
       [0, -WORLD_HALF_SIZE, len, 1.5],
       [0, WORLD_HALF_SIZE, len, 1.5],
       [-WORLD_HALF_SIZE, 0, 1.5, len],
-      // East wall split at z = 14 (z = 2..26) so cars drive straight onto the 2 km Airport Track!
+      // East wall split at z = 14 (z = 2..26) and z = 54 (z = 46..62) for Airport & Flyover access!
       [WORLD_HALF_SIZE, -59, 1.5, 122],
-      [WORLD_HALF_SIZE, 73, 1.5, 94],
+      [WORLD_HALF_SIZE, 36, 1.5, 20],
+      [WORLD_HALF_SIZE, 91, 1.5, 58],
     ];
 
     for (const [x, z, w, d] of walls) {

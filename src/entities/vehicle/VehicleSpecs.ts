@@ -65,12 +65,12 @@ function autoWheels(radius: number, suspensionRest: number): WheelSpec[] {
   ];
 }
 
-/** A coach: single front axle, twin rear axle. */
+/** A coach: single front axle, twin rear axle (matched to normalized Volvo GLB wheel arches). */
 function busWheels(radius: number, suspensionRest: number): WheelSpec[] {
   const out: WheelSpec[] = [];
   for (const side of [-1, 1] as const) {
     out.push({
-      mount: [1.16 * side, 0, 5.05],
+      mount: [1.05 * side, 0, 3.37],
       steer: true,
       drive: false,
       handbrake: false,
@@ -80,15 +80,15 @@ function busWheels(radius: number, suspensionRest: number): WheelSpec[] {
     });
   }
   for (const side of [-1, 1] as const) {
-    for (const z of [-3.35, -4.65]) {
+    for (const z of [-1.77, -3.01]) {
       out.push({
-        mount: [1.16 * side, 0, z],
+        mount: [1.05 * side, 0, z],
         steer: false,
         drive: true,
         handbrake: true,
         radius,
         suspensionRest,
-        label: `${side < 0 ? 'RL' : 'RR'}${z === -3.35 ? '1' : '2'}`,
+        label: `${side < 0 ? 'RL' : 'RR'}${z === -1.77 ? '1' : '2'}`,
       });
     }
   }
@@ -250,19 +250,44 @@ export const CITY_BUS: VehicleSpec = {
   handbrakeForce: 54000,
   reverseForce: 140000,
   topSpeed: 278, // 1000 km/h hyper-coach
-  antiRollStiffness: 750000,
+  antiRollStiffness: 165000,
   downforce: 0.45,
   maxSteer: 0.48,
   steerRate: 2.6,
   brakeDecel: 24.0,
   frictionSlip: 4.6,
   sideFrictionStiffness: 2.2,
-  suspensionStiffness: 95,
-  suspensionCompression: 3.4,
-  suspensionRelaxation: 2.6,
+  suspensionStiffness: 52,
+  suspensionCompression: 2.2,
+  suspensionRelaxation: 1.8,
   maxSuspensionForce: 260000,
-  maxSuspensionTravel: 0.24,
-  wheels: busWheels(0.52, 0.42),
+  maxSuspensionTravel: 0.36,
+  wheels: busWheels(0.52, 0.45),
+};
+
+export const CITY_BUS_V2: VehicleSpec = {
+  label: 'Volvo Coach v2',
+  half: [1.28, 1.6, 5.9],
+  colliderOffset: [0, 0.3, 0],
+  mass: 16000,
+  centerOfMass: [0, -0.78, -0.4],
+  engineForce: 265000,
+  handbrakeForce: 54000,
+  reverseForce: 140000,
+  topSpeed: 278,
+  antiRollStiffness: 165000,
+  downforce: 0.45,
+  maxSteer: 0.5,
+  steerRate: 2.8,
+  brakeDecel: 24.0,
+  frictionSlip: 4.6,
+  sideFrictionStiffness: 2.2,
+  suspensionStiffness: 52,
+  suspensionCompression: 2.2,
+  suspensionRelaxation: 1.8,
+  maxSuspensionForce: 260000,
+  maxSuspensionTravel: 0.36,
+  wheels: busWheels(0.52, 0.45),
 };
 
 /** Light commercial mini-truck — the Tata Ace class. */

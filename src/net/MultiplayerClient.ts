@@ -73,22 +73,30 @@ export class MultiplayerClient {
   private physics: PhysicsWorld | null = null;
   private onPlayerCountChange: (count: number, statusText: string) => void;
   private lastBroadcastAt = 0;
-  private onSlapCallback?: (attackerName: string, dirX: number, dirZ: number) => void;
+  private onSlapCallback?: (attackerName: string, dirX: number, dirZ: number, attackerId?: string) => void;
   private onVoiceSignalCallback?: (env: VoiceSignalEnvelope) => void;
   private onPeerLeftCallback?: (peerId: string) => void;
   private onWorldEnvCallback?: (timeOfDayIndex: number, monsoonActive?: boolean) => void;
   private onPeerJoinedCallback?: (peerId: string) => void;
   private onDemolishCallback?: (structureId: string) => void;
+  private onPresenceSyncCallback?: (activePeerIds: string[]) => void;
+  private onGrenadeCallback?: (px: number, py: number, pz: number, vx: number, vy: number, vz: number, fuse: number) => void;
+  private onCarDamageCallback?: (spawnIndex: number, damageLevel: number) => void;
+  private onResetCarsCallback?: () => void;
 
   constructor(
     scene: THREE.Scene,
     onPlayerCountChange: (count: number, statusText: string) => void,
-    onSlap?: (attackerName: string, dirX: number, dirZ: number) => void,
+    onSlap?: (attackerName: string, dirX: number, dirZ: number, attackerId?: string) => void,
     onVoiceSignal?: (env: VoiceSignalEnvelope) => void,
     onPeerLeft?: (peerId: string) => void,
     onWorldEnv?: (timeOfDayIndex: number, monsoonActive?: boolean) => void,
     onPeerJoined?: (peerId: string) => void,
     onDemolish?: (structureId: string) => void,
+    onPresenceSync?: (activePeerIds: string[]) => void,
+    onGrenade?: (px: number, py: number, pz: number, vx: number, vy: number, vz: number, fuse: number) => void,
+    onCarDamage?: (spawnIndex: number, damageLevel: number) => void,
+    onResetCars?: () => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
@@ -98,6 +106,10 @@ export class MultiplayerClient {
     this.onWorldEnvCallback = onWorldEnv;
     this.onPeerJoinedCallback = onPeerJoined;
     this.onDemolishCallback = onDemolish;
+    this.onPresenceSyncCallback = onPresenceSync;
+    this.onGrenadeCallback = onGrenade;
+    this.onCarDamageCallback = onCarDamage;
+    this.onResetCarsCallback = onResetCars;
   }
 
   public setPhysicsWorld(physics: PhysicsWorld): void {
@@ -132,9 +144,9 @@ export class MultiplayerClient {
     });
 
     channel.on('broadcast', { event: 'slap' }, ({ payload }) => {
-      const data = payload as { targetId?: string; attackerName?: string; dirX?: number; dirZ?: number } | undefined;
+      const data = payload as { targetId?: string; attackerName?: string; attackerId?: string; dirX?: number; dirZ?: number } | undefined;
       if (data?.targetId === this.localId) {
-        this.onSlapCallback?.(data.attackerName || 'Another Player', data.dirX ?? 0, data.dirZ ?? 1);
+        this.onSlapCallback?.(data.attackerName || 'Another Player', data.dirX ?? 0, data.dirZ ?? 1, data.attackerId);
       }
     });
 
@@ -159,6 +171,43 @@ export class MultiplayerClient {
       }
     });
 
+    channel.on('broadcast', { event: 'world_grenade' }, ({ payload }) => {
+      const d = payload as { px?: number; py?: number; pz?: number; vx?: number; vy?: number; vz?: number; fuse?: number } | undefined;
+      if (
+        d &&
+        Number.isFinite(d.px) &&
+        Number.isFinite(d.py) &&
+        Number.isFinite(d.pz) &&
+        Number.isFinite(d.vx) &&
+        Number.isFinite(d.vy) &&
+        Number.isFinite(d.vz) &&
+        Number.isFinite(d.fuse)
+      ) {
+        this.onGrenadeCallback?.(d.px!, d.py!, d.pz!, d.vx!, d.vy!, d.vz!, d.fuse!);
+      }
+    });
+
+    channel.on('broadcast', { event: 'world_car_damage' }, ({ payload }) => {
+      const d = payload as { spawnIndex?: number; damageLevel?: number } | undefined;
+      if (d && Number.isFinite(d.spawnIndex) && Number.isFinite(d.damageLevel)) {
+        this.onCarDamageCallback?.(d.spawnIndex!, d.damageLevel!);
+      }
+    });
+
+    channel.on('broadcast', { event: 'world_reset_cars' }, () => {
+      this.onResetCarsCallback?.();
+    });
+
+    channel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
+      for (const p of leftPresences as Array<{ key?: string; presence_ref?: string }>) {
+        if (p?.key && p.key !== this.localId) {
+          this.removeRemote(p.key);
+        }
+      }
+      const activeIds = Object.keys(channel.presenceState()).filter((id) => id !== this.localId);
+      this.onPresenceSyncCallback?.(activeIds);
+    });
+
     channel.on('presence', { event: 'sync' }, () => {
       const presence = channel.presenceState();
       const activeIds = Object.keys(presence);
@@ -167,6 +216,7 @@ export class MultiplayerClient {
           this.removeRemote(existingId);
         }
       }
+      this.onPresenceSyncCallback?.(activeIds.filter((id) => id !== this.localId));
       this.onPlayerCountChange(Math.min(activeIds.length, MAX_PLAYERS_PER_ROOM), 'Live • Supabase');
     });
 
@@ -216,8 +266,17 @@ export class MultiplayerClient {
     void this.channel.send({
       type: 'broadcast',
       event: 'slap',
-      payload: { targetId, attackerName, dirX, dirZ },
+      payload: { targetId, attackerName, attackerId: this.localId, dirX, dirZ },
     });
+  }
+
+  public getRemoteSpectatePose(peerId: string): { pos: THREE.Vector3; yaw: number; driving: boolean } | null {
+    const remote = this.remotes.get(peerId);
+    if (!remote) return null;
+    const driving = remote.target.mode === 'driving';
+    const pos = driving ? remote.vehicleGroup.position.clone() : remote.character.group.position.clone();
+    const yaw = driving ? remote.vehicleGroup.rotation.y : remote.character.group.rotation.y;
+    return { pos, yaw, driving };
   }
 
   public sendWorldEnv(timeOfDayIndex: number, monsoonActive: boolean): void {
@@ -235,6 +294,33 @@ export class MultiplayerClient {
       type: 'broadcast',
       event: 'world_demolish',
       payload: { structureId },
+    });
+  }
+
+  public sendGrenade(px: number, py: number, pz: number, vx: number, vy: number, vz: number, fuse: number): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'world_grenade',
+      payload: { px, py, pz, vx, vy, vz, fuse },
+    });
+  }
+
+  public sendCarDamage(spawnIndex: number, damageLevel: number): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'world_car_damage',
+      payload: { spawnIndex, damageLevel },
+    });
+  }
+
+  public sendResetCars(): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'world_reset_cars',
+      payload: {},
     });
   }
 
@@ -312,7 +398,7 @@ export class MultiplayerClient {
   public findNearestRemoteBus(pos: THREE.Vector3): { id: string; name: string; dist: number } | null {
     let best: { id: string; name: string; dist: number } | null = null;
     for (const [id, remote] of this.remotes.entries()) {
-      if (remote.target.mode !== 'driving' || remote.target.vehicleId !== 'bus') continue;
+      if (remote.target.mode !== 'driving' || (remote.target.vehicleId !== 'bus' && remote.target.vehicleId !== 'bus-v2')) continue;
       const dx = pos.x - remote.vehicleGroup.position.x;
       const dz = pos.z - remote.vehicleGroup.position.z;
       const dist = Math.hypot(dx, dz);
@@ -325,7 +411,7 @@ export class MultiplayerClient {
 
   public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number; speed: number } | null {
     const remote = this.remotes.get(id);
-    if (!remote || remote.target.mode !== 'driving' || remote.target.vehicleId !== 'bus') {
+    if (!remote || remote.target.mode !== 'driving' || (remote.target.vehicleId !== 'bus' && remote.target.vehicleId !== 'bus-v2')) {
       return null;
     }
     return {
@@ -425,8 +511,8 @@ export class MultiplayerClient {
     const frontZ = half[2] * 0.96;
     const sideX = half[0] * 0.64;
     const lampY = def.id === 'bus' ? 1.05 : half[1] * 0.68;
-    const hlL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
-    const hlR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    const hlL = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
+    const hlR = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
     hlL.position.set(-sideX, lampY, frontZ);
     hlL.target.position.set(-sideX, lampY - 1.6, frontZ + 20);
     hlR.position.set(sideX, lampY, frontZ);
@@ -553,8 +639,8 @@ export class MultiplayerClient {
         const hlMode = t.headlightMode ?? 0;
         if (remote.headlightL && remote.headlightR) {
           const isHigh = hlMode === 2;
-          const intensity = hlMode === 0 ? 0 : isHigh ? 280 : 120;
-          const dist = isHigh ? 120 : 62;
+          const intensity = hlMode === 0 ? 0 : isHigh ? 360 : 155;
+          const dist = isHigh ? 175 : 85;
           const angle = isHigh ? Math.PI / 5.4 : Math.PI / 3.8;
           const aimZ = def.spec.half[2] * 0.96 + (isHigh ? 44 : 18);
           const aimY = (def.id === 'bus' ? 1.05 : def.spec.half[1] * 0.68) + (isHigh ? -0.55 : -1.75);
@@ -562,6 +648,7 @@ export class MultiplayerClient {
             spot.intensity = intensity;
             spot.distance = dist;
             spot.angle = angle;
+            spot.decay = 2.0;
             spot.target.position.z = aimZ;
             spot.target.position.y = aimY;
           }
@@ -586,7 +673,7 @@ export class MultiplayerClient {
           });
         }
 
-        const labelHeight = (def.id === 'bus' ? 4.2 : 2.55) * gs;
+        const labelHeight = (def.id === 'bus' || def.id === 'bus-v2' ? 4.2 : 2.55) * gs;
         remote.label.position.set(
           remote.vehicleGroup.position.x,
           remote.vehicleGroup.position.y + labelHeight,
