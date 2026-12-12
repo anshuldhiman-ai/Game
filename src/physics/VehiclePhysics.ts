@@ -355,6 +355,15 @@ export class RapierVehicle {
     this.crashImpulse = 0;
   }
 
+  /** Applies a realistic front-axle suspension hop when driving over a person/bump. */
+  public applyPedestrianBump(): void {
+    const bump = this.spec.mass * 1.35;
+    this.applyWheelImpulse(0, bump);
+    if (this.spec.wheels.length > 1) {
+      this.applyWheelImpulse(1, bump * 0.65);
+    }
+  }
+
   /**
    * Bleed forward speed without touching the lateral or vertical components.
    * Used for glancing momentum costs such as clipping a pedestrian, where a

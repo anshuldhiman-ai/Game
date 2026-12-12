@@ -111,9 +111,10 @@ export class GtaSystems {
   private stations: RadioStation[] = [...DEFAULT_STATIONS];
   private radioIndex = DEFAULT_STATIONS.length - 1; // Starts Off
   private liveAudio: HTMLAudioElement | null = null;
-  private localObjectUrl: string | null = null;
   private liveIndiaFetched = false;
   private radioPanelOpen = false;
+  private detectedCity = 'India';
+  private detectedCountryCode = 'IN';
 
   private currentZone = '';
   private zoneBannerTimer = 0;
@@ -475,7 +476,7 @@ export class GtaSystems {
     this.radioSubEl.className = 'gta-radio-sub';
     this.radioPillEl.append(this.radioNameEl, this.radioSubEl);
 
-    // Interactive Radio Panel (Channel Switcher + Custom URL + Local MP3 File)
+    // Interactive Live Radio Panel (Channel Switcher + Location Nearby FM + Frequency/Station Search + Stream URL)
     this.radioPanelEl = document.createElement('div');
     this.radioPanelEl.className = 'gta-radio-controls';
 
@@ -493,27 +494,12 @@ export class GtaSystems {
     nextBtn.textContent = 'Next ▶';
     nextBtn.onclick = () => this.stepRadio(1);
 
-    const localBtn = document.createElement('button');
-    localBtn.type = 'button';
-    localBtn.className = 'gta-radio-btn';
-    localBtn.textContent = 'MP3 / File';
+    const nearbyBtn = document.createElement('button');
+    nearbyBtn.type = 'button';
+    nearbyBtn.className = 'gta-radio-btn';
+    nearbyBtn.textContent = '📍 Nearby';
+    nearbyBtn.onclick = () => void this.autoSearchNearbyStations(true);
 
-    const fileInput = document.createElement('input');
-    fileInput.type = 'file';
-    fileInput.accept = 'audio/*';
-    fileInput.hidden = true;
-    fileInput.onchange = () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
-      if (this.localObjectUrl) URL.revokeObjectURL(this.localObjectUrl);
-      this.localObjectUrl = URL.createObjectURL(file);
-      this.playCustomStream(file.name.slice(0, 22).toUpperCase(), 'LOCAL SYSTEM AUDIO', this.localObjectUrl);
-    };
-    localBtn.onclick = () => fileInput.click();
-
-    // Radio OFF also lives at the end of the station list, but the list grows
-    // with discovered live streams, so OFF could be a dozen clicks away. This
-    // stops playback in one press.
     const stopBtn = document.createElement('button');
     stopBtn.type = 'button';
     stopBtn.className = 'gta-radio-btn';
@@ -526,7 +512,28 @@ export class GtaSystems {
     closeBtn.textContent = '✕';
     closeBtn.onclick = () => this.toggleRadioPanel(false);
 
-    row1.append(prevBtn, nextBtn, stopBtn, localBtn, closeBtn, fileInput);
+    row1.append(prevBtn, nextBtn, nearbyBtn, stopBtn, closeBtn);
+
+    // Live Frequency / Station Search (e.g. "103.4", "98.3", "Mirchi", "Delhi")
+    const rowSearch = document.createElement('div');
+    rowSearch.className = 'gta-radio-row';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'text';
+    searchInput.className = 'gta-radio-input';
+    searchInput.placeholder = 'Search FM (e.g. 103.4, Mirchi, City)...';
+    const tuneBtn = document.createElement('button');
+    tuneBtn.type = 'button';
+    tuneBtn.className = 'gta-radio-btn';
+    tuneBtn.textContent = 'Tune';
+    const runSearch = () => {
+      const q = searchInput.value.trim();
+      if (q) void this.searchLiveRadio(q);
+    };
+    tuneBtn.onclick = runSearch;
+    searchInput.onkeydown = (e) => {
+      if (e.key === 'Enter') runSearch();
+    };
+    rowSearch.append(searchInput, tuneBtn);
 
     const row2 = document.createElement('div');
     row2.className = 'gta-radio-row';
@@ -541,11 +548,11 @@ export class GtaSystems {
     playUrlBtn.onclick = () => {
       const val = urlInput.value.trim();
       if (val) {
-        this.playCustomStream('CUSTOM STREAM', 'LIVE • User URL', val);
+        this.playCustomStream('CUSTOM LIVE FM', 'LIVE • User URL', val);
       }
     };
     row2.append(urlInput, playUrlBtn);
-    this.radioPanelEl.append(row1, row2);
+    this.radioPanelEl.append(row1, rowSearch, row2);
 
     this.wastedOverlayEl = document.createElement('div');
     this.wastedOverlayEl.className = 'gta-wasted';
@@ -592,58 +599,137 @@ export class GtaSystems {
     );
     document.body.appendChild(this.container);
 
-    void this.fetchLiveIndianStations();
+    void this.autoSearchNearbyStations(false);
   }
 
-  private async fetchLiveIndianStations(): Promise<void> {
-    if (this.liveIndiaFetched) return;
+  private async autoSearchNearbyStations(autoPlay: boolean): Promise<void> {
+    if (this.liveIndiaFetched && !autoPlay) return;
     this.liveIndiaFetched = true;
+    if (autoPlay) this.showRadioBanner('LOCATING...', 'Finding nearby live FM stations');
+
     try {
+      const locRes = await fetch('https://ipwho.is/');
+      if (locRes.ok) {
+        const loc = (await locRes.json()) as {
+          success?: boolean;
+          country_code?: string;
+          city?: string;
+          region?: string;
+        };
+        if (loc.success !== false && loc.country_code) {
+          this.detectedCountryCode = loc.country_code.toUpperCase();
+          this.detectedCity = loc.city || loc.region || this.detectedCountryCode;
+        }
+      }
+    } catch {
+      // Fallback to IN
+    }
+
+    try {
+      const cc = encodeURIComponent(this.detectedCountryCode);
       const res = await fetch(
-        'https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/IN' +
-          '?limit=40&order=clickcount&reverse=true&hidebroken=true',
+        `https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/${cc}?limit=40&order=clickcount&reverse=true&hidebroken=true`,
       );
       if (!res.ok) return;
       const data = (await res.json()) as Array<{
         name?: string;
+        state?: string;
         url_resolved?: string;
         codec?: string;
         bitrate?: number;
       }>;
 
       const seen = new Set(this.stations.map((s) => s.streamUrl));
-      const liveIndian: RadioStation[] = [];
-      for (const st of data) {
+      const nearby: RadioStation[] = [];
+      const cityLower = this.detectedCity.toLowerCase();
+
+      // Prioritize stations mentioning user's city/region first
+      const sorted = [...data].sort((a, b) => {
+        const aHit = `${a.name || ''} ${a.state || ''}`.toLowerCase().includes(cityLower) ? 1 : 0;
+        const bHit = `${b.name || ''} ${b.state || ''}`.toLowerCase().includes(cityLower) ? 1 : 0;
+        return bHit - aHit;
+      });
+
+      for (const st of sorted) {
         const url = st.url_resolved;
         if (!url || !url.startsWith('https://')) continue;
-        // HLS (.m3u8) needs a JS demuxer; keep to icecast-style MP3/AAC that a
-        // plain <audio> element can play without extra dependencies.
         if (/\.m3u8(\?|$)/i.test(url)) continue;
         if (seen.has(url)) continue;
         seen.add(url);
         const bitrate = st.bitrate ? ` ${st.bitrate}k` : '';
-        liveIndian.push({
-          name: (st.name || 'INDIA LIVE FM').trim().slice(0, 24).toUpperCase(),
-          subtitle: `LIVE • ${st.codec || 'STREAM'}${bitrate}`,
+        nearby.push({
+          name: (st.name || `${this.detectedCity} FM`).trim().slice(0, 24).toUpperCase(),
+          subtitle: `NEARBY (${this.detectedCity}) • ${st.codec || 'LIVE'}${bitrate}`,
           streamUrl: url,
         });
-        if (liveIndian.length >= 12) break;
+        if (nearby.length >= 14) break;
       }
-      if (liveIndian.length === 0) return;
 
-      // Splice discoveries in just before the trailing "RADIO OFF" entry so OFF
-      // stays last, and leave the listener on whatever was already playing
-      // rather than resetting them to silence.
+      if (nearby.length === 0) {
+        if (autoPlay) this.showRadioBanner('NO NEARBY FM', 'Try searching e.g. 103.4 or Mirchi');
+        return;
+      }
+
       const offIndex = this.stations.length - 1;
       const wasOff = this.radioIndex >= offIndex;
-      this.stations = [
-        ...this.stations.slice(0, offIndex),
-        ...liveIndian,
-        ...this.stations.slice(offIndex),
-      ];
-      this.radioIndex = wasOff ? this.stations.length - 1 : this.radioIndex;
+      this.stations = [...nearby, ...this.stations.slice(0, offIndex), this.stations[offIndex]];
+      if (autoPlay) {
+        this.radioIndex = 0;
+        const st = this.stations[0];
+        if (st.streamUrl) this.playCustomStream(st.name, st.subtitle, st.streamUrl);
+      } else {
+        this.radioIndex = wasOff ? this.stations.length - 1 : this.radioIndex;
+      }
     } catch {
-      // Offline or rate-limited: the curated list above still works.
+      if (autoPlay) this.showRadioBanner('SEARCH FAILED', 'Check internet connection');
+    }
+  }
+
+  private async searchLiveRadio(query: string): Promise<void> {
+    this.showRadioBanner(`TUNING ${query.toUpperCase()}`, 'Searching live FM directory...');
+    try {
+      const q = encodeURIComponent(query);
+      const res = await fetch(
+        `https://de1.api.radio-browser.info/json/stations/search?name=${q}&hidebroken=true&limit=20&order=clickcount&reverse=true`,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as Array<{
+        name?: string;
+        countrycode?: string;
+        url_resolved?: string;
+        codec?: string;
+        bitrate?: number;
+      }>;
+
+      const matches: RadioStation[] = [];
+      for (const st of data) {
+        const url = st.url_resolved;
+        if (!url || !url.startsWith('https://')) continue;
+        if (/\.m3u8(\?|$)/i.test(url)) continue;
+        const bitrate = st.bitrate ? ` ${st.bitrate}k` : '';
+        matches.push({
+          name: (st.name || query).trim().slice(0, 24).toUpperCase(),
+          subtitle: `LIVE (${st.countrycode || 'FM'}) • ${st.codec || 'STREAM'}${bitrate}`,
+          streamUrl: url,
+        });
+        if (matches.length >= 6) break;
+      }
+
+      if (matches.length === 0) {
+        this.showRadioBanner('NOT FOUND', `No live HTTPS stream for "${query}"`);
+        return;
+      }
+
+      const offStation = this.stations[this.stations.length - 1];
+      const existing = this.stations.slice(0, -1).filter((s) => !matches.some((m) => m.streamUrl === s.streamUrl));
+      this.stations = [...matches, ...existing, offStation];
+      this.radioIndex = 0;
+      const chosen = this.stations[0];
+      if (chosen.streamUrl) {
+        this.playCustomStream(chosen.name, chosen.subtitle, chosen.streamUrl);
+      }
+    } catch {
+      this.showRadioBanner('TUNER ERROR', 'Could not reach live radio directory');
     }
   }
 
@@ -828,7 +914,6 @@ export class GtaSystems {
 
   public dispose(): void {
     this.stopRadioAudio();
-    if (this.localObjectUrl) URL.revokeObjectURL(this.localObjectUrl);
     this.container.remove();
     this.styleEl.remove();
   }

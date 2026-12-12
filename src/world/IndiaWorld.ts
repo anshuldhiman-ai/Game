@@ -379,6 +379,7 @@ export class IndiaWorld {
       curb.castShadow = true;
       curb.receiveShadow = true;
       this.group.add(curb);
+      this.physics.addStaticBox(cx, 0.08, cz, cw, 0.16, cd);
     }
 
     // 1b. Pedestrian Zebra Crossings at central intersections
@@ -411,7 +412,7 @@ export class IndiaWorld {
     ];
     for (const [bx, bz, rotY] of breakers) {
       const grp = new THREE.Group();
-      grp.position.set(bx, 0.01, bz);
+      grp.position.set(bx, 0.04, bz);
       grp.rotation.y = rotY;
       for (let i = -5; i <= 5; i++) {
         const strip = new THREE.Mesh(
@@ -423,6 +424,8 @@ export class IndiaWorld {
         grp.add(strip);
       }
       this.group.add(grp);
+      // Physical speed-bump collider so wheel raycasts compress & rebound suspension
+      this.physics.addStaticBoxYaw(bx, 0.06, bz, 12.6, 0.12, 0.36, rotY);
     }
 
     // 3. 3D Luxury Bus Stop Shelter (near Volvo Bus at x = -14, z = 23.0)

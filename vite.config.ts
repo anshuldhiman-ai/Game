@@ -26,5 +26,17 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
     },
+    build: {
+      chunkSizeWarningLimit: 5000,
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            three: ['three'],
+            rapier: ['@dimforge/rapier3d-compat'],
+            supabase: ['@supabase/supabase-js'],
+          },
+        },
+      },
+    },
   };
 });

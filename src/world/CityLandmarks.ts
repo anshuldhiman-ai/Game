@@ -971,7 +971,7 @@ export class CityLandmarks {
   // ---------------------------------------------------------------------------
   // 8. 2 km Airport Runway / Top-Speed Test Track (x = 135, z = 0..2000)
   // ---------------------------------------------------------------------------
-  private buildAirportSpeedTrack(_physics: PhysicsWorld): void {
+  private buildAirportSpeedTrack(physics: PhysicsWorld): void {
     const rx = 135;
     const rw = 22;
     const len = 2020;
@@ -1084,6 +1084,26 @@ export class CityLandmarks {
       board.position.set(sx, 2.7, dz);
       board.rotation.y = Math.PI;
       track.add(board);
+    }
+
+    // Concrete safety walls along Runway sides & both ends so cars never fall off into the void
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 });
+    const sideWalls: Array<[number, number, number, number]> = [
+      // West side wall split around the z = 2..26 connector road
+      [rx - rw / 2 - 2.0, -2, 1.2, 8],
+      [rx - rw / 2 - 2.0, 1022, 1.2, 1992],
+      // East side wall continuous
+      [rx + rw / 2 + 2.0, 1006, 1.2, 2024],
+      // North start wall & South 2km end wall
+      [rx, -6, rw + 5, 1.5],
+      [rx, 2018, rw + 5, 1.8],
+    ];
+    for (const [wx, wz, ww, wd] of sideWalls) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.2, wd), wallMat);
+      wall.position.set(wx, 1.1, wz);
+      wall.receiveShadow = true;
+      track.add(wall);
+      physics.addStaticBox(wx, 1.1, wz, ww, 2.2, wd);
     }
 
     this.group.add(track);

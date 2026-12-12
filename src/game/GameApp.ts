@@ -188,7 +188,9 @@ export class GameApp {
         this.hudMicBtn.classList.toggle('live', enabled);
       },
     );
-    this.hudMicBtn?.addEventListener('click', () => {
+    this.hudMicBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hudMicBtn?.blur();
       void this.voice.toggle();
     });
 
@@ -606,6 +608,14 @@ export class GameApp {
     this.landmarks.update(frameDt);
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    // Safety net: never fall infinitely into void if ever out of bounds
+    if (activeFocusPos.y < -12) {
+      if (this.mode === 'driving' && av) {
+        av.teleport(0, 1.2, 14, 0);
+      } else {
+        this.player.teleport(0, 0.5, 14);
+      }
+    }
     this.skyAtmosphere.update(frameDt);
     this.updateSlapEffects(frameDt);
     this.monsoon.update(frameDt, activeFocusPos);
@@ -779,6 +789,7 @@ export class GameApp {
     for (let i = 0; i < vehicleCount; i++) {
       if (probes[i].speedLoss > 0) {
         this.vehicles[i].loseSpeed(probes[i].speedLoss);
+        this.vehicles[i].physics.applyPedestrianBump();
       }
     }
     this.sound.playCrash(0.75, 'soft');
