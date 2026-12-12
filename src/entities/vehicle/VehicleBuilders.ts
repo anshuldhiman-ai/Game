@@ -1214,6 +1214,127 @@ export function buildMiniTruck(spec: VehicleSpec): VehicleVisual {
 }
 
 // ---------------------------------------------------------------------------
+// Bulldozer — heavy CAT-yellow demolition machine with steel front blade
+// ---------------------------------------------------------------------------
+function buildBulldozer(spec: VehicleSpec): VehicleVisual {
+  const root = new THREE.Group();
+  const yellow = makePaint(0xf59e0b, 0.25, 0.35);
+  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.72 });
+  const bladeSteel = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.85 });
+  const chrome = VEHICLE_MATERIALS.chrome();
+  const glass = VEHICLE_MATERIALS.glass();
+  const dark = darkSteel;
+  const brakeMat = VEHICLE_MATERIALS.brake();
+
+  // Heavy lower chassis & track guards
+  box(root, 2.25, 0.45, 4.1, darkSteel, 0, 0.75, -0.1, 0.04);
+  // Engine hood (front)
+  box(root, 1.55, 0.95, 2.1, yellow, 0, 1.38, 0.85, 0.08);
+  // Radiator grille
+  box(root, 1.38, 0.75, 0.12, dark, 0, 1.35, 1.92, 0.02);
+  // Dual vertical chrome exhaust stacks
+  for (const sx of [-0.52, 0.52]) {
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.1, 10), chrome);
+    stack.position.set(sx, 2.25, 0.45);
+    stack.castShadow = true;
+    root.add(stack);
+  }
+
+  // ROPS Cab & Glass
+  box(root, 1.65, 0.16, 1.55, yellow, 0, 2.72, -0.75, 0.04); // Roof
+  box(root, 1.48, 0.95, 1.36, glass, 0, 2.2, -0.75, 0.04); // Glass cabin
+  for (const sx of [-0.76, 0.76]) {
+    for (const sz of [-1.42, -0.08]) {
+      box(root, 0.12, 1.25, 0.12, darkSteel, sx, 2.1, sz, 0.02);
+    }
+  }
+  // Amber roof beacon
+  const beacon = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.12, 0.14, 0.18, 12),
+    new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xf97316, emissiveIntensity: 2.2 }),
+  );
+  beacon.position.set(0, 2.88, -0.75);
+  root.add(beacon);
+
+  // Massive Front Curved Steel Dozer Blade + Hydraulic Push Arms
+  const bladeGrp = new THREE.Group();
+  bladeGrp.position.set(0, 0.65, 2.75);
+  box(bladeGrp, 3.35, 1.05, 0.24, yellow, 0, 0, 0, 0.04);
+  box(bladeGrp, 3.4, 0.22, 0.3, bladeSteel, 0, -0.44, 0.05, 0.02); // Cutting edge
+  for (const sx of [-1.58, 1.58]) {
+    box(bladeGrp, 0.14, 1.08, 0.52, yellow, sx, 0, -0.15, 0.02); // Side end-bits
+    // Hydraulic push arm back to chassis
+    box(root, 0.18, 0.2, 2.2, darkSteel, sx * 0.72, 0.68, 1.65, 0.02);
+    // Hydraulic lift cylinder
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.3, 10), chrome);
+    cyl.rotation.x = 0.65;
+    cyl.position.set(sx * 0.45, 1.15, 2.15);
+    root.add(cyl);
+  }
+  root.add(bladeGrp);
+
+  // Rear counterweight & ripper shanks
+  box(root, 2.0, 0.75, 0.7, darkSteel, 0, 0.95, -2.25, 0.04);
+  for (const sx of [-0.65, 0, 0.65]) {
+    box(root, 0.12, 0.65, 0.28, bladeSteel, sx, 0.55, -2.55, 0.02);
+  }
+
+  // Headlamps & rear brake lamps
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0xfff5dc,
+    emissive: 0xfff5dc,
+    emissiveIntensity: 2.4,
+  });
+  for (const sx of [-0.72, 0.72]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.08), lampMat);
+    hl.position.set(sx, 1.75, 1.9);
+    root.add(hl);
+    const brk = roundedBox(0.26, 0.1, 0.08, brakeMat, 0.02);
+    brk.position.set(sx, 1.2, -2.6);
+    root.add(brk);
+  }
+
+  const doors: DoorBuild[] = [];
+  for (const side of [-1, 1] as const) {
+    const d = makeDoor({
+      surfaceX: side * 0.82,
+      z: -0.75,
+      bottomY: 1.42,
+      width: 1.0,
+      height: 1.05,
+      thickness: 0.06,
+      sign: side,
+      bodyMat: yellow,
+      trimMat: darkSteel,
+      glassMat: glass,
+    });
+    root.add(d.pivot);
+    doors.push(d);
+  }
+
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(0, 1.65, -0.75);
+  root.add(seatAnchor);
+
+  const sw = makeSteeringWheel(0.18, darkSteel, chrome);
+  sw.position.set(0, 2.1, -0.35);
+  root.add(sw);
+
+  const wheels = spec.wheels.map((w) =>
+    makeWheel(w.radius, 0.44, VEHICLE_MATERIALS.tyre(), VEHICLE_MATERIALS.rimDark()),
+  );
+
+  return {
+    root,
+    wheels,
+    doors,
+    seatAnchor,
+    steeringWheel: sw,
+    brakeLightMat: brakeMat,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Supercar — keeps the sculpted GLB, rebuilt around the new physics
 // ---------------------------------------------------------------------------
 function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
@@ -1556,6 +1677,9 @@ export function buildVehicleVisual(
       break;
     case 'supercar':
       visual = buildSupercar(spec, color);
+      break;
+    case 'bulldozer':
+      visual = buildBulldozer(spec);
       break;
     default:
       visual = buildSedan(spec);

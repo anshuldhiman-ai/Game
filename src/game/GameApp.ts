@@ -104,6 +104,15 @@ export class GameApp {
   private doorClosed = false;
   private ridingBusRemoteId: string | null = null;
   private slapEffects: Array<{ ring: THREE.Mesh; age: number }> = [];
+  private debrisList: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    age: number;
+  }> = [];
 
   private giantTimer = 0;
   private currentGiantScale = 1;
@@ -198,6 +207,9 @@ export class GameApp {
       (peerId) => {
         this.voice?.onPeerJoined(peerId);
         this.mp.sendWorldEnv(this.timeOfDayIndex, this.monsoon.active);
+      },
+      (structureId) => {
+        this.demolishStructure(structureId, false);
       },
     );
 
@@ -657,11 +669,43 @@ export class GameApp {
     }
     this.skyAtmosphere.update(frameDt);
     this.updateSlapEffects(frameDt);
+    this.updateDebris(frameDt);
     this.monsoon.update(frameDt, activeFocusPos);
     this.wet.update(frameDt);
     this.clouds.update(frameDt);
     this.updateGiantPower(frameDt, activeFocusPos);
     this.crowd.update(frameDt, activeFocusPos, Boolean(sampled.hornPressed));
+
+    // ---- Bulldozer Demolition & Front-Blade Instant Kill -----------------
+    if (this.mode === 'driving' && av && av.definition.id === 'bulldozer') {
+      const fwdX = Math.sin(av.yaw);
+      const fwdZ = Math.cos(av.yaw);
+      const bladeX = av.group.position.x + fwdX * 3.0;
+      const bladeZ = av.group.position.z + fwdZ * 3.0;
+
+      for (const d of this.world.destructibles) {
+        if (d.destroyed) continue;
+        if (Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 2.4) {
+          this.demolishStructure(d.id, true);
+        }
+      }
+
+      const bladePos = new THREE.Vector3(bladeX, av.group.position.y, bladeZ);
+      const fwdDir = new THREE.Vector3(fwdX, 0, fwdZ);
+      const hitPos = new THREE.Vector3();
+      if (this.crowd.slapNearest(bladePos, fwdDir, hitPos, 3.1)) {
+        this.sound.playCrash(0.95, 'soft');
+        this.spawnSlapEffect(hitPos);
+        this.gta.triggerBloodFlash('BULLDOZER CRUSH!');
+      }
+      const remoteVictim = this.mp.findNearestRemotePlayer(bladePos, fwdDir);
+      if (remoteVictim) {
+        this.mp.sendSlap(remoteVictim.id, `${this.playerName}'s Bulldozer`, fwdX, fwdZ);
+        this.sound.playCrash(0.95, 'soft');
+        this.spawnSlapEffect(remoteVictim.hitPos);
+        this.gta.triggerBloodFlash(`CRUSHED ${remoteVictim.name.toUpperCase()}!`);
+      }
+    }
 
     // ---- Vehicle -> pedestrian collisions ---------------------------------
     this.resolvePedestrianHits();
@@ -886,6 +930,71 @@ export class GameApp {
       fx.ring.scale.setScalar(scale);
       fx.ring.lookAt(this.camera.position);
       (fx.ring.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - t);
+    }
+  }
+
+  private demolishStructure(structureId: string, broadcast: boolean): void {
+    const d = this.world.destroyStructure(structureId);
+    if (!d) return;
+    if (broadcast) {
+      this.mp.sendDemolish(structureId);
+    }
+    this.sound.playCrash(1.0, 'stone');
+    this.gta.reportCrash(0.85);
+    this.gta.triggerBloodFlash(`DEMOLISHED ${d.name.toUpperCase()}!`);
+
+    const mat = new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.85 });
+    const count = d.id === 'taj-mahal' ? 32 : 18;
+    for (let i = 0; i < count; i++) {
+      const sz = d.id === 'taj-mahal' ? 1.2 + Math.random() * 1.4 : 0.7 + Math.random() * 0.9;
+      const chunk = new THREE.Mesh(new THREE.BoxGeometry(sz, sz * 0.8, sz), mat);
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.random() * Math.min(8, d.radius * 0.65);
+      chunk.position.set(
+        d.cx + Math.cos(ang) * dist,
+        1.5 + Math.random() * (d.id === 'taj-mahal' ? 10 : 4.5),
+        d.cz + Math.sin(ang) * dist,
+      );
+      chunk.castShadow = true;
+      this.scene.add(chunk);
+      const spd = 6 + Math.random() * 14;
+      this.debrisList.push({
+        mesh: chunk,
+        vx: Math.cos(ang) * spd,
+        vy: 5 + Math.random() * 11,
+        vz: Math.sin(ang) * spd,
+        rx: (Math.random() - 0.5) * 8,
+        ry: (Math.random() - 0.5) * 8,
+        age: 0,
+      });
+    }
+  }
+
+  private updateDebris(dt: number): void {
+    for (let i = this.debrisList.length - 1; i >= 0; i--) {
+      const p = this.debrisList[i];
+      p.age += dt;
+      if (p.age > 3.2) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        if (i === 0 || p.mesh.material !== this.debrisList[0]?.mesh.material) {
+          (p.mesh.material as THREE.Material).dispose();
+        }
+        this.debrisList.splice(i, 1);
+        continue;
+      }
+      p.vy -= 19.6 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.rotation.x += p.rx * dt;
+      p.mesh.rotation.y += p.ry * dt;
+      if (p.mesh.position.y < 0.35) {
+        p.mesh.position.y = 0.35;
+        p.vy *= -0.32;
+        p.vx *= 0.72;
+        p.vz *= 0.72;
+      }
     }
   }
 
@@ -1144,8 +1253,9 @@ export class GameApp {
       // View 2: Hood / First-Person Forward Cam
       if (this.cameraViewIndex === 2) {
         const fwd = new THREE.Vector3(Math.sin(av.yaw), 0, Math.cos(av.yaw));
-        const hoodY = (half[1] + 0.35) * giantMult;
-        const hoodFwd = half[2] * 0.35 * giantMult;
+        const isBus = av.definition.id === 'bus';
+        const hoodY = (isBus ? 1.25 : half[1] + 0.35) * giantMult;
+        const hoodFwd = (isBus ? half[2] + 0.15 : half[2] * 0.35) * giantMult;
         const camPos = av.group.position
           .clone()
           .add(new THREE.Vector3(0, hoodY, 0))

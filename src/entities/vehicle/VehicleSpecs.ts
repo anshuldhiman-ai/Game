@@ -29,7 +29,8 @@ export type VehicleClass =
   | 'auto'
   | 'bus'
   | 'minitruck'
-  | 'supercar';
+  | 'supercar'
+  | 'bulldozer';
 
 /** A three-wheeler: one steered front wheel, two driven rears. */
 function autoWheels(radius: number, suspensionRest: number): WheelSpec[] {
@@ -313,4 +314,29 @@ export const SUPERCAR: VehicleSpec = {
   maxSuspensionForce: 38000,
   maxSuspensionTravel: 0.16,
   wheels: fourWheels(2.72, 1.7, 0.34, 'awd', 0.24),
+};
+
+export const BULLDOZER: VehicleSpec = {
+  label: 'Garuda Bulldozer',
+  half: [1.55, 1.35, 2.75],
+  colliderOffset: [0, 0.15, 0.1],
+  mass: 18500,
+  centerOfMass: [0, -0.55, 0.1],
+  engineForce: 145000,
+  handbrakeForce: 62000,
+  reverseForce: 95000,
+  topSpeed: 32,
+  antiRollStiffness: 680000,
+  downforce: 0.15,
+  maxSteer: 0.65,
+  steerRate: 3.4,
+  brakeDecel: 18.0,
+  frictionSlip: 4.2,
+  sideFrictionStiffness: 2.0,
+  suspensionStiffness: 75,
+  suspensionCompression: 2.6,
+  suspensionRelaxation: 2.0,
+  maxSuspensionForce: 240000,
+  maxSuspensionTravel: 0.28,
+  wheels: fourWheels(3.1, 2.45, 0.56, 'awd', 0.34),
 };

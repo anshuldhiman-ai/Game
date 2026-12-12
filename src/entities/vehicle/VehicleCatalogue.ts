@@ -2,6 +2,7 @@ import type { VehicleDefinition } from '../Vehicle';
 import {
   AUTO_RICKSHAW,
   BOXY_SUV,
+  BULLDOZER,
   CITY_BUS,
   HATCHBACK,
   OFFROADER,
@@ -81,6 +82,13 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     spec: CITY_BUS,
     drivable: true,
   },
+  {
+    id: 'bulldozer',
+    name: 'Garuda',
+    prompt: 'Garuda Bulldozer',
+    spec: BULLDOZER,
+    drivable: true,
+  },
 ];
 
 export function findVehicle(id: string): VehicleDefinition {
@@ -103,4 +111,5 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: numb
   { id: 'premium-suv', x: 20, z: 118, yaw: -Math.PI / 2, color: 0xf8fafc },
   { id: 'auto', x: 34, z: 106, yaw: -Math.PI / 2 },
   { id: 'bus', x: 34, z: 118, yaw: -Math.PI / 2 },
+  { id: 'bulldozer', x: 27, z: 112, yaw: -Math.PI / 2, color: 0xf59e0b },
 ];

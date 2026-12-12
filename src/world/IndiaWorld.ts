@@ -1,5 +1,18 @@
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+
+export interface DestructibleStructure {
+  id: string;
+  name: string;
+  mesh: THREE.Object3D;
+  bodies: RAPIER.RigidBody[];
+  cx: number;
+  cz: number;
+  radius: number;
+  color: number;
+  destroyed: boolean;
+}
 import {
   makeAsphaltMaps,
   makeGrassMaps,
@@ -206,6 +219,7 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
 
 export class IndiaWorld {
   public readonly group = new THREE.Group();
+  public readonly destructibles: DestructibleStructure[] = [];
   private physics: PhysicsWorld;
   private stoneBump = makeNoiseBumpTexture(256, 30);
   private asphaltMaps: SurfaceMaps = makeAsphaltMaps();
@@ -228,6 +242,21 @@ export class IndiaWorld {
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
     this.buildBoundaryWalls();
+  }
+
+  public destroyStructure(id: string): DestructibleStructure | null {
+    const d = this.destructibles.find((item) => item.id === id);
+    if (!d || d.destroyed) return null;
+    d.destroyed = true;
+    d.mesh.visible = false;
+    for (const body of d.bodies) {
+      try {
+        this.physics.world.removeRigidBody(body);
+      } catch {
+        // Already removed
+      }
+    }
+    return d;
   }
 
   private buildGroundAndRoads(): void {
@@ -812,7 +841,11 @@ export class IndiaWorld {
       this.physics.addStaticBox(0, stepY, stepZ, 8.5, stepH, 0.75);
     }
 
-    // 4 Corner Minarets
+    // 4 Corner Minarets + Main Mausoleum (destructible by Bulldozer!)
+    const tajGroup = new THREE.Group();
+    this.group.add(tajGroup);
+    const tajBodies: RAPIER.RigidBody[] = [];
+
     const minaretOffsets: Array<[number, number]> = [
       [-15.5, -15.5],
       [15.5, -15.5],
@@ -823,31 +856,31 @@ export class IndiaWorld {
       const base = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, 1.2, 8), marbleMat);
       base.position.set(mx, 2.2, tajZ + mz);
       base.castShadow = true;
-      this.group.add(base);
+      tajGroup.add(base);
 
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.45, 18, 16), marbleMat);
       shaft.position.set(mx, 11.8, tajZ + mz);
       shaft.castShadow = true;
-      this.group.add(shaft);
+      tajGroup.add(shaft);
 
       // 3 minaret balconies
       for (const by of [7.5, 13.0, 18.5]) {
         const bal = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.35, 0.45, 16), trimMarbleMat);
         bal.position.set(mx, by, tajZ + mz);
         bal.castShadow = true;
-        this.group.add(bal);
+        tajGroup.add(bal);
       }
 
       // Minaret chhatri dome
       const cap = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), marbleMat);
       cap.position.set(mx, 21.6, tajZ + mz);
-      this.group.add(cap);
+      tajGroup.add(cap);
 
       const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 1.4, 8), goldMat);
       finial.position.set(mx, 23.1, tajZ + mz);
-      this.group.add(finial);
+      tajGroup.add(finial);
 
-      this.physics.addStaticBox(mx, 10, tajZ + mz, 3.0, 18, 3.0);
+      tajBodies.push(this.physics.addStaticBox(mx, 10, tajZ + mz, 3.0, 18, 3.0));
     }
 
     // Main Mausoleum Structure (20m x 20m, open on all 4 sides with central doorways so you can walk inside!)
@@ -867,8 +900,8 @@ export class IndiaWorld {
       pier.position.set(cx, wallCenterY, tajZ + cz);
       pier.castShadow = true;
       pier.receiveShadow = true;
-      this.group.add(pier);
-      this.physics.addStaticBox(cx, wallCenterY, tajZ + cz, 7.0, wallH, 7.0);
+      tajGroup.add(pier);
+      tajBodies.push(this.physics.addStaticBox(cx, wallCenterY, tajZ + cz, 7.0, wallH, 7.0));
     }
 
     // Upper lintels / Pishtaq arches above the 4 open doorways (leaving 5.5m high entrance!)
@@ -884,7 +917,7 @@ export class IndiaWorld {
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(lw, lintelH, ld), marbleMat);
       lintel.position.set(lx, lintelY, lz);
       lintel.castShadow = true;
-      this.group.add(lintel);
+      tajGroup.add(lintel);
     }
 
     // Roof slab & Pietra-dura cornice
@@ -892,7 +925,7 @@ export class IndiaWorld {
     roofSlab.position.set(0, baseTop + wallH + 0.5, tajZ);
     roofSlab.castShadow = true;
     roofSlab.receiveShadow = true;
-    this.group.add(roofSlab);
+    tajGroup.add(roofSlab);
 
     // Projecting Pishtaq Grand Arch Portals on all 4 sides
     const pishtaqSpecs: Array<[number, number, number]> = [
@@ -917,14 +950,14 @@ export class IndiaWorld {
         spire.position.set(sx, wallH + 2.9, 0);
         pGrp.add(spire);
       }
-      this.group.add(pGrp);
+      tajGroup.add(pGrp);
     }
 
     // Drum & True Bulbous Mughal Onion Dome (LatheGeometry)
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.7, 3.8, 32), marbleMat);
     drum.position.set(0, baseTop + wallH + 2.8, tajZ);
     drum.castShadow = true;
-    this.group.add(drum);
+    tajGroup.add(drum);
 
     const domePoints: THREE.Vector2[] = [
       new THREE.Vector2(5.45, 0.0),
@@ -941,11 +974,11 @@ export class IndiaWorld {
     const onionDome = new THREE.Mesh(onionDomeGeo, marbleMat);
     onionDome.position.set(0, baseTop + wallH + 4.4, tajZ);
     onionDome.castShadow = true;
-    this.group.add(onionDome);
+    tajGroup.add(onionDome);
 
     const mainFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.36, 4.0, 12), goldMat);
     mainFinial.position.set(0, baseTop + wallH + 16.2, tajZ);
-    this.group.add(mainFinial);
+    tajGroup.add(mainFinial);
 
     // 4 Corner Roof Chhatri Pavilions (columns + dome + gold finial)
     for (const [cx, cz] of [[-6.5, -6.5], [6.5, -6.5], [-6.5, 6.5], [6.5, 6.5]]) {
@@ -964,15 +997,27 @@ export class IndiaWorld {
       const cFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.12, 1.1, 8), goldMat);
       cFinial.position.y = 4.3;
       chhatri.add(cFinial);
-      this.group.add(chhatri);
+      tajGroup.add(chhatri);
     }
+
+    this.destructibles.push({
+      id: 'taj-mahal',
+      name: 'Taj Mahal',
+      mesh: tajGroup,
+      bodies: tajBodies,
+      cx: 0,
+      cz: tajZ,
+      radius: 17.5,
+      color: 0xf6f3eb,
+      destroyed: false,
+    });
 
     // Flanking Red Sandstone Mosque (West) & Jawab (East) Pavilions
     const redSandMat = wetTag(
       new THREE.MeshStandardMaterial({ color: 0xa64b36, roughness: 0.85 }),
       'stone',
     );
-    for (const sideX of [-26, 26]) {
+    for (const [pIdx, sideX] of ([-26, 26] as const).entries()) {
       const pav = new THREE.Group();
       pav.position.set(sideX, 0, tajZ);
       const pavBody = new THREE.Mesh(new THREE.BoxGeometry(8.5, 6.8, 14.0), redSandMat);
@@ -986,7 +1031,18 @@ export class IndiaWorld {
         pav.add(pDome);
       }
       this.group.add(pav);
-      this.physics.addStaticBox(sideX, 3.4, tajZ, 8.5, 6.8, 14.0);
+      const pavBodyCol = this.physics.addStaticBox(sideX, 3.4, tajZ, 8.5, 6.8, 14.0);
+      this.destructibles.push({
+        id: `taj-pav-${pIdx}`,
+        name: pIdx === 0 ? 'West Mosque' : 'East Jawab',
+        mesh: pav,
+        bodies: [pavBodyCol],
+        cx: sideX,
+        cz: tajZ,
+        radius: 8.5,
+        color: 0xa64b36,
+        destroyed: false,
+      });
     }
 
     // Interior Cenotaphs (visible & accessible when you walk inside!)
@@ -1082,7 +1138,8 @@ export class IndiaWorld {
     const doorH = 2.65;
     const porchD = 2.6;
 
-    for (const b of specs) {
+    for (const [hIdx, b] of specs.entries()) {
+      const houseBodies: RAPIER.RigidBody[] = [];
       const tex = makeIndianHouseFacade(b.wall, b.trim);
       const wallMat = new THREE.MeshStandardMaterial({
         map: tex,
@@ -1110,7 +1167,7 @@ export class IndiaWorld {
       plinth.receiveShadow = true;
       plinth.castShadow = true;
       houseGroup.add(plinth);
-      this.physics.addStaticBox(b.x, plinthH / 2, b.z, b.w + 0.6, plinthH, b.d + 0.4);
+      houseBodies.push(this.physics.addStaticBox(b.x, plinthH / 2, b.z, b.w + 0.6, plinthH, b.d + 0.4));
 
       // Front entry steps leading up onto the verandah
       const stepZ = b.z + b.faceDir * (b.d / 2 + 0.55);
@@ -1118,7 +1175,7 @@ export class IndiaWorld {
       step1.position.set(b.x, 0.07, stepZ);
       step1.receiveShadow = true;
       houseGroup.add(step1);
-      this.physics.addStaticBox(b.x, 0.07, stepZ, 3.8, 0.14, 0.7);
+      houseBodies.push(this.physics.addStaticBox(b.x, 0.07, stepZ, 3.8, 0.14, 0.7));
 
       // Interior Athangudi-patterned floor
       const interiorFloor = new THREE.Mesh(
@@ -1138,7 +1195,7 @@ export class IndiaWorld {
       backWall.castShadow = true;
       backWall.receiveShadow = true;
       houseGroup.add(backWall);
-      this.physics.addStaticBox(b.x, wallY, backZ, b.w, groundFloorH, wallT);
+      houseBodies.push(this.physics.addStaticBox(b.x, wallY, backZ, b.w, groundFloorH, wallT));
 
       // Left & Right side walls
       for (const sx of [leftX + wallT / 2, rightX - wallT / 2]) {
@@ -1147,7 +1204,7 @@ export class IndiaWorld {
         sideWall.castShadow = true;
         sideWall.receiveShadow = true;
         houseGroup.add(sideWall);
-        this.physics.addStaticBox(sx, wallY, roomCenterZ, wallT, groundFloorH, roomD);
+        houseBodies.push(this.physics.addStaticBox(sx, wallY, roomCenterZ, wallT, groundFloorH, roomD));
       }
 
       // Front wall split around central 2.6m wide doorway
@@ -1159,7 +1216,7 @@ export class IndiaWorld {
         frontPier.castShadow = true;
         frontPier.receiveShadow = true;
         houseGroup.add(frontPier);
-        this.physics.addStaticBox(pierX, wallY, frontZ, sidePierW, groundFloorH, wallT);
+        houseBodies.push(this.physics.addStaticBox(pierX, wallY, frontZ, sidePierW, groundFloorH, wallT));
 
         // Front windows with chajja sunshade & grille on each pier
         const winX = pierX;
@@ -1186,7 +1243,7 @@ export class IndiaWorld {
       lintel.position.set(b.x, lintelY, frontZ);
       lintel.castShadow = true;
       houseGroup.add(lintel);
-      this.physics.addStaticBox(b.x, lintelY, frontZ, doorW, lintelH, wallT);
+      houseBodies.push(this.physics.addStaticBox(b.x, lintelY, frontZ, doorW, lintelH, wallT));
 
       // Carved Teakwood Door Frame + Open Double Doors swung inward
       const doorTopFrame = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.18, 0.16, wallT + 0.12), teakMat);
@@ -1223,7 +1280,7 @@ export class IndiaWorld {
         colShaft.position.set(px, plinthH + 0.45 + (groundFloorH - 0.45) / 2, porchFrontZ);
         colShaft.castShadow = true;
         houseGroup.add(colShaft);
-        this.physics.addStaticBox(px, plinthH + groundFloorH / 2, porchFrontZ, 0.36, groundFloorH, 0.36);
+        houseBodies.push(this.physics.addStaticBox(px, plinthH + groundFloorH / 2, porchFrontZ, 0.36, groundFloorH, 0.36));
       }
 
       // Sloped Mangalore Terracotta Roof over the Verandah
@@ -1248,7 +1305,7 @@ export class IndiaWorld {
       diwanFrame.position.set(diwanX, plinthH + 0.19, diwanZ);
       diwanFrame.castShadow = true;
       houseGroup.add(diwanFrame);
-      this.physics.addStaticBox(diwanX, plinthH + 0.25, diwanZ, 2.4, 0.5, 1.15);
+      houseBodies.push(this.physics.addStaticBox(diwanX, plinthH + 0.25, diwanZ, 2.4, 0.5, 1.15));
 
       const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.14, 1.05), mattressMat);
       mattress.position.set(diwanX, plinthH + 0.44, diwanZ);
@@ -1285,7 +1342,7 @@ export class IndiaWorld {
       ceilingSlab.position.set(b.x, upperBaseY + 0.13, roomCenterZ);
       ceilingSlab.castShadow = true;
       houseGroup.add(ceilingSlab);
-      this.physics.addStaticBox(b.x, upperBaseY + 0.13, roomCenterZ, b.w + 0.3, 0.26, roomD + 0.3);
+      houseBodies.push(this.physics.addStaticBox(b.x, upperBaseY + 0.13, roomCenterZ, b.w + 0.3, 0.26, roomD + 0.3));
 
       const upperH = b.h - upperBaseY;
       const upperBody = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.6, upperH, roomD - 0.4), wallMat);
@@ -1293,7 +1350,7 @@ export class IndiaWorld {
       upperBody.castShadow = true;
       upperBody.receiveShadow = true;
       houseGroup.add(upperBody);
-      this.physics.addStaticBox(b.x, upperBaseY + 0.26 + upperH / 2, roomCenterZ, b.w - 0.6, upperH, roomD - 0.4);
+      houseBodies.push(this.physics.addStaticBox(b.x, upperBaseY + 0.26 + upperH / 2, roomCenterZ, b.w - 0.6, upperH, roomD - 0.4));
 
       // Upper floor windows with chajjas
       for (const wxOff of [-b.w * 0.26, 0, b.w * 0.26]) {
@@ -1330,6 +1387,18 @@ export class IndiaWorld {
       tank.position.set(b.x - b.w * 0.28, b.h + 0.85, backZ + b.faceDir * 1.4);
       tank.castShadow = true;
       houseGroup.add(tank);
+
+      this.destructibles.push({
+        id: `house-${hIdx}`,
+        name: `House #${hIdx + 1}`,
+        mesh: houseGroup,
+        bodies: houseBodies,
+        cx: b.x,
+        cz: b.z,
+        radius: Math.max(b.w, b.d) * 0.56,
+        color: new THREE.Color(b.wall).getHex(),
+        destroyed: false,
+      });
     }
   }
 

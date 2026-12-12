@@ -46,13 +46,14 @@ export class PhysicsWorld {
     return pw;
   }
 
-  public addStaticBox(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): void {
+  public addStaticBox(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): RAPIER.RigidBody {
     const bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, cz);
     const body = this.world.createRigidBody(bodyDesc);
     const colDesc = RAPIER.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2)
       .setFriction(0.7)
       .setCollisionGroups(STATIC_GROUPS);
     this.world.createCollider(colDesc, body);
+    return body;
   }
 
   /** A static box that is also rotated about Y — used for angled walls. */

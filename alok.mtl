@@ -1,0 +1,79 @@
+# Blender MTL File: 'alok.blend'
+# Material Count: 7
+
+newmtl male_accessory_cos_Djmale_d__spec
+Ns 143.999983
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_accessory_cos_Djmale_d__spec_baseColor.png
+
+newmtl male_body_D__spec
+Ns 143.999983
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_body_D__spec_baseColor.png
+
+newmtl male_bottom_cos_Djmale_d__spec
+Ns 14.578512
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.090909 0.090909 0.090909
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_bottom_cos_Djmale_d__spec_baseColor.png
+
+newmtl male_hair_cos_Djmale_d__spec
+Ns 143.999983
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_hair_cos_Djmale_d__spec_baseColor.png
+
+newmtl male_head_cos_Djmale_d__spec
+Ns 143.999983
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_head_cos_Djmale_d__spec_baseColor.png
+
+newmtl male_shoe_cos_Djmale_d__spec
+Ns 143.999983
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_shoe_cos_Djmale_d__spec_baseColor.png
+
+newmtl male_top_cos_Djmale_d__spec
+Ns 34.352060
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 1
+map_Kd C:\\Users\\HP\\Desktop\\blender file\\projects\\alok_obj\\textures\\male_top_cos_Djmale_d__spec_baseColor.png

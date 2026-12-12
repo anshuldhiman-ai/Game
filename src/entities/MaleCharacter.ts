@@ -10,8 +10,8 @@ export interface CharacterAppearance {
 }
 
 export const DEFAULT_APPEARANCE: CharacterAppearance = {
-  jacket: '#1e3a5f',
-  jacketAccent: '#60a5fa',
+  jacket: '#111827',
+  jacketAccent: '#f59e0b',
 };
 
 /** A stable colour per player id, so the same friend always wears the same jacket. */
@@ -245,6 +245,32 @@ export class MaleCharacter {
     nose.rotation.x = Math.PI * 0.35;
     nose.position.set(0, 0.105, 0.114);
     this.headGroup.add(nose);
+
+    // DJ Alok Sunglasses & Glowing DJ Headphones
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.8 });
+    const lensMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.1, metalness: 0.9, emissive: 0x0ea5e9, emissiveIntensity: 0.22 });
+    const djGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.85, emissive: 0xf59e0b, emissiveIntensity: 0.35 });
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.008, 0.012), frameMat);
+    bridge.position.set(0, 0.128, 0.114);
+    this.headGroup.add(bridge);
+    for (const side of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.024, 0.01), lensMat);
+      lens.position.set(side * 0.042, 0.126, 0.114);
+      this.headGroup.add(lens);
+
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.024, 14), frameMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(side * 0.116, 0.118, -0.005);
+      this.headGroup.add(cup);
+
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.004, 8, 16), djGoldMat);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(side * 0.129, 0.118, -0.005);
+      this.headGroup.add(ring);
+    }
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.01, 8, 20, Math.PI), frameMat);
+    band.position.set(0, 0.122, -0.005);
+    this.headGroup.add(band);
 
     // Smooth Articulated Arms with rounded shoulders, elbows & sculpted hands
     const buildArm = (

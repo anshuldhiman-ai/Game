@@ -78,6 +78,7 @@ export class MultiplayerClient {
   private onPeerLeftCallback?: (peerId: string) => void;
   private onWorldEnvCallback?: (timeOfDayIndex: number, monsoonActive?: boolean) => void;
   private onPeerJoinedCallback?: (peerId: string) => void;
+  private onDemolishCallback?: (structureId: string) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -87,6 +88,7 @@ export class MultiplayerClient {
     onPeerLeft?: (peerId: string) => void,
     onWorldEnv?: (timeOfDayIndex: number, monsoonActive?: boolean) => void,
     onPeerJoined?: (peerId: string) => void,
+    onDemolish?: (structureId: string) => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
@@ -95,6 +97,7 @@ export class MultiplayerClient {
     this.onPeerLeftCallback = onPeerLeft;
     this.onWorldEnvCallback = onWorldEnv;
     this.onPeerJoinedCallback = onPeerJoined;
+    this.onDemolishCallback = onDemolish;
   }
 
   public setPhysicsWorld(physics: PhysicsWorld): void {
@@ -145,6 +148,13 @@ export class MultiplayerClient {
       const data = payload as { timeOfDayIndex?: number; monsoonActive?: boolean } | undefined;
       if (typeof data?.timeOfDayIndex === 'number') {
         this.onWorldEnvCallback?.(data.timeOfDayIndex, data.monsoonActive);
+      }
+    });
+
+    channel.on('broadcast', { event: 'world_demolish' }, ({ payload }) => {
+      const data = payload as { structureId?: string } | undefined;
+      if (typeof data?.structureId === 'string') {
+        this.onDemolishCallback?.(data.structureId);
       }
     });
 
@@ -215,6 +225,15 @@ export class MultiplayerClient {
       type: 'broadcast',
       event: 'world_env',
       payload: { timeOfDayIndex, monsoonActive },
+    });
+  }
+
+  public sendDemolish(structureId: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'world_demolish',
+      payload: { structureId },
     });
   }
 
