@@ -18,6 +18,8 @@ export class InputManager {
   private headlightToggleQueued = false;
   private slapQueued = false;
   private voiceToggleQueued = false;
+  private speedCheatToggleQueued = false;
+  private lastSpeedCheatDigitAt = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private domElement: HTMLElement;
@@ -69,6 +71,16 @@ export class InputManager {
     }
     if (!e.repeat && e.code === 'KeyV') {
       this.voiceToggleQueued = true;
+    }
+    if (!e.repeat && (e.code === 'Digit6' || e.code === 'Numpad6')) {
+      this.lastSpeedCheatDigitAt = performance.now();
+    } else if (!e.repeat && (e.code === 'Digit9' || e.code === 'Numpad9')) {
+      if (performance.now() - this.lastSpeedCheatDigitAt <= 1500) {
+        this.speedCheatToggleQueued = true;
+      }
+      this.lastSpeedCheatDigitAt = 0;
+    } else if (!e.repeat && this.lastSpeedCheatDigitAt > 0) {
+      this.lastSpeedCheatDigitAt = 0;
     }
     this.keys.add(e.code);
   };
@@ -165,6 +177,8 @@ export class InputManager {
     this.slapQueued = false;
     const voiceTogglePressed = this.voiceToggleQueued;
     this.voiceToggleQueued = false;
+    const speedCheatTogglePressed = this.speedCheatToggleQueued;
+    this.speedCheatToggleQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -184,6 +198,7 @@ export class InputManager {
       headlightTogglePressed,
       slapPressed,
       voiceTogglePressed,
+      speedCheatTogglePressed,
     };
   }
 

@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#090d14" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <title>Mini India 3D — Multiplayer</title>
   </head>
   <body>
@@ -74,6 +78,17 @@
       <div class="hud-top-right">
         <button id="leave-btn" type="button" class="btn-secondary">Leave</button>
         <canvas id="minimap" class="minimap" width="176" height="176"></canvas>
+      </div>
+
+      <div id="speed-cheat-panel" class="hud-speed-cheat" hidden>
+        <label>
+          <span>Acceleration <strong id="speed-cheat-accel-value">700 km/h/s</strong></span>
+          <input id="speed-cheat-accel" type="range" min="0" max="1800" step="25" value="700" />
+        </label>
+        <label>
+          <span>Max speed <strong id="speed-cheat-max-value">2000 km/h</strong></span>
+          <input id="speed-cheat-max" type="range" min="300" max="2100" step="25" value="2000" />
+        </label>
       </div>
 
       <div id="crosshair" class="crosshair" aria-hidden="true">

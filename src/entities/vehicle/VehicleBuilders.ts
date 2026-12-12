@@ -112,7 +112,7 @@ function loadNormalizedGlb(
           mesh.castShadow = true;
           mesh.receiveShadow = true;
           const mat = mesh.material as THREE.MeshStandardMaterial;
-          if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.35;
+          if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
         }
       });
       return root;
@@ -176,7 +176,16 @@ function loadSupercarModel(): Promise<THREE.Group | null> {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.85;
+            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
+            if (mat && /paint|body/i.test(mat.name)) {
+              if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.32, mat.roughness);
+              if ('clearcoat' in mat && typeof mat.clearcoat === 'number') {
+                mat.clearcoat = Math.min(0.65, mat.clearcoat);
+              }
+              if ('clearcoatRoughness' in mat && typeof mat.clearcoatRoughness === 'number') {
+                mat.clearcoatRoughness = Math.max(0.14, mat.clearcoatRoughness);
+              }
+            }
           }
         });
         return root;

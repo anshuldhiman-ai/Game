@@ -535,16 +535,15 @@ export const VEHICLE_MATERIALS = {
     }),
 };
 
-/** Forza-Horizon-grade metallic clearcoat paint for hyper-realistic reflections at 120 FPS. */
+/** Layered vehicle paint with tempered metallic and clearcoat reflections. */
 export function makePaint(color: number, roughness = 0.11, metalness = 0.58): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color,
-    roughness,
-    metalness,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
+    roughness: Math.max(0.18, roughness),
+    metalness: Math.min(0.2, metalness),
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.14,
     ior: 1.6,
-    reflectivity: 1.0,
-    envMapIntensity: 2.15,
+    envMapIntensity: 1.0,
   });
 }

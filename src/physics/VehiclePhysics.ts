@@ -105,6 +105,11 @@ export interface VehicleControls {
   steer: number;
 }
 
+export interface VehiclePerformanceTuning {
+  accelerationMps2: number;
+  maxSpeedMps: number;
+}
+
 const ZERO_CONTROLS: VehicleControls = { throttle: 0, brake: 0, handbrake: 0, steer: 0 };
 
 /** Build a symmetric 4-wheel layout for a given wheelbase and track. */
@@ -191,9 +196,13 @@ export class RapierVehicle {
   /** Box inertia about the body axes, kg m^2. */
   private readonly inertia: { x: number; y: number; z: number };
   /** Quadratic drag coefficient, N per (m/s)^2. */
-  private readonly dragK: number;
+  private dragK: number;
+  private readonly baseDragK: number;
   /** Downforce coefficient, N per (m/s)^2. */
-  private readonly downforceK: number;
+  private downforceK: number;
+  private readonly baseDownforceK: number;
+  private tunedEngineForce: number | null = null;
+  private performanceTuning: VehiclePerformanceTuning | null = null;
   /** Index pairs [left, right] of the axles the anti-roll bars act across. */
   private readonly axles: [number, number][];
   /** Z station of the front and rear aero centres, chassis-local. */
@@ -205,6 +214,10 @@ export class RapierVehicle {
   public gear: string = '1';
   /** Lateral slip angle in radians. */
   public slipAngle = 0;
+
+  public get hasPerformanceTuning(): boolean {
+    return this.performanceTuning !== null;
+  }
 
   private prevForwardSpeed = 0;
   private readonly tmpQuat = new THREE.Quaternion();
@@ -270,6 +283,8 @@ export class RapierVehicle {
     this.dragK = Math.max(0, dragBudget) / (spec.topSpeed * spec.topSpeed);
     this.downforceK =
       (spec.downforce * spec.mass * GRAVITY) / (spec.topSpeed * spec.topSpeed);
+    this.baseDragK = this.dragK;
+    this.baseDownforceK = this.downforceK;
 
     // Axle pairs for the anti-roll bars: two wheels at the same station along
     // Z on opposite sides. A three-wheeler's single front wheel has no partner
@@ -343,6 +358,45 @@ export class RapierVehicle {
     this.body.setTranslation({ x, y, z }, true);
     this.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
     this.stopImmediate();
+  }
+
+  public setPerformanceTuning(tuning: VehiclePerformanceTuning | null): void {
+    if (!tuning) {
+      if (!this.performanceTuning) return;
+      this.performanceTuning = null;
+      this.tunedEngineForce = null;
+      this.dragK = this.baseDragK;
+      this.downforceK = this.baseDownforceK;
+      return;
+    }
+
+    if (
+      !Number.isFinite(tuning.accelerationMps2) ||
+      tuning.accelerationMps2 < 0 ||
+      !Number.isFinite(tuning.maxSpeedMps) ||
+      tuning.maxSpeedMps <= 0
+    ) {
+      throw new RangeError('Vehicle performance tuning must use finite, non-negative acceleration and positive speed.');
+    }
+
+    if (
+      this.performanceTuning?.accelerationMps2 === tuning.accelerationMps2 &&
+      this.performanceTuning.maxSpeedMps === tuning.maxSpeedMps
+    ) {
+      return;
+    }
+
+    this.performanceTuning = { ...tuning };
+    const bodyMass = this.body.mass();
+    if (bodyMass <= 0) {
+      throw new Error('Cannot apply performance tuning to a vehicle without positive Rapier mass.');
+    }
+    this.tunedEngineForce = bodyMass * tuning.accelerationMps2;
+    const dragBudget =
+      this.tunedEngineForce - LINEAR_DAMPING * bodyMass * tuning.maxSpeedMps;
+    this.dragK = Math.max(0, dragBudget) / (tuning.maxSpeedMps * tuning.maxSpeedMps);
+    this.downforceK =
+      (0.45 * bodyMass * GRAVITY) / (tuning.maxSpeedMps * tuning.maxSpeedMps);
   }
 
   public stopImmediate(): void {
@@ -505,6 +559,7 @@ export class RapierVehicle {
     // - S once stopped (<= 0.5 m/s) -> engages reverse gear immediately.
     let engine = 0;
     let brake = 0;
+    let tunedAcceleration = 0;
     this.isBraking = false;
     this.isReversing = false;
     this.isHandbraking = controls.handbrake > 0.01;
@@ -517,8 +572,11 @@ export class RapierVehicle {
         brake = controls.throttle;
         this.isBraking = true;
       } else {
-        // Unlimited top speed: pure engine torque with no artificial cutoff
-        engine = (spec.engineForce * this.engineBoost * controls.throttle) / driveWheels;
+        if (this.performanceTuning) {
+          tunedAcceleration = this.performanceTuning.accelerationMps2 * controls.throttle;
+        } else {
+          engine = (spec.engineForce * this.engineBoost * controls.throttle) / driveWheels;
+        }
         this.isDriving = true;
       }
     } else if (controls.brake > 0.01) {
@@ -541,6 +599,17 @@ export class RapierVehicle {
         this.isReversing = true;
         this.isDriving = true;
       }
+    }
+
+    if (tunedAcceleration > 0) {
+      const horizontalForwardLength = Math.hypot(fwd.x, fwd.z) || 1;
+      const thrustImpulse =
+        (this.body.mass() * tunedAcceleration * this.engineBoost * dt) /
+        horizontalForwardLength;
+      this.body.applyImpulse(
+        { x: fwd.x * thrustImpulse, y: 0, z: fwd.z * thrustImpulse },
+        true,
+      );
     }
 
     // Clamp braking so it can never exceed the claimed deceleration, and fade
@@ -602,7 +671,10 @@ export class RapierVehicle {
       }
 
       controller.setWheelEngineForce(i, w.drive ? engine : 0);
-      controller.setWheelFrictionSlip(i, spec.frictionSlip * frictionCircleScale);
+      controller.setWheelFrictionSlip(
+        i,
+        Math.max(spec.frictionSlip, this.performanceTuning ? 8 : 0) * frictionCircleScale,
+      );
 
       let brakeThisWheel = brakeImpulsePerWheel;
       // The stiction lock, shared evenly across the wheels.
@@ -624,7 +696,9 @@ export class RapierVehicle {
       const rearSlipFactor = handbraking ? 0.22 : (isRear && hardCornerDrift ? 0.42 : 1.0);
       controller.setWheelSideFrictionStiffness(
         i,
-        spec.sideFrictionStiffness * rearSlipFactor * frictionCircleScale,
+        Math.max(spec.sideFrictionStiffness, this.performanceTuning ? 2.2 : 0) *
+          rearSlipFactor *
+          frictionCircleScale,
       );
     }
 
@@ -641,8 +715,18 @@ export class RapierVehicle {
     // jump the airborne pass is built around.
     const airSpeed = Math.hypot(vel.x, vel.y, vel.z);
     const ground = this.groundedFraction;
-    if (ground > 0.01 && airSpeed > 0.5) {
-      const dragImpulse = -this.dragK * airSpeed * dt;
+    if ((ground > 0.01 || this.performanceTuning) && airSpeed > 0.5) {
+      const maxSpeed = this.performanceTuning?.maxSpeedMps;
+      const tunedDragK =
+        maxSpeed && this.tunedEngineForce !== null
+          ? Math.max(
+              0,
+              (this.tunedEngineForce * this.engineBoost -
+                LINEAR_DAMPING * spec.mass * maxSpeed) /
+                (maxSpeed * maxSpeed),
+            )
+          : this.dragK;
+      const dragImpulse = -tunedDragK * airSpeed * dt;
       this.body.applyImpulse(
         { x: vel.x * dragImpulse, y: vel.y * dragImpulse, z: vel.z * dragImpulse },
         true,
@@ -650,7 +734,8 @@ export class RapierVehicle {
 
       // Applied on the centre-of-mass plane at the axle stations, so the only
       // moment they can make is pitch — which is exactly the front/rear split.
-      const downImpulse = this.downforceK * airSpeed * airSpeed * dt * ground;
+      const downImpulse =
+        ground > 0.01 ? this.downforceK * airSpeed * airSpeed * dt * ground : 0;
       if (downImpulse > 0) {
         this.applyAeroImpulse(DOWNFORCE_FRONT_SHARE * downImpulse, this.aeroFront);
         this.applyAeroImpulse((1 - DOWNFORCE_FRONT_SHARE) * downImpulse, this.aeroRear);

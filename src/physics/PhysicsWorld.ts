@@ -17,6 +17,11 @@ export class PhysicsWorld {
     // (four suspension rays plus the chassis), so this keeps them from
     // sinking into the road under load.
     world.numSolverIterations = 8;
+    // Rapier caps linear speed at 400 normalized length units. Raising the
+    // length unit gives the hypercar room to reach 2000 km/h without bypassing
+    // the solver; extra CCD substeps preserve fast vehicle contacts.
+    world.integrationParameters.lengthUnit = 1.5;
+    world.integrationParameters.maxCcdSubsteps = 4;
     const pw = new PhysicsWorld(world);
 
     // Ground slab

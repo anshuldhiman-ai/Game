@@ -17,6 +17,7 @@ import { IndiaWorld } from '../world/IndiaWorld';
 import { MonsoonWeather } from '../world/MonsoonWeather';
 import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
+import { DriftMarks } from './DriftMarks';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { PostFX } from './PostFX';
 
@@ -65,11 +66,14 @@ export class GameApp {
   private postfx: PostFX;
   /** Rain response for the world's opaque surfaces. */
   private wet = new WetSurfaces();
+  private driftMarks!: DriftMarks;
 
   /** Every drivable vehicle in the world. */
   private vehicles: Vehicle[] = [];
   /** Index into `vehicles` of the car being driven, or -1 on foot. */
   private activeIndex = -1;
+  private speedCheatEnabled = false;
+  private speedCheatTuning = { accelerationMps2: 700 / 3.6, maxSpeedMps: 2000 / 3.6 };
   private wastedTimer = 0;
   private cameraViewIndex = 0; // 0: Chase, 1: Close, 2: Hood/Cockpit, 3: Top-Down
   private input: InputManager;
@@ -146,6 +150,11 @@ export class GameApp {
   private volGameVal = document.getElementById('vol-game-val');
   private volMicVal = document.getElementById('vol-mic-val');
   private volFriendsVal = document.getElementById('vol-friends-val');
+  private speedCheatPanel = document.getElementById('speed-cheat-panel');
+  private speedCheatAccelerationInput = document.getElementById('speed-cheat-accel') as HTMLInputElement | null;
+  private speedCheatMaxSpeedInput = document.getElementById('speed-cheat-max') as HTMLInputElement | null;
+  private speedCheatAccelerationValue = document.getElementById('speed-cheat-accel-value');
+  private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
 
   constructor(container: HTMLElement, playerName: string) {
     this.playerName = playerName;
@@ -161,6 +170,8 @@ export class GameApp {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0038);
+    this.driftMarks = new DriftMarks();
+    this.scene.add(this.driftMarks.group);
 
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 950);
     this.setupSkyAndLighting();
@@ -251,6 +262,16 @@ export class GameApp {
       this.voice.setRemoteVolume(pct / 100);
       if (this.volFriendsVal) this.volFriendsVal.textContent = `${pct}%`;
     });
+    this.speedCheatAccelerationInput?.addEventListener('input', () => {
+      const value = Number(this.speedCheatAccelerationInput!.value);
+      this.speedCheatTuning.accelerationMps2 = value / 3.6;
+      if (this.speedCheatAccelerationValue) this.speedCheatAccelerationValue.textContent = `${value} km/h/s`;
+    });
+    this.speedCheatMaxSpeedInput?.addEventListener('input', () => {
+      const value = Number(this.speedCheatMaxSpeedInput!.value);
+      this.speedCheatTuning.maxSpeedMps = value / 3.6;
+      if (this.speedCheatMaxSpeedValue) this.speedCheatMaxSpeedValue.textContent = `${value} km/h`;
+    });
 
     window.addEventListener('resize', this.onResize);
 
@@ -311,8 +332,8 @@ export class GameApp {
     this.skyAtmosphere = new SkyAtmosphere(this.scene);
 
     // Dual Real Vehicle Headlights (real SpotLights only, no fake cone meshes)
-    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
-    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    this.headlightL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 2.0);
+    this.headlightR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 2.0);
     this.scene.add(this.headlightL, this.headlightL.target, this.headlightR, this.headlightR.target);
   }
 
@@ -440,6 +461,10 @@ export class GameApp {
     }
 
     const sampled = this.input.sample();
+    if (sampled.speedCheatTogglePressed) {
+      this.speedCheatEnabled = !this.speedCheatEnabled;
+      if (this.speedCheatPanel) this.speedCheatPanel.hidden = !this.speedCheatEnabled;
+    }
     if (sampled.cameraSwitchPressed) {
       this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
     }
@@ -555,6 +580,7 @@ export class GameApp {
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         const driven = this.mode === 'driving' && i === this.activeIndex;
+        v.setPerformanceTuning(driven && this.speedCheatEnabled ? this.speedCheatTuning : null);
         v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
       }
 
@@ -597,6 +623,11 @@ export class GameApp {
     const alpha = this.physicsAccumulator / FIXED_DT;
     this.player.interpolateVisual(alpha);
     for (const v of this.vehicles) v.interpolate(alpha);
+    if (this.mode === 'driving' && this.activeVehicle) {
+      this.driftMarks.update(this.activeVehicle);
+    } else {
+      this.driftMarks.update(null);
+    }
 
     // ---- Interaction prompt -------------------------------------------------
     const showDrivePrompt =
@@ -631,7 +662,11 @@ export class GameApp {
             ? 'SPRINTING'
             : 'ON FOOT';
     if (this.speedArcEl) {
-      const maxKmh = av?.definition.id === 'bus' || ridingBusPose ? 1000 : 320;
+      const maxKmh = this.speedCheatEnabled
+        ? this.speedCheatTuning.maxSpeedMps * 3.6
+        : av?.definition.id === 'bus' || ridingBusPose
+          ? 1000
+          : 320;
       const ratio = Math.min(1, kmh / maxKmh);
       this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
     }
@@ -1485,7 +1520,7 @@ export class GameApp {
     const spotDist = isHighBeam ? 135 : 65;
     const spotAngle = isHighBeam ? Math.PI / 5.4 : Math.PI / 3.8;
     const spotPenumbra = isHighBeam ? 0.55 : 0.78;
-    const spotDecay = isHighBeam ? 0.92 : 1.15;
+    const spotDecay = 2.0;
     const aimDist = isHighBeam ? 46 : 18;
     const aimDrop = isHighBeam ? -0.55 : -1.75;
 
@@ -1736,6 +1771,7 @@ export class GameApp {
     cancelAnimationFrame(this.animFrameId);
     window.removeEventListener('resize', this.onResize);
     this.input.dispose();
+    this.driftMarks.dispose();
     this.sound.dispose();
     this.gta.dispose();
     this.postfx.dispose();

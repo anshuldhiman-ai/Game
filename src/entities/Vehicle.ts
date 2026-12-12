@@ -3,6 +3,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import {
   RapierVehicle,
   type VehicleControls,
+  type VehiclePerformanceTuning,
   type VehicleSpec,
 } from '../physics/VehiclePhysics';
 import type { InputState } from '../types';
@@ -98,6 +99,11 @@ export class Vehicle {
   /** Which side's door is open: +1 right, -1 left, 0 none. */
   private openSide = 1;
   private wheelSpin: number[] = [];
+  private readonly rearWheelIndices: [number, number];
+  private readonly driftWheelPositions = [new THREE.Vector3(), new THREE.Vector3()];
+  private readonly driftBodyPosition = new THREE.Vector3();
+  private readonly driftBodyRotation = new THREE.Quaternion();
+  private readonly driftWheelLocal = new THREE.Vector3();
 
   constructor(
     physics: PhysicsWorld,
@@ -114,6 +120,17 @@ export class Vehicle {
     // rest length plus one tyre radius above the road, plus a hair so it does
     // not start interpenetrating the ground.
     const spec = definition.spec;
+    const rearZ = Math.min(...spec.wheels.map((wheel) => wheel.mount[2]));
+    const rearWheels = spec.wheels
+      .map((wheel, index) => ({ wheel, index }))
+      .filter(({ wheel }) => wheel.mount[2] === rearZ);
+    const leftRear = rearWheels.reduce((left, current) =>
+      current.wheel.mount[0] < left.wheel.mount[0] ? current : left,
+    );
+    const rightRear = rearWheels.reduce((right, current) =>
+      current.wheel.mount[0] > right.wheel.mount[0] ? current : right,
+    );
+    this.rearWheelIndices = [leftRear.index, rightRear.index];
     const spawnY =
       Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
 
@@ -164,9 +181,37 @@ export class Vehicle {
     this.physPos.set(t.x, t.y, t.z);
     this.physQuat.set(r.x, r.y, r.z, r.w);
 
-    this.syncWheels();
+    this.syncWheels(dt);
     this.syncDoorVisual(dt);
     this.syncDetails(dt);
+  }
+
+  public setPerformanceTuning(tuning: VehiclePerformanceTuning | null): void {
+    this.physics.setPerformanceTuning(tuning);
+  }
+
+  /** Rear tire contact points in world space, reused by persistent drift marks. */
+  public getDriftWheelPositions(): readonly THREE.Vector3[] {
+    const translation = this.physics.body.translation();
+    const rotation = this.physics.body.rotation();
+    this.driftBodyPosition.set(translation.x, translation.y, translation.z);
+    this.driftBodyRotation.set(rotation.x, rotation.y, rotation.z, rotation.w);
+
+    for (let side = 0; side < this.rearWheelIndices.length; side++) {
+      const index = this.rearWheelIndices[side];
+      const wheel = this.definition.spec.wheels[index];
+      const state = this.physics.wheelVisual(index);
+      this.driftWheelLocal
+        .set(
+          wheel.mount[0],
+          wheel.mount[1] - state.suspension - wheel.radius + 0.025,
+          wheel.mount[2],
+        )
+        .applyQuaternion(this.driftBodyRotation);
+      this.driftWheelPositions[side].copy(this.driftBodyPosition).add(this.driftWheelLocal);
+    }
+
+    return this.driftWheelPositions;
   }
 
   /** Build controls from the raw input state. */
@@ -209,8 +254,9 @@ export class Vehicle {
    * Place every wheel from the sim: suspension travel along Y, steering about
    * Y, and the accumulated spin about X, so the tyres genuinely track the road.
    */
-  private syncWheels(): void {
+  private syncWheels(dt: number): void {
     const spec = this.definition.spec;
+    const tuned = this.physics.hasPerformanceTuning;
 
     // Wheels that are part of a loaded model only rotate; they are already
     // modelled in the right place, so repositioning them would tear the car
@@ -223,10 +269,15 @@ export class Vehicle {
         const specIdx = w.specIndex ?? i;
         if (specIdx >= spec.wheels.length) continue;
         const state = this.physics.wheelVisual(specIdx);
+        const rotation = tuned
+          ? (this.wheelSpin[specIdx] +=
+              (this.physics.forwardSpeed / spec.wheels[specIdx].radius) * dt)
+          : state.rotation;
+        if (!tuned) this.wheelSpin[specIdx] = state.rotation;
         const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.08, spec.maxSuspensionTravel * 0.55);
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
-        const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, state.rotation);
+        const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, rotation);
         w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
       }
       return;
@@ -236,13 +287,16 @@ export class Vehicle {
       const wheel = this.visual.wheels[i];
       const w = spec.wheels[i];
       const state = this.physics.wheelVisual(i);
+      const rotation = tuned
+        ? (this.wheelSpin[i] += (this.physics.forwardSpeed / w.radius) * dt)
+        : state.rotation;
       const minSusp = w.suspensionRest - spec.maxSuspensionTravel * 0.55;
       const clampedSusp = Math.max(minSusp, state.suspension);
 
       wheel.position.set(w.mount[0], w.mount[1] - clampedSusp, w.mount[2]);
       wheel.rotation.order = 'YXZ';
-      wheel.rotation.set(state.rotation, state.steer, 0);
-      this.wheelSpin[i] = state.rotation;
+      wheel.rotation.set(rotation, state.steer, 0);
+      this.wheelSpin[i] = rotation;
     }
   }
 

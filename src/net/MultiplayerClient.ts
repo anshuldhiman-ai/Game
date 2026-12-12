@@ -425,8 +425,8 @@ export class MultiplayerClient {
     const frontZ = half[2] * 0.96;
     const sideX = half[0] * 0.64;
     const lampY = def.id === 'bus' ? 1.05 : half[1] * 0.68;
-    const hlL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
-    const hlR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    const hlL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 2.0);
+    const hlR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 2.0);
     hlL.position.set(-sideX, lampY, frontZ);
     hlL.target.position.set(-sideX, lampY - 1.6, frontZ + 20);
     hlR.position.set(sideX, lampY, frontZ);
@@ -562,6 +562,7 @@ export class MultiplayerClient {
             spot.intensity = intensity;
             spot.distance = dist;
             spot.angle = angle;
+            spot.decay = 2.0;
             spot.target.position.z = aimZ;
             spot.target.position.y = aimY;
           }

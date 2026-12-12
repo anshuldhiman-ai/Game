@@ -54,4 +54,5 @@ export interface InputState {
   headlightTogglePressed?: boolean;
   slapPressed?: boolean;
   voiceTogglePressed?: boolean;
+  speedCheatTogglePressed?: boolean;
 }
