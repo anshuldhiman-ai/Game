@@ -88,6 +88,21 @@ export class VoiceChat {
       return;
     }
 
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    let ctx: AudioContext | null = null;
+    if (AudioCtx) {
+      try {
+        ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+      } catch {
+        ctx = null;
+      }
+    }
+
     try {
       this.rawStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -98,20 +113,24 @@ export class VoiceChat {
         video: false,
       });
 
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const src = ctx.createMediaStreamSource(this.rawStream);
-        const gain = ctx.createGain();
-        gain.gain.value = this.micGainValue;
-        const dest = ctx.createMediaStreamDestination();
-        src.connect(gain);
-        gain.connect(dest);
-        this.micCtx = ctx;
-        this.micGainNode = gain;
-        this.localStream = dest.stream;
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        if (ctx.state === 'running') {
+          const src = ctx.createMediaStreamSource(this.rawStream);
+          const gain = ctx.createGain();
+          gain.gain.value = this.micGainValue;
+          const dest = ctx.createMediaStreamDestination();
+          src.connect(gain);
+          gain.connect(dest);
+          this.micCtx = ctx;
+          this.micGainNode = gain;
+          this.localStream = dest.stream;
+        } else {
+          void ctx.close().catch(() => {});
+          this.localStream = this.rawStream;
+        }
       } else {
         this.localStream = this.rawStream;
       }
@@ -119,14 +138,14 @@ export class VoiceChat {
       this.enabled = true;
       this.onStateChange(true, 'Voice LIVE (V)');
 
-      // Announce readiness & initiate offers to peers where localId < peerId
+      // Announce readiness & initiate offers to all current peers so even
+      // listen-only peers (mic OFF) receive our voice stream immediately.
       this.sendSignal(undefined, { type: 'ready' });
       for (const peerId of this.getPeerIds()) {
-        if (this.localId < peerId) {
-          await this.initiateOffer(peerId);
-        }
+        await this.attachLocalStreamAndOffer(peerId);
       }
     } catch {
+      if (ctx) void ctx.close().catch(() => {});
       this.enabled = false;
       this.onStateChange(false, 'Mic Blocked');
     }
@@ -174,6 +193,7 @@ export class VoiceChat {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     const audio = document.createElement('audio');
     audio.autoplay = true;
+    audio.muted = false;
     audio.volume = this.remoteVolume;
     audio.setAttribute('playsinline', 'true');
     document.body.appendChild(audio);
@@ -209,11 +229,24 @@ export class VoiceChat {
     return pc;
   }
 
-  private async initiateOffer(peerId: string): Promise<void> {
+  private async attachLocalStreamAndOffer(peerId: string): Promise<void> {
     const pc = this.getOrCreatePeer(peerId);
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    this.sendSignal(peerId, { type: 'offer', sdp: offer });
+    if (this.localStream) {
+      const senders = pc.getSenders();
+      for (const track of this.localStream.getTracks()) {
+        const existingSender = senders.find((s) => s.track?.kind === track.kind);
+        if (existingSender) {
+          await existingSender.replaceTrack(track);
+        } else {
+          pc.addTrack(track, this.localStream);
+        }
+      }
+    }
+    if (pc.signalingState === 'stable') {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      this.sendSignal(peerId, { type: 'offer', sdp: offer });
+    }
   }
 
   public async handleSignal(env: VoiceSignalEnvelope): Promise<void> {
@@ -223,13 +256,25 @@ export class VoiceChat {
     const { from, signal } = env;
     if (signal.type === 'ready') {
       if (this.enabled && this.localId < from) {
-        await this.initiateOffer(from);
+        await this.attachLocalStreamAndOffer(from);
       }
       return;
     }
 
     if (signal.type === 'offer') {
       const pc = this.getOrCreatePeer(from);
+      if (pc.signalingState !== 'stable') {
+        if (this.localId > from) return; // Impolite peer ignores glare offer
+        await pc.setLocalDescription({ type: 'rollback' });
+      }
+      if (this.enabled && this.localStream) {
+        const senders = pc.getSenders();
+        for (const track of this.localStream.getTracks()) {
+          if (!senders.some((s) => s.track?.kind === track.kind)) {
+            pc.addTrack(track, this.localStream);
+          }
+        }
+      }
       await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);

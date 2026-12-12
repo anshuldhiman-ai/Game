@@ -1284,14 +1284,25 @@ function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
         }
       });
     }
-    root.add(model);
-
-    // Group CarConcept.glb door meshes under front-hinged pivots on their actual side!
-    root.updateMatrixWorld(true);
+    // Group CarConcept.glb door meshes under front-hinged pivots BEFORE adding
+    // `model` to `root`, so all matrices are strictly in `root`-local space
+    // regardless of where `Vehicle.group` is spawned or rotated in the world.
+    model.updateMatrixWorld(true);
+    const doorPivots: THREE.Group[] = [];
     for (const tag of ['DoorL', 'DoorR'] as const) {
-      const matches: THREE.Object3D[] = [];
+      const rawMatches: THREE.Object3D[] = [];
       model.traverse((o) => {
-        if (o.name && o.name.includes(tag)) matches.push(o);
+        if (o.name && o.name.includes(tag)) rawMatches.push(o);
+      });
+      // Keep only top-most matched nodes so child meshes stay inside their door group.
+      const matchSet = new Set(rawMatches);
+      const matches = rawMatches.filter((m) => {
+        let p = m.parent;
+        while (p) {
+          if (matchSet.has(p)) return false;
+          p = p.parent;
+        }
+        return true;
       });
       if (matches.length === 0) continue;
 
@@ -1299,8 +1310,6 @@ function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
       for (const m of matches) {
         doorBox.expandByObject(m);
       }
-      const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
-      doorBox.applyMatrix4(invRoot);
       const centerX = (doorBox.min.x + doorBox.max.x) * 0.5;
       const hingeX = centerX >= 0 ? doorBox.max.x : doorBox.min.x;
       const hingeY = (doorBox.min.y + doorBox.max.y) * 0.5;
@@ -1308,14 +1317,15 @@ function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
 
       const pivot = new THREE.Group();
       pivot.position.set(hingeX, hingeY, hingeZ);
-      root.add(pivot);
       pivot.updateMatrixWorld(true);
 
       for (const m of matches) {
         pivot.attach(m);
       }
+      doorPivots.push(pivot);
       visual.doors.push({ pivot, sign: centerX >= 0 ? 1 : -1, maxAngle: 1.02 });
     }
+    root.add(model, ...doorPivots);
 
     // Work out each wheel node's local spin/steer axes relative to `root`
     // (canceling out any world yaw on the spawned Vehicle.group).
