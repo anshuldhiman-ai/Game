@@ -787,6 +787,8 @@ export class GameApp {
 
     const worldPlayerPos = new THREE.Vector3();
     this.player.group.getWorldPosition(worldPlayerPos);
+    const linearVelocity = av?.physics.body.linvel();
+    const angularVelocity = av?.physics.body.angvel();
     this.mp.broadcastState({
       name: this.playerName,
       mode: this.mode,
@@ -795,6 +797,10 @@ export class GameApp {
       pz: worldPlayerPos.z,
       yaw: this.player.yaw,
       speed: speedMps,
+      vx: linearVelocity?.x ?? Math.sin(this.player.yaw) * this.player.speed,
+      vy: linearVelocity?.y ?? this.player.velocityY,
+      vz: linearVelocity?.z ?? Math.cos(this.player.yaw) * this.player.speed,
+      yawRate: angularVelocity?.y ?? 0,
       rx: av ? av.group.position.x : worldPlayerPos.x,
       ry: av ? av.group.position.y : worldPlayerPos.y,
       rz: av ? av.group.position.z : worldPlayerPos.z,

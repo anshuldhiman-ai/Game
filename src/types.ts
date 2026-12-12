@@ -17,6 +17,10 @@ export interface PlayerNetState {
   pz: number;
   yaw: number;
   speed: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  yawRate?: number;
   rx: number;
   ry?: number;
   rz: number;

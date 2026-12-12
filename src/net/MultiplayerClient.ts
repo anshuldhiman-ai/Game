@@ -125,8 +125,9 @@ export class MultiplayerClient {
     this.channel = channel;
 
     channel.on('broadcast', { event: 'state' }, ({ payload }) => {
-      const state = payload as PlayerNetState;
-      if (!state || state.id === this.localId) return;
+      if (!isPlayerNetState(payload)) return;
+      const state = payload;
+      if (state.id === this.localId) return;
       this.upsertRemote(state);
     });
 
@@ -365,6 +366,7 @@ export class MultiplayerClient {
       this.remotes.set(state.id, remote);
       this.onPeerJoinedCallback?.(state.id);
     } else {
+      if (state.timestamp < remote.target.timestamp) return;
       remote.target = state;
       const isDriving = state.mode === 'driving';
       remote.predX = isDriving ? state.rx : state.px;
@@ -457,10 +459,27 @@ export class MultiplayerClient {
 
       // Dead-reckon along velocity between 20Hz network ticks so high-speed
       // vehicles & walking players glide smoothly without 50ms stop-go jitter.
-      if (remote.packetAge < 0.35 && Math.abs(t.speed) > 0.15) {
-        const heading = t.mode === 'driving' ? t.ryaw : t.yaw;
-        remote.predX += Math.sin(heading) * t.speed * dt;
-        remote.predZ += Math.cos(heading) * t.speed * dt;
+      if (remote.packetAge < 0.35) {
+        const { vx, vy, vz, yawRate } = t;
+        if (
+          typeof vx === 'number' &&
+          Number.isFinite(vx) &&
+          typeof vy === 'number' &&
+          Number.isFinite(vy) &&
+          typeof vz === 'number' &&
+          Number.isFinite(vz)
+        ) {
+          remote.predX += vx * dt;
+          remote.predY += vy * dt;
+          remote.predZ += vz * dt;
+        } else if (Math.abs(t.speed) > 0.15) {
+          const heading = t.mode === 'driving' ? t.ryaw : t.yaw;
+          remote.predX += Math.sin(heading) * t.speed * dt;
+          remote.predZ += Math.cos(heading) * t.speed * dt;
+        }
+        if (typeof yawRate === 'number' && Number.isFinite(yawRate)) {
+          remote.predYaw += yawRate * dt;
+        }
       }
 
       if (t.mode === 'driving') {
@@ -476,7 +495,7 @@ export class MultiplayerClient {
         remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, remote.predX, posAlpha);
         remote.vehicleGroup.position.y = THREE.MathUtils.lerp(
           remote.vehicleGroup.position.y,
-          t.ry ?? fallbackY,
+          Number.isFinite(t.vy) ? remote.predY : (t.ry ?? fallbackY),
           posAlpha,
         );
         remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
@@ -616,4 +635,42 @@ function lerpAngle(a: number, b: number, t: number): number {
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
   return a + diff * t;
+}
+
+function isPlayerNetState(value: unknown): value is PlayerNetState {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Partial<PlayerNetState>;
+  if (
+    typeof state.id !== 'string' ||
+    typeof state.name !== 'string' ||
+    (state.mode !== 'foot' && state.mode !== 'driving')
+  ) {
+    return false;
+  }
+
+  const requiredNumbers: Array<keyof PlayerNetState> = [
+    'px',
+    'py',
+    'pz',
+    'yaw',
+    'speed',
+    'rx',
+    'rz',
+    'ryaw',
+    'rsteer',
+    'timestamp',
+  ];
+  if (!requiredNumbers.every((key) => Number.isFinite(state[key]))) return false;
+
+  const optionalNumbers: Array<keyof PlayerNetState> = [
+    'ry',
+    'vx',
+    'vy',
+    'vz',
+    'yawRate',
+    'vehicleColor',
+    'vehicleSpawnIndex',
+    'giantScale',
+  ];
+  return optionalNumbers.every((key) => state[key] === undefined || Number.isFinite(state[key]));
 }
