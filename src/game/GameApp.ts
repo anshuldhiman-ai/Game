@@ -327,6 +327,7 @@ export class GameApp {
 
   public async start(roomCode: string): Promise<{ ok: boolean; error?: string }> {
     this.physics = await PhysicsWorld.create();
+    this.mp.setPhysicsWorld(this.physics);
     this.world = new IndiaWorld(this.physics);
     this.scene.add(this.world.group);
     this.applyTimeOfDay();

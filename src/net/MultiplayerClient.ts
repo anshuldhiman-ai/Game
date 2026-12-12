@@ -1,8 +1,11 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
 import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/VehicleBuilders';
 import { findVehicle } from '../entities/vehicle/VehicleCatalogue';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
 import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
@@ -14,6 +17,7 @@ interface RemoteAvatar {
   vehicleVisual: VehicleVisual | null;
   vehicleId: string | null;
   vehicleColor?: number;
+  vehicleBody?: RAPIER.RigidBody;
   wheelSpin: number;
   label: THREE.Sprite;
   target: PlayerNetState;
@@ -59,6 +63,7 @@ export class MultiplayerClient {
   private channel: RealtimeChannel | null = null;
   private remotes = new Map<string, RemoteAvatar>();
   private scene: THREE.Scene;
+  private physics: PhysicsWorld | null = null;
   private onPlayerCountChange: (count: number, statusText: string) => void;
   private lastBroadcastAt = 0;
   private onSlapCallback?: (attackerName: string, dirX: number, dirZ: number) => void;
@@ -80,6 +85,10 @@ export class MultiplayerClient {
     this.onVoiceSignalCallback = onVoiceSignal;
     this.onPeerLeftCallback = onPeerLeft;
     this.onWorldEnvCallback = onWorldEnv;
+  }
+
+  public setPhysicsWorld(physics: PhysicsWorld): void {
+    this.physics = physics;
   }
 
   public async connect(roomCode: string, playerName: string): Promise<{ ok: boolean; error?: string }> {
@@ -311,6 +320,10 @@ export class MultiplayerClient {
   private removeRemote(id: string): void {
     const remote = this.remotes.get(id);
     if (!remote) return;
+    if (remote.vehicleBody && this.physics) {
+      this.physics.world.removeRigidBody(remote.vehicleBody);
+      remote.vehicleBody = undefined;
+    }
     this.scene.remove(remote.character.group);
     this.scene.remove(remote.vehicleGroup);
     this.scene.remove(remote.label);
@@ -346,6 +359,20 @@ export class MultiplayerClient {
     remote.vehicleVisual = visual;
     remote.vehicleId = vehicleId;
     remote.vehicleColor = vehicleColor;
+
+    if (this.physics) {
+      if (remote.vehicleBody) {
+        this.physics.world.removeRigidBody(remote.vehicleBody);
+      }
+      const pos = remote.vehicleGroup.position;
+      const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pos.x, pos.y, pos.z);
+      const body = this.physics.world.createRigidBody(bodyDesc);
+      const colDesc = RAPIER.ColliderDesc.cuboid(def.spec.half[0], def.spec.half[1], def.spec.half[2])
+        .setFriction(0.6)
+        .setCollisionGroups(STATIC_GROUPS);
+      this.physics.world.createCollider(colDesc, body);
+      remote.vehicleBody = body;
+    }
   }
 
   public updateRemotes(dt: number): void {
@@ -401,6 +428,22 @@ export class MultiplayerClient {
         const gs = Math.max(1, t.giantScale ?? 1);
         remote.vehicleGroup.scale.setScalar(gs);
 
+        if (remote.vehicleBody) {
+          remote.vehicleBody.setEnabled(true);
+          const halfYaw = remote.vehicleGroup.rotation.y * 0.5;
+          remote.vehicleBody.setNextKinematicTranslation({
+            x: remote.vehicleGroup.position.x,
+            y: remote.vehicleGroup.position.y,
+            z: remote.vehicleGroup.position.z,
+          });
+          remote.vehicleBody.setNextKinematicRotation({
+            x: 0,
+            y: Math.sin(halfYaw),
+            z: 0,
+            w: Math.cos(halfYaw),
+          });
+        }
+
         const labelHeight = (def.id === 'bus' ? 4.2 : 2.55) * gs;
         remote.label.position.set(
           remote.vehicleGroup.position.x,
@@ -409,6 +452,9 @@ export class MultiplayerClient {
         );
       } else {
         remote.vehicleGroup.visible = false;
+        if (remote.vehicleBody) {
+          remote.vehicleBody.setEnabled(false);
+        }
         remote.character.isSeated = false;
         if (remote.character.group.parent !== this.scene) {
           this.scene.add(remote.character.group);
