@@ -458,14 +458,14 @@ export class RapierVehicle {
 
     // ---- Counter-steer assist (§6) + Ackermann geometry (§4C) -------------
     const speedAbs = Math.abs(vForward);
-    const speedFactor = THREE.MathUtils.lerp(1.0, 0.68, THREE.MathUtils.clamp(speedAbs / 38, 0, 1));
-    const maxSteer = Math.min(0.76, spec.maxSteer * 1.65) * speedFactor;
+    const speedFactor = THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp(speedAbs / 42, 0, 1));
+    const maxSteer = Math.min(0.84, spec.maxSteer * 1.85) * speedFactor;
     const counterSteer =
       this.groundedFraction > 0.1 && Math.abs(vLateral) > 2.2 && Math.abs(controls.steer) < 0.25
         ? THREE.MathUtils.clamp(-vLateral * 0.045 * Math.sign(vForward || 1), -0.22, 0.22)
         : 0;
     const targetSteer = THREE.MathUtils.clamp(controls.steer, -1, 1) * maxSteer + counterSteer;
-    const rateMult = Math.abs(controls.steer) < 0.05 ? 2.8 : 2.1;
+    const rateMult = Math.abs(controls.steer) < 0.05 ? 3.4 : 2.9;
     const maxDelta = spec.steerRate * rateMult * dt * (this.groundedFraction > 0.1 ? 1 : 0.45);
     this.steerAngle += THREE.MathUtils.clamp(targetSteer - this.steerAngle, -maxDelta, maxDelta);
 
@@ -526,8 +526,8 @@ export class RapierVehicle {
             true,
           );
         }
-        const minReverse = spec.mass * 4.5;
-        const revForce = Math.max(spec.reverseForce * 1.5, minReverse);
+        const minReverse = spec.mass * 7.5;
+        const revForce = Math.max(spec.reverseForce * 2.4, minReverse);
         engine = (-revForce * controls.brake) / driveWheels;
         this.isReversing = true;
         this.isDriving = true;
@@ -562,8 +562,10 @@ export class RapierVehicle {
     // which is exactly what a car in neutral on a hill does. Locking the wheels
     // is what parks it.
     const horiz = Math.hypot(vel.x, vel.z);
+    const onIncline = Math.abs(fwd.y) > 0.05;
     const lockBlend = THREE.MathUtils.clamp((LOCK_SPEED - horiz) / LOCK_SPEED, 0, 1);
-    const lockApplies = lockBlend > 0 && normalLoad > 0 && !this.isDriving && !this.isBraking;
+    const lockApplies =
+      lockBlend > 0 && normalLoad > 0 && !this.isDriving && !this.isBraking && !onIncline;
     const lockImpulse = lockApplies ? MU_STATIC * normalLoad * dt * lockBlend : 0;
     // Split between locking the wheels and pulling the chassis, so the two
     // together never spend more than the friction the tyres actually have.
@@ -651,7 +653,7 @@ export class RapierVehicle {
     // brings the car to a natural stop. When airborne (falling from height), only
     // gravity acts on the chassis — no artificial ground drag!
     if (this.groundedFraction > 0.1) {
-      if (!this.isDriving && !this.isBraking) {
+      if (!this.isDriving && !this.isBraking && !onIncline) {
         if (horiz > LOCK_SPEED) {
           const coastBrake = -vForward * spec.mass * 1.15 * dt;
           this.body.applyImpulse({ x: fwd.x * coastBrake, y: 0, z: fwd.z * coastBrake }, true);
@@ -671,8 +673,8 @@ export class RapierVehicle {
       }
 
       // Responsive yaw turn assist + drift yaw when steering on ground
-      if (Math.abs(controls.steer) > 0.08 && speedAbs > 1.8) {
-        const yawStrength = hardCornerDrift || this.isHandbraking ? 2.35 : 1.35;
+      if (Math.abs(controls.steer) > 0.08 && speedAbs > 1.5) {
+        const yawStrength = hardCornerDrift || this.isHandbraking ? 2.85 : 1.95;
         const yawTorque = controls.steer * Math.sign(vForward || 1) * spec.mass * yawStrength * dt;
         this.body.applyTorqueImpulse({ x: 0, y: yawTorque, z: 0 }, true);
       }
@@ -736,9 +738,6 @@ export class RapierVehicle {
         },
         true,
       );
-
-      // Arcade/sim-cade airborne gravity multiplier (§6) for punchy jumps
-      this.body.applyImpulse({ x: 0, y: -0.28 * 9.81 * spec.mass * dt, z: 0 }, true);
     }
 
     // ---- Let Rapier resolve suspension, tyres and contacts -----------------

@@ -68,6 +68,7 @@ export class MaleCharacter {
 
   private body: RAPIER.RigidBody | null = null;
   private controller: RAPIER.KinematicCharacterController | null = null;
+  private slapTimer = 0;
 
   // Smooth articulated human skeleton
   private rootVisual = new THREE.Group();
@@ -355,6 +356,10 @@ export class MaleCharacter {
     });
   }
 
+  public triggerSlap(): void {
+    this.slapTimer = 0.34;
+  }
+
   public teleport(x: number, y: number, z: number): void {
     if (this.body) {
       this.body.setTranslation({ x, y: y + 0.85, z }, true);
@@ -462,6 +467,9 @@ export class MaleCharacter {
 
   private updateHumanAnimation(dt: number, cameraYaw: number): void {
     this.idleTime += dt;
+    if (this.slapTimer > 0) {
+      this.slapTimer = Math.max(0, this.slapTimer - dt);
+    }
 
     let desiredHeadYaw = cameraYaw + Math.PI - this.yaw;
     while (desiredHeadYaw > Math.PI) desiredHeadYaw -= Math.PI * 2;
@@ -566,6 +574,16 @@ export class MaleCharacter {
       this.headGroup.rotation.y = this.headLookYaw;
       this.headGroup.rotation.x = this.headLookPitch;
       this.headGroup.rotation.z = 0;
+    }
+
+    // Overlay brisk right-arm slap swing when triggered
+    if (this.slapTimer > 0) {
+      const p = 1 - this.slapTimer / 0.34;
+      const swing = Math.sin(p * Math.PI);
+      this.rightShoulder.rotation.x = -1.75 * swing;
+      this.rightShoulder.rotation.z = -0.75 * swing + 0.35 * p;
+      this.rightElbow.rotation.x = -0.35 * swing;
+      this.torsoGroup.rotation.y += 0.45 * swing;
     }
   }
 

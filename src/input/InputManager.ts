@@ -15,6 +15,8 @@ export class InputManager {
   private giantToggleQueued = false;
   private weatherToggleQueued = false;
   private postQualityQueued = false;
+  private headlightToggleQueued = false;
+  private slapQueued = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private domElement: HTMLElement;
@@ -57,6 +59,12 @@ export class InputManager {
     }
     if (!e.repeat && e.code === 'KeyP') {
       this.postQualityQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyL') {
+      this.headlightToggleQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyQ') {
+      this.slapQueued = true;
     }
     this.keys.add(e.code);
   };
@@ -134,6 +142,10 @@ export class InputManager {
     this.weatherToggleQueued = false;
     const postQualityPressed = this.postQualityQueued;
     this.postQualityQueued = false;
+    const headlightTogglePressed = this.headlightToggleQueued;
+    this.headlightToggleQueued = false;
+    const slapPressed = this.slapQueued;
+    this.slapQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -150,6 +162,8 @@ export class InputManager {
       giantTogglePressed,
       weatherTogglePressed,
       postQualityPressed,
+      headlightTogglePressed,
+      slapPressed,
     };
   }
 

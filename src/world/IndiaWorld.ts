@@ -252,7 +252,7 @@ export class IndiaWorld {
     // instead of overlapping it. The old network layered three different
     // heights on top of each other, which is what produced the seams and
     // the shimmering along the joins.
-    const ROAD_Y = 0.02;
+    const ROAD_Y = 0.045;
     const TILE = 16; // metres of road covered by one texture tile
 
     const addRoad = (cx: number, cz: number, width: number, length: number, rotY: number) => {
@@ -260,8 +260,8 @@ export class IndiaWorld {
         repeatX: 1,
         repeatY: Math.max(1, length / TILE),
         roughness: 1,
-        envMapIntensity: 1.0,
-        normalScale: 1.2,
+        envMapIntensity: 0.45,
+        normalScale: 1.1,
         wet: 'road',
       });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, length), mat);
@@ -272,14 +272,17 @@ export class IndiaWorld {
       this.group.add(mesh);
     };
 
-    // Main east-west avenue, full width.
-    addRoad(0, 14, 14, WORLD_HALF_SIZE * 2 - 10, Math.PI / 2);
-    // North-south avenue, starting at the avenue's north kerb so the two do
-    // not overlap.
-    addRoad(0, 69.5, 14, 97, 0);
+    // Main east-west avenue, split at x = 0 junction so zero planes overlap.
+    addRoad(-63.5, 14, 14, 113, Math.PI / 2);
+    addRoad(63.5, 14, 14, 113, Math.PI / 2);
+    // North-south avenue, split cleanly between z=14 and z=96 junctions.
+    addRoad(0, 55.25, 14, 68.5, 0);
+    addRoad(0, 114.5, 14, 24, 0);
     // Perimeter roads, spanning between the connector roads.
-    addRoad(0, -104, 13, 177, Math.PI / 2);
-    addRoad(0, 96, 13, 177, Math.PI / 2);
+    addRoad(-41, -104, 13, 68.5, Math.PI / 2);
+    addRoad(41, -104, 13, 68.5, Math.PI / 2);
+    addRoad(-41, 96, 13, 68.5, Math.PI / 2);
+    addRoad(41, 96, 13, 68.5, Math.PI / 2);
     // Connectors, split either side of every crossing.
     for (const cx of [-82, 82]) {
       addRoad(cx, -45.25, 13, 104.5, 0);
@@ -288,16 +291,21 @@ export class IndiaWorld {
       addRoad(cx, 109.75, 13, 14.5, 0);
     }
 
-    // Junction pads with zebra crossings, lifted a hair so they always win.
+    // Junction pads with zebra crossings, lifted slightly so they never Z-fight.
     const junctionMat = surfaceMaterial(this.junctionMaps, {
       repeatX: 1,
       repeatY: 1,
       roughness: 1,
-      envMapIntensity: 1.0,
-      normalScale: 1.1,
+      envMapIntensity: 0.45,
+      normalScale: 1.0,
       wet: 'road',
     });
+    junctionMat.polygonOffset = true;
+    junctionMat.polygonOffsetFactor = -2;
     const junctions: Array<[number, number, number, number]> = [
+      [0, 14, 14.2, 14.2],
+      [0, 96, 14.2, 13.2],
+      [0, -104, 14.2, 13.2],
       [-82, 14, 13.2, 14.2],
       [82, 14, 13.2, 14.2],
       [-82, 96, 13.2, 13.2],
@@ -308,10 +316,31 @@ export class IndiaWorld {
     for (const [jx, jz, jw, jd] of junctions) {
       const pad = new THREE.Mesh(new THREE.PlaneGeometry(jw, jd), junctionMat);
       pad.rotation.x = -Math.PI / 2;
-      pad.position.set(jx, ROAD_Y + 0.004, jz);
+      pad.position.set(jx, ROAD_Y + 0.014, jz);
       pad.receiveShadow = true;
       this.group.add(pad);
     }
+
+    // Glowing Cat-Eye Road Reflectors along the main avenues
+    const studGeo = new THREE.BoxGeometry(0.16, 0.035, 0.16);
+    const studMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const studPositions: Array<[number, number]> = [];
+    for (let x = -74; x <= 74; x += 8) {
+      if (Math.abs(x) < 9) continue;
+      studPositions.push([x, 14]);
+    }
+    for (let z = 24; z <= 86; z += 8) {
+      if (Math.abs(z - 52) < 6) continue;
+      studPositions.push([0, z]);
+    }
+    const studs = new THREE.InstancedMesh(studGeo, studMat, studPositions.length);
+    const sDummy = new THREE.Object3D();
+    studPositions.forEach(([sx, sz], idx) => {
+      sDummy.position.set(sx, ROAD_Y + 0.018, sz);
+      sDummy.updateMatrix();
+      studs.setMatrixAt(idx, sDummy.matrix);
+    });
+    this.group.add(studs);
   }
 
   private build3DRoadDetailsAndRoundabout(): void {
@@ -360,7 +389,7 @@ export class IndiaWorld {
     ];
     for (const [zx, zz, rotY] of zebraCenters) {
       const zGroup = new THREE.Group();
-      zGroup.position.set(zx, 0.025, zz);
+      zGroup.position.set(zx, 0.068, zz);
       zGroup.rotation.y = rotY;
       for (let s = -4; s <= 4; s++) {
         const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.02, 2.8), zebraMat);
@@ -460,30 +489,46 @@ export class IndiaWorld {
 
     // 6. Real 3D Instanced Grass Tufts (1 draw call for lightweight 3D depth!)
     const tuftGeo = new THREE.ConeGeometry(0.14, 0.34, 4);
-    tuftGeo.translate(0, 0.17, 0);
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x4b7432, roughness: 0.9 });
-    const tuftCount = 850;
+    tuftGeo.translate(0, 0.2, 0);
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
+    const tuftCount = 2400;
     const grassInstances = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
     const dummy = new THREE.Object3D();
+    const gColor = new THREE.Color();
+    const grassPalette = [0x3b7a34, 0x4b8f3c, 0x5aa346, 0x3f6e2d];
     let placed = 0;
     let attempts = 0;
-    while (placed < tuftCount && attempts < 3000) {
+    while (placed < tuftCount && attempts < 7500) {
       attempts++;
-      const gx = (Math.random() - 0.5) * 200;
-      const gz = (Math.random() - 0.5) * 200;
-      if (Math.abs(gz - 14) < 9 || Math.abs(gx) < 9 || Math.abs(gx - 82) < 8 || Math.abs(gx + 82) < 8) {
+      const gx = (Math.random() - 0.5) * 204;
+      const gz = (Math.random() - 0.5) * 204;
+      if (
+        Math.abs(gz - 14) < 10.5 ||
+        Math.abs(gx) < 10.5 ||
+        Math.abs(gx - 82) < 10 ||
+        Math.abs(gx + 82) < 10 ||
+        Math.abs(gz + 104) < 10 ||
+        Math.abs(gz - 96) < 10
+      ) {
         continue;
       }
-      if (gz < -16 && Math.abs(gx) < 28) continue;
+      if (gz < -14 && Math.abs(gx) < 32) continue;
+      if (gx >= -22 && gx <= 44 && gz >= 92 && gz <= 136) continue; // India Gate & Parking
+      if (gx <= -86 && Math.abs(gz) < 76) continue; // Flyover
+      if (gx <= -40 && gx >= -72 && gz >= 52 && gz <= 80) continue; // Raj Mandir
+      if (gx >= 40 && gx <= 72 && gz >= 52 && gz <= 80) continue; // Fuel Station
       dummy.position.set(gx, 0, gz);
-      dummy.rotation.y = Math.random() * Math.PI * 2;
-      const s = 0.7 + Math.random() * 0.85;
-      dummy.scale.set(s, s, s);
+      dummy.rotation.set((Math.random() - 0.5) * 0.16, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.16);
+      const s = 0.75 + Math.random() * 0.95;
+      dummy.scale.set(s, s * (0.85 + Math.random() * 0.45), s);
       dummy.updateMatrix();
       grassInstances.setMatrixAt(placed, dummy.matrix);
+      gColor.setHex(grassPalette[placed % grassPalette.length]);
+      grassInstances.setColorAt(placed, gColor);
       placed++;
     }
     grassInstances.count = placed;
+    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
     grassInstances.instanceMatrix.needsUpdate = true;
     this.group.add(grassInstances);
 
@@ -1205,9 +1250,10 @@ export class IndiaWorld {
   }
 
   private buildTreesAndLamps(): void {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.92 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2c6b34, roughness: 0.85 });
-    const leafHiMat = new THREE.MeshStandardMaterial({ color: 0x3f8441, roughness: 0.82 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x543723, roughness: 0.94 });
+    const leafDeepMat = new THREE.MeshStandardMaterial({ color: 0x1e5628, roughness: 0.88 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2c6b34, roughness: 0.84 });
+    const leafHiMat = new THREE.MeshStandardMaterial({ color: 0x479445, roughness: 0.8 });
     const planterMat = new THREE.MeshStandardMaterial({ color: 0x9c8c79, roughness: 0.88 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x434a54, metalness: 0.65, roughness: 0.35 });
 
@@ -1225,26 +1271,55 @@ export class IndiaWorld {
       planter.receiveShadow = true;
       this.group.add(planter);
 
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 3.4, 10), trunkMat);
-      trunk.position.set(x, 1.7, z);
+      // Flared root collar + main trunk + angled limbs
+      const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.66, 0.7, 10), trunkMat);
+      rootFlare.position.set(x, 0.35, z);
+      this.group.add(rootFlare);
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 3.6, 10), trunkMat);
+      trunk.position.set(x, 1.8, z);
       trunk.castShadow = true;
       this.group.add(trunk);
 
-      const crownMain = new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 8), leafMat);
-      crownMain.position.set(x, 4.3, z);
-      crownMain.scale.set(1.15, 0.85, 1.15);
+      const branchL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 1.7, 8), trunkMat);
+      branchL.position.set(x - 0.52, 3.35, z + 0.25);
+      branchL.rotation.z = 0.58;
+      branchL.rotation.x = 0.22;
+      this.group.add(branchL);
+
+      const branchR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 1.6, 8), trunkMat);
+      branchR.position.set(x + 0.55, 3.45, z - 0.25);
+      branchR.rotation.z = -0.54;
+      branchR.rotation.x = -0.2;
+      this.group.add(branchR);
+
+      // 5-cluster layered organic canopy (shaded base + mid + sunlit tips)
+      const crownBase = new THREE.Mesh(new THREE.DodecahedronGeometry(2.05, 1), leafDeepMat);
+      crownBase.position.set(x, 4.05, z);
+      crownBase.scale.set(1.22, 0.72, 1.22);
+      crownBase.castShadow = true;
+      this.group.add(crownBase);
+
+      const crownMain = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), leafMat);
+      crownMain.position.set(x + 0.4, 4.75, z + 0.25);
+      crownMain.scale.set(1.12, 0.85, 1.12);
       crownMain.castShadow = true;
       this.group.add(crownMain);
 
-      const crownTop = new THREE.Mesh(new THREE.SphereGeometry(1.5, 10, 8), leafHiMat);
-      crownTop.position.set(x + 0.35, 5.4, z - 0.25);
+      const crownTop = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafHiMat);
+      crownTop.position.set(x + 0.15, 5.65, z - 0.15);
       crownTop.castShadow = true;
       this.group.add(crownTop);
 
-      const crownSide = new THREE.Mesh(new THREE.SphereGeometry(1.35, 10, 8), leafMat);
-      crownSide.position.set(x - 0.85, 3.9, z + 0.55);
-      crownSide.castShadow = true;
-      this.group.add(crownSide);
+      const crownSideL = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafMat);
+      crownSideL.position.set(x - 1.05, 4.15, z + 0.55);
+      crownSideL.castShadow = true;
+      this.group.add(crownSideL);
+
+      const crownSideR = new THREE.Mesh(new THREE.DodecahedronGeometry(1.25, 1), leafHiMat);
+      crownSideR.position.set(x + 1.05, 4.35, z - 0.55);
+      crownSideR.castShadow = true;
+      this.group.add(crownSideR);
 
       this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
     }

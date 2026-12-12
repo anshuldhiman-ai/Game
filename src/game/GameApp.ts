@@ -14,6 +14,7 @@ import { CityLandmarks } from '../world/CityLandmarks';
 import { CloudLayer } from '../world/CloudLayer';
 import { IndiaWorld } from '../world/IndiaWorld';
 import { MonsoonWeather } from '../world/MonsoonWeather';
+import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { PostFX } from './PostFX';
@@ -43,8 +44,9 @@ export class GameApp {
   private envSky!: Sky;
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private clouds!: CloudLayer;
+  private skyAtmosphere!: SkyAtmosphere;
   private sunDirection = new THREE.Vector3();
-  private sunMesh!: THREE.Mesh;
+  private headlightsOn = false;
   private headlightL!: THREE.SpotLight;
   private headlightR!: THREE.SpotLight;
   private headConeL!: THREE.Mesh;
@@ -137,7 +139,7 @@ export class GameApp {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0038);
 
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 450);
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 950);
     this.setupSkyAndLighting();
 
     // Built after the sky so the first frame already has the full chain.
@@ -207,13 +209,8 @@ export class GameApp {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Visible 3D Sun disc in the sky matching sunDirection
-    this.sunMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(11, 20, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
-    );
-    this.sunMesh.position.copy(this.sunDirection).multiplyScalar(230);
-    this.scene.add(this.sunMesh);
+    // Realistic Sun corona, cratered Moon & drifting 3D clouds
+    this.skyAtmosphere = new SkyAtmosphere(this.scene);
 
     // Dual Real Vehicle Headlights + Volumetric Light Cones
     this.headlightL = new THREE.SpotLight(0xfff5d6, 0, 65, Math.PI / 5, 0.45, 1.15);
@@ -366,7 +363,22 @@ export class GameApp {
     }
     if (sampled.timeTogglePressed) {
       this.timeOfDayIndex = (this.timeOfDayIndex + 1) % 4;
+      this.headlightsOn = this.timeOfDayIndex >= 2;
       this.applyTimeOfDay();
+    }
+    if (sampled.headlightTogglePressed && this.mode === 'driving') {
+      this.headlightsOn = !this.headlightsOn;
+      this.sound.unlock();
+    }
+    if (sampled.slapPressed && this.mode === 'foot' && this.player.transitionMode === 'none') {
+      this.sound.unlock();
+      this.player.triggerSlap();
+      const fwd = new THREE.Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
+      if (this.crowd.slapNearest(this.player.group.position, fwd)) {
+        this.sound.playSlap();
+        this.gta.triggerBloodFlash('SLAP! KNOCKOUT');
+        this.gta.reportCrash(0.45);
+      }
     }
     if (sampled.giantTogglePressed) {
       this.giantTimer = this.giantTimer > 0 ? 0 : 25;
@@ -492,6 +504,7 @@ export class GameApp {
     this.landmarks.update(frameDt);
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    this.skyAtmosphere.update(frameDt);
     this.monsoon.update(frameDt, activeFocusPos);
     this.wet.update(frameDt);
     this.clouds.update(frameDt);
@@ -1042,12 +1055,10 @@ export class GameApp {
       skyUniforms['turbidity'].value = 3.6;
       skyUniforms['rayleigh'].value = 2.4;
       this.sunLight.color.setHex(0xfff2d6);
-      this.sunLight.intensity = 2.35;
-      this.hemiLight.intensity = 0.65;
+      this.sunLight.intensity = 1.65;
+      this.hemiLight.intensity = 0.52;
       this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.003);
-      this.renderer.toneMappingExposure = 0.82;
-      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xfff5cc);
-      this.sunMesh.visible = true;
+      this.renderer.toneMappingExposure = 0.76;
     } else if (this.timeOfDayIndex === 1) {
       // Noon South (+Z): crisp overhead South-side shadows pointing North
       const phi = THREE.MathUtils.degToRad(90 - 56);
@@ -1056,12 +1067,10 @@ export class GameApp {
       skyUniforms['turbidity'].value = 3.0;
       skyUniforms['rayleigh'].value = 2.6;
       this.sunLight.color.setHex(0xffffff);
-      this.sunLight.intensity = 2.55;
-      this.hemiLight.intensity = 0.72;
+      this.sunLight.intensity = 1.75;
+      this.hemiLight.intensity = 0.55;
       this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0028);
-      this.renderer.toneMappingExposure = 0.86;
-      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
-      this.sunMesh.visible = true;
+      this.renderer.toneMappingExposure = 0.78;
     } else if (this.timeOfDayIndex === 2) {
       // Golden Sunset West (-X): long shadows pointing East
       const phi = THREE.MathUtils.degToRad(90 - 10);
@@ -1074,8 +1083,6 @@ export class GameApp {
       this.hemiLight.intensity = 0.45;
       this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0044);
       this.renderer.toneMappingExposure = 0.92;
-      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xff8c3a);
-      this.sunMesh.visible = true;
     } else {
       // Night North (-Z): cool moonlight shadows pointing South
       const phi = THREE.MathUtils.degToRad(90 - 24);
@@ -1086,10 +1093,8 @@ export class GameApp {
       this.hemiLight.intensity = 0.24;
       this.scene.fog = new THREE.FogExp2(0x0b1322, 0.006);
       this.renderer.toneMappingExposure = 0.8;
-      (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xdbeafe);
-      this.sunMesh.visible = true;
     }
-    this.sunMesh.position.copy(this.sunDirection).multiplyScalar(230);
+    this.skyAtmosphere?.updateTimeOfDay(this.timeOfDayIndex, this.sunDirection);
 
     // The probe has to follow the sun, or night keeps reflecting midday.
     this.refreshEnvironment();
@@ -1103,13 +1108,13 @@ export class GameApp {
 
     // Bright things should bloom hard at night and barely at noon, or the
     // midday sky washes the whole frame out. Morning, noon, sunset, night.
-    const glowByTimeOfDay = [0.22, 0.1, 0.7, 1.0];
+    const glowByTimeOfDay = [0.06, 0.03, 0.38, 0.78];
     this.postfx.setGlowFactor(glowByTimeOfDay[this.timeOfDayIndex]);
   }
 
   private updateHeadlight(): void {
     const av = this.activeVehicle;
-    if (this.mode !== 'driving' || !av) {
+    if (this.mode !== 'driving' || !av || !this.headlightsOn) {
       this.headlightL.intensity = 0;
       this.headlightR.intensity = 0;
       this.headConeL.visible = false;
@@ -1125,8 +1130,8 @@ export class GameApp {
     const height = av.definition.id === 'bus' ? 1.05 : half[1] * 0.68;
 
     const isLowLight = this.timeOfDayIndex >= 2;
-    const spotPower = isLowLight ? 190 : 48;
-    const coneOpacity = isLowLight ? 0.2 : 0.06;
+    const spotPower = isLowLight ? 210 : 95;
+    const coneOpacity = isLowLight ? 0.22 : 0.1;
     (this.headConeL.material as THREE.MeshBasicMaterial).opacity = coneOpacity;
 
     for (const [spot, cone, side] of [

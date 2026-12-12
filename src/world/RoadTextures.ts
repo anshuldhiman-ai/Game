@@ -172,63 +172,16 @@ export function makeAsphaltMaps(): SurfaceMaps {
   ctx.fillRect(0, 0, 24, S);
   ctx.fillRect(S - 24, 0, 24, S);
 
-  // Deep asphalt base.
-  ctx.fillStyle = '#23262b';
+  // Deep uniform asphalt base.
+  ctx.fillStyle = '#26292f';
   ctx.fillRect(24, 0, S - 48, S);
 
-  // Broad tonal variation, so the road is not a flat grey.
-  for (let i = 0; i < 40; i++) {
-    const x = 24 + Math.random() * (S - 48);
-    const y = Math.random() * S;
-    const r = 30 + Math.random() * 90;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const light = Math.random() > 0.5;
-    g.addColorStop(0, light ? 'rgba(58,62,70,0.18)' : 'rgba(10,12,15,0.22)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-
-  // Aggregate speckle.
-  for (let i = 0; i < 22000; i++) {
-    const v = 26 + Math.floor(Math.random() * 58);
-    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+  // Fine aggregate speckle for crisp tarmac texture without blotchy patches.
+  for (let i = 0; i < 24000; i++) {
+    const v = 30 + Math.floor(Math.random() * 34);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
     const sz = Math.random() > 0.85 ? 2 : 1;
     ctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, sz, sz);
-  }
-
-  // Longitudinal tyre-polished wheel tracks in each lane.
-  for (const cx of [S * 0.3, S * 0.7]) {
-    const g = ctx.createLinearGradient(cx - 55, 0, cx + 55, 0);
-    g.addColorStop(0, 'rgba(8,10,12,0)');
-    g.addColorStop(0.5, 'rgba(8,10,12,0.34)');
-    g.addColorStop(1, 'rgba(8,10,12,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(cx - 55, 0, 110, S);
-  }
-
-  // Tar repair patches.
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = 'rgba(14,16,20,0.6)';
-    const px = 50 + Math.random() * (S - 130);
-    const py = Math.random() * (S - 70);
-    ctx.fillRect(px, py, 26 + Math.random() * 60, 16 + Math.random() * 46);
-  }
-
-  // Hairline cracks.
-  ctx.strokeStyle = 'rgba(12,13,16,0.5)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 14; i++) {
-    let x = 40 + Math.random() * (S - 80);
-    let y = Math.random() * S;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let k = 0; k < 8; k++) {
-      x += (Math.random() - 0.5) * 22;
-      y += 8 + Math.random() * 12;
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
   }
 
   // Centre line: Indian highways use dashed amber. One tile covers 16 m of
@@ -250,31 +203,11 @@ export function makeAsphaltMaps(): SurfaceMaps {
   }
   ctx.globalAlpha = 1;
 
-  // --- roughness ------------------------------------------------------------
+  // --- roughness (uniform matte tarmac, no fake shining patches) ----------
   const rough = canvas(S);
   const rctx = rough.ctx;
-  rctx.fillStyle = '#d4d4d4'; // rough dry asphalt
+  rctx.fillStyle = '#e2e2e2';
   rctx.fillRect(0, 0, S, S);
-  // Wheel tracks are polished smoother by traffic.
-  for (const cx of [S * 0.3, S * 0.7]) {
-    const g = rctx.createLinearGradient(cx - 55, 0, cx + 55, 0);
-    g.addColorStop(0, 'rgba(120,120,120,0)');
-    g.addColorStop(0.5, 'rgba(120,120,120,0.55)');
-    g.addColorStop(1, 'rgba(120,120,120,0)');
-    rctx.fillStyle = g;
-    rctx.fillRect(cx - 55, 0, 110, S);
-  }
-  // Wet patches: dark = smooth = glossy reflections.
-  for (let i = 0; i < 5; i++) {
-    const x = 40 + Math.random() * (S - 80);
-    const y = Math.random() * S;
-    const r = 26 + Math.random() * 60;
-    const g = rctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, 'rgba(20,20,20,0.85)');
-    g.addColorStop(1, 'rgba(20,20,20,0)');
-    rctx.fillStyle = g;
-    rctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
   void heights;
 
   return {

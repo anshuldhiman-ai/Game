@@ -31,10 +31,16 @@ export interface InPlaceWheel {
   object: THREE.Object3D;
   /** The node's authored local rotation, restored before each spin. */
   rest: THREE.Quaternion;
+  /** The node's authored local position, offset along `up` by suspension travel. */
+  restPos: THREE.Vector3;
+  /** Nominal suspension rest length from the vehicle spec. */
+  restLen: number;
   /** Car's right axis, expressed in the wheel's parent space. */
   axle: THREE.Vector3;
-  /** Car's up axis, expressed in the wheel's parent space. */
+  /** Car's up axis, expressed in the wheel's own local space (for steering). */
   up: THREE.Vector3;
+  /** Car's up axis, expressed in the wheel's parent space (for suspension travel). */
+  parentUp: THREE.Vector3;
 }
 
 export interface VehicleVisual {
@@ -168,7 +174,7 @@ function loadSupercarModel(): Promise<THREE.Group | null> {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.35;
+            if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.85;
           }
         });
         return root;
@@ -988,7 +994,7 @@ function buildAuto(spec: VehicleSpec): VehicleVisual {
 // ---------------------------------------------------------------------------
 // City bus
 // ---------------------------------------------------------------------------
-function buildBus(spec: VehicleSpec): VehicleVisual {
+export function buildBus(spec: VehicleSpec): VehicleVisual {
   const root = new THREE.Group();
   const paint = makePaint(0x1d4ed8, 0.28, 0.3);
   const white = makePaint(0xeef2f6, 0.3, 0.2);
@@ -1308,17 +1314,25 @@ function buildSupercar(spec: VehicleSpec): VehicleVisual {
     root.getWorldQuaternion(rootWorldQ);
 
     const order = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
-    for (const name of order) {
-      const obj = model.getObjectByName(name);
-      if (!obj) continue;
+    for (let idx = 0; idx < order.length; idx++) {
+      const obj = model.getObjectByName(order[idx]);
+      if (!obj || !obj.parent) continue;
       const objWorldQ = new THREE.Quaternion();
       obj.getWorldQuaternion(objWorldQ);
       const rootToObj = objWorldQ.invert().multiply(rootWorldQ);
+
+      const parentWorldQ = new THREE.Quaternion();
+      obj.parent.getWorldQuaternion(parentWorldQ);
+      const rootToParent = parentWorldQ.invert().multiply(rootWorldQ);
+
       visual.inPlaceWheels!.push({
         object: obj,
         rest: obj.quaternion.clone(),
+        restPos: obj.position.clone(),
+        restLen: spec.wheels[idx]?.suspensionRest ?? 0.24,
         axle: new THREE.Vector3(1, 0, 0).applyQuaternion(rootToObj).normalize(),
         up: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToObj).normalize(),
+        parentUp: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToParent).normalize(),
       });
     }
   });
@@ -1330,7 +1344,7 @@ function buildGlbVehicle(
   spec: VehicleSpec,
   url: string,
   targetLength: number,
-  wheelOrder: [string, string, string, string],
+  wheelOrder: string[],
   seatPos: [number, number, number],
   rotateY = Math.PI,
   placeholderColor = 0xcc1111,
@@ -1416,17 +1430,25 @@ function buildGlbVehicle(
     const rootWorldQ = new THREE.Quaternion();
     root.getWorldQuaternion(rootWorldQ);
 
-    for (const name of wheelOrder) {
-      const obj = model.getObjectByName(name);
-      if (!obj) continue;
+    for (let idx = 0; idx < wheelOrder.length; idx++) {
+      const obj = model.getObjectByName(wheelOrder[idx]);
+      if (!obj || !obj.parent) continue;
       const objWorldQ = new THREE.Quaternion();
       obj.getWorldQuaternion(objWorldQ);
       const rootToObj = objWorldQ.invert().multiply(rootWorldQ);
+
+      const parentWorldQ = new THREE.Quaternion();
+      obj.parent.getWorldQuaternion(parentWorldQ);
+      const rootToParent = parentWorldQ.invert().multiply(rootWorldQ);
+
       visual.inPlaceWheels!.push({
         object: obj,
         rest: obj.quaternion.clone(),
+        restPos: obj.position.clone(),
+        restLen: spec.wheels[idx]?.suspensionRest ?? 0.24,
         axle: new THREE.Vector3(1, 0, 0).applyQuaternion(rootToObj).normalize(),
         up: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToObj).normalize(),
+        parentUp: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToParent).normalize(),
       });
     }
   });
@@ -1472,7 +1494,15 @@ export function buildVehicleVisual(
       visual = buildAuto(spec);
       break;
     case 'bus':
-      visual = buildBus(spec);
+      visual = buildGlbVehicle(
+        spec,
+        '/models/volvo_style_coach_v2.glb',
+        11.8,
+        ['Steer_FL', 'Steer_FR', 'Wheel_DL', 'Wheel_TL', 'Wheel_DR', 'Wheel_TR'],
+        [0.72, 1.32, 4.45],
+        0,
+        0xdc2626,
+      );
       break;
     case 'minitruck':
       visual = buildGlbVehicle(

@@ -535,14 +535,14 @@ export const VEHICLE_MATERIALS = {
     }),
 };
 
-/** Standard car paint. Slight clearcoat so it catches the sky. */
-export function makePaint(color: number, roughness = 0.22, metalness = 0.35): THREE.MeshPhysicalMaterial {
+/** Forza-grade automotive clearcoat paint so cars pop in sunlight & night lights. */
+export function makePaint(color: number, roughness = 0.14, metalness = 0.48): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color,
     roughness,
     metalness,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 1.2,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.85,
   });
 }

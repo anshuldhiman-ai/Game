@@ -182,7 +182,7 @@ export class SoundManager {
       const presence = 0.32 + 0.68 * Math.min(1, rpmNorm);
       const level = 0.42 * presence * (0.45 + 0.55 * load) * (boosting ? 1.15 : 1);
       this.engineBus.gain.setTargetAtTime(level, now, 0.08);
-      const cutoff = 900 + 2600 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
+      const cutoff = 420 + 1450 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
       this.engineTone.frequency.setTargetAtTime(cutoff, now, 0.07);
     }
 
@@ -407,6 +407,40 @@ export class SoundManager {
     this.playSynthHorn(ctx, vehicle);
   }
 
+  public playSlap(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 2100;
+      filter.Q.value = 1.6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.32, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(ctx.destination);
+      src.start();
+      src.stop(ctx.currentTime + 0.12);
+    }
+
+    const pop = ctx.createOscillator();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(220, ctx.currentTime);
+    pop.frequency.exponentialRampToValueAtTime(75, ctx.currentTime + 0.08);
+    const pGain = ctx.createGain();
+    pGain.gain.setValueAtTime(0.24, ctx.currentTime);
+    pGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+    pop.connect(pGain);
+    pGain.connect(ctx.destination);
+    pop.start();
+    pop.stop(ctx.currentTime + 0.1);
+  }
+
   public playCrash(intensity: number, material: CrashMaterial = 'stone'): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -491,30 +525,33 @@ export class SoundManager {
     if (!this.osc1 || !this.osc2 || !this.osc3 || !this.engineGain || !this.engineFilter) {
       this.engineFilter = ctx.createBiquadFilter();
       this.engineFilter.type = 'lowpass';
-      this.engineFilter.Q.value = 2.4;
-      this.engineFilter.frequency.value = 240;
+      this.engineFilter.Q.value = 0.85;
+      this.engineFilter.frequency.value = 160;
 
       this.engineGain = ctx.createGain();
       this.engineGain.gain.value = 0;
 
+      // Sub-bass cylinder thump
       this.osc1 = ctx.createOscillator();
-      this.osc1.type = 'triangle';
+      this.osc1.type = 'sine';
       const g1 = ctx.createGain();
-      g1.gain.value = 0.65;
+      g1.gain.value = 0.72;
       this.osc1.connect(g1);
       g1.connect(this.engineFilter);
 
+      // Warm fundamental body
       this.osc2 = ctx.createOscillator();
-      this.osc2.type = 'sawtooth';
+      this.osc2.type = 'triangle';
       const g2 = ctx.createGain();
-      g2.gain.value = 0.25;
+      g2.gain.value = 0.48;
       this.osc2.connect(g2);
       g2.connect(this.engineFilter);
 
+      // Subtle filtered intake/exhaust harmonic
       this.osc3 = ctx.createOscillator();
       this.osc3.type = 'sawtooth';
       const g3 = ctx.createGain();
-      g3.gain.value = 0.14;
+      g3.gain.value = 0.11;
       this.osc3.connect(g3);
       g3.connect(this.engineFilter);
 
@@ -531,8 +568,8 @@ export class SoundManager {
         this.rumbleSource.loop = true;
         const rumbleFilter = ctx.createBiquadFilter();
         rumbleFilter.type = 'bandpass';
-        rumbleFilter.frequency.value = 140;
-        rumbleFilter.Q.value = 1.2;
+        rumbleFilter.frequency.value = 88;
+        rumbleFilter.Q.value = 1.1;
         this.rumbleGain = ctx.createGain();
         this.rumbleGain.gain.value = 0;
         this.rumbleSource.connect(rumbleFilter);
@@ -542,17 +579,17 @@ export class SoundManager {
       }
     }
 
-    // Firing frequency for the vehicle class, which is what the ear identifies.
-    const cylinders = profile === 'car' ? 8 : profile === 'bus' ? 6 : 1;
-    const baseHz = (rpm / 60) * (cylinders / 2) * (boosting ? 1.06 : 1);
+    // Warm 4-stroke firing frequency (deep V6/V8 purr without harsh high buzz)
+    const cylinders = profile === 'car' ? 6 : profile === 'bus' ? 6 : 2;
+    const baseHz = Math.max(24, (rpm / 60) * (cylinders / 2) * 0.55 * (boosting ? 1.08 : 1));
 
-    this.osc1.frequency.setTargetAtTime(baseHz, now, 0.05);
-    this.osc2.frequency.setTargetAtTime(baseHz * 2.0, now, 0.05);
-    this.osc3.frequency.setTargetAtTime(baseHz * 3.01, now, 0.05);
-    this.engineFilter?.frequency.setTargetAtTime(300 + rpmNorm * 1800, now, 0.06);
-    this.engineGain.gain.setTargetAtTime(0.05 + rpmNorm * 0.05 + throttle * 0.02, now, 0.07);
+    this.osc1.frequency.setTargetAtTime(baseHz * 0.5, now, 0.05);
+    this.osc2.frequency.setTargetAtTime(baseHz, now, 0.05);
+    this.osc3.frequency.setTargetAtTime(baseHz * 1.5, now, 0.05);
+    this.engineFilter?.frequency.setTargetAtTime(140 + rpmNorm * 340 + throttle * 110, now, 0.06);
+    this.engineGain.gain.setTargetAtTime(0.06 + rpmNorm * 0.065 + throttle * 0.035, now, 0.07);
     this.rumbleGain?.gain.setTargetAtTime(
-      Math.min(0.09, 0.012 + Math.abs(speedMps) * 0.0016 + (boosting ? 0.03 : 0)),
+      Math.min(0.14, 0.025 + throttle * 0.045 + Math.abs(speedMps) * 0.002 + (boosting ? 0.035 : 0)),
       now,
       0.08,
     );

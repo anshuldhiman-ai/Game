@@ -41,6 +41,7 @@ export class CityLandmarks {
     this.buildIndiaGateParking(physics);
     this.buildHighwayFlyover(physics);
     this.buildMarineDriveWaterfront(physics);
+    this.buildAirportSpeedTrack(physics);
   }
 
   /**
@@ -778,29 +779,30 @@ export class CityLandmarks {
     topDome.position.set(0, crownY - 0.2, gz);
     gate.add(topDome);
 
-    // Amar Jawan Jyoti Memorial Plinth (offset slightly south-east so central road stays clear)
+    // Amar Jawan Jyoti Memorial Plinth (placed on side terrace so central road stays clear)
     const jyotiZ = gz - 11.5;
-    const jyotiBase = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.9, 3.2), redStoneMat);
-    jyotiBase.position.set(0, 0.45, jyotiZ);
+    const jyotiX = -11.5;
+    const jyotiBase = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.9, 3.0), redStoneMat);
+    jyotiBase.position.set(jyotiX, 0.45, jyotiZ);
     jyotiBase.castShadow = true;
     gate.add(jyotiBase);
-    physics.addStaticBox(0, 0.45, jyotiZ, 3.2, 0.9, 3.2);
+    physics.addStaticBox(jyotiX, 0.45, jyotiZ, 3.0, 0.9, 3.0);
 
     const flame = new THREE.Mesh(
       new THREE.ConeGeometry(0.28, 0.75, 10),
       new THREE.MeshBasicMaterial({ color: 0xffaa22 }),
     );
-    flame.position.set(0, 1.3, jyotiZ);
+    flame.position.set(jyotiX, 1.3, jyotiZ);
     gate.add(flame);
 
     this.group.add(gate);
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Elevated Highway Flyover (x = -86, drivable ramps + high deck)
+  // 5. Elevated Highway Flyover (x = -96, clear of West Perimeter Road at x = -82)
   // ---------------------------------------------------------------------------
   private buildHighwayFlyover(physics: PhysicsWorld): void {
-    const fx = -86;
+    const fx = -96;
     const deckY = 5.4;
     const deckW = 9.2;
     const deckLen = 84; // z = -42 .. +42
@@ -964,5 +966,126 @@ export class CityLandmarks {
     lot.add(board);
 
     this.group.add(lot);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 8. 2 km Airport Runway / Top-Speed Test Track (x = 135, z = 0..2000)
+  // ---------------------------------------------------------------------------
+  private buildAirportSpeedTrack(_physics: PhysicsWorld): void {
+    const rx = 135;
+    const rw = 22;
+    const len = 2020;
+    const track = new THREE.Group();
+
+    const tarmacMat = new THREE.MeshStandardMaterial({ color: 0x242830, roughness: 0.9, metalness: 0.02 });
+    const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92 });
+    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+    const amberLightMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const redLightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+    // Connector road from East Perimeter Road (x = 82, z = 14) onto the Runway
+    const conn = new THREE.Mesh(new THREE.PlaneGeometry(42, 14), tarmacMat);
+    conn.rotation.x = -Math.PI / 2;
+    conn.position.set(105, 0.042, 14);
+    conn.receiveShadow = true;
+    track.add(conn);
+
+    // Main 2 km Runway surface + shoulders
+    const shoulder = new THREE.Mesh(new THREE.PlaneGeometry(rw + 10, len + 20), shoulderMat);
+    shoulder.rotation.x = -Math.PI / 2;
+    shoulder.position.set(rx, 0.036, 1000);
+    shoulder.receiveShadow = true;
+    track.add(shoulder);
+
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(rw, len), tarmacMat);
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(rx, 0.048, 1000);
+    runway.receiveShadow = true;
+    track.add(runway);
+
+    // Edge lines
+    for (const side of [-1, 1]) {
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.45, len - 10), whiteMat);
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(rx + side * (rw / 2 - 0.8), 0.056, 1000);
+      track.add(edge);
+    }
+
+    // Piano-key threshold markings at start (z = 12) and end (z = 1988)
+    for (const tz of [12, 1988]) {
+      for (let kx = -8; kx <= 8; kx += 2.2) {
+        const key = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 12), whiteMat);
+        key.rotation.x = -Math.PI / 2;
+        key.position.set(rx + kx, 0.058, tz);
+        track.add(key);
+      }
+    }
+
+    // Dashed centerline (instanced for 60/120 FPS performance)
+    const dashCount = 62;
+    const dashMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.45, 16), whiteMat, dashCount);
+    const dDummy = new THREE.Object3D();
+    for (let i = 0; i < dashCount; i++) {
+      dDummy.position.set(rx, 0.056, 36 + i * 31.5);
+      dDummy.rotation.set(-Math.PI / 2, 0, 0);
+      dDummy.updateMatrix();
+      dashMesh.setMatrixAt(i, dDummy.matrix);
+    }
+    track.add(dashMesh);
+
+    // Runway edge lights (instanced)
+    const lightCount = 80;
+    const lightGeo = new THREE.BoxGeometry(0.32, 0.22, 0.32);
+    const edgeLights = new THREE.InstancedMesh(lightGeo, amberLightMat, lightCount * 2);
+    let li = 0;
+    for (let i = 0; i < lightCount; i++) {
+      const lz = 20 + i * 25;
+      for (const side of [-1, 1]) {
+        dDummy.position.set(rx + side * (rw / 2 + 0.6), 0.11, lz);
+        dDummy.rotation.set(0, 0, 0);
+        dDummy.updateMatrix();
+        edgeLights.setMatrixAt(li++, dDummy.matrix);
+      }
+    }
+    track.add(edgeLights);
+
+    // Red end-of-runway warning lights at z = 2005
+    for (let kx = -9; kx <= 9; kx += 3) {
+      const rl = new THREE.Mesh(lightGeo, redLightMat);
+      rl.position.set(rx + kx, 0.14, 2005);
+      track.add(rl);
+    }
+
+    // Distance marker boards (250m, 500m, 1000m, 1500m, 2000m)
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
+    for (const dist of [250, 500, 1000, 1500, 2000]) {
+      const dz = dist;
+      const sx = rx - rw / 2 - 2.6;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.8, 8), postMat);
+      post.position.set(sx, 1.4, dz);
+      track.add(post);
+
+      const tex = makeCanvasTexture(256, 128, (ctx, w, h) => {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.fillStyle = '#facc15';
+        ctx.font = 'bold 54px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${dist}m`, w / 2, h / 2);
+      });
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 1.2, 0.12),
+        new THREE.MeshBasicMaterial({ map: tex }),
+      );
+      board.position.set(sx, 2.7, dz);
+      board.rotation.y = Math.PI;
+      track.add(board);
+    }
+
+    this.group.add(track);
   }
 }

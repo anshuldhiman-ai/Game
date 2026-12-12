@@ -39,4 +39,6 @@ export interface InputState {
   giantTogglePressed?: boolean;
   weatherTogglePressed?: boolean;
   postQualityPressed?: boolean;
+  headlightTogglePressed?: boolean;
+  slapPressed?: boolean;
 }

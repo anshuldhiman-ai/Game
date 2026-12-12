@@ -27,6 +27,22 @@ export class PhysicsWorld {
       .setCollisionGroups(STATIC_GROUPS);
     world.createCollider(groundCol, groundBody);
 
+    // 2 km Airport Speed Test Track ground slab (x = 135, z = -10..2050) + connector
+    const stripBody = world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(135, -0.5, 1020),
+    );
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(20, 0.5, 1040).setFriction(1.0).setCollisionGroups(STATIC_GROUPS),
+      stripBody,
+    );
+    const connBody = world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(104, -0.5, 14),
+    );
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(24, 0.5, 12).setFriction(1.0).setCollisionGroups(STATIC_GROUPS),
+      connBody,
+    );
+
     return pw;
   }
 

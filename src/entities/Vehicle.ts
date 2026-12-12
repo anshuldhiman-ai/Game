@@ -219,6 +219,8 @@ export class Vehicle {
       for (let i = 0; i < inPlace.length && i < spec.wheels.length; i++) {
         const w = inPlace[i];
         const state = this.physics.wheelVisual(i);
+        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.1, spec.maxSuspensionTravel * 1.15);
+        w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
         const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, state.rotation);
         w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
@@ -254,10 +256,18 @@ export class Vehicle {
     // Ease so the door settles rather than snapping at the end of its travel.
     const eased = this.doorCurrent * this.doorCurrent * (3 - 2 * this.doorCurrent);
 
+    // Pick only the single front-most door on the requested entry side.
+    let targetDoor: (typeof this.visual.doors)[number] | null = null;
     for (const door of this.visual.doors) {
-      const onThisSide = this.openSide === 0 || Math.sign(door.sign) === Math.sign(this.openSide);
-      const amount = onThisSide ? eased : 0;
-      // Negative rotation about Y swings the panel outward on the right.
+      if (this.openSide !== 0 && Math.sign(door.sign) !== Math.sign(this.openSide)) continue;
+      if (!targetDoor || door.pivot.position.z > targetDoor.pivot.position.z) {
+        targetDoor = door;
+      }
+    }
+
+    for (const door of this.visual.doors) {
+      const amount = door === targetDoor ? eased : 0;
+      // Negative rotation about Y swings the panel outward on the right (+X).
       door.pivot.rotation.y = -door.sign * amount * door.maxAngle;
     }
   }

@@ -15,9 +15,10 @@ export interface TeleportSpot {
 
 const TELEPORT_SPOTS: TeleportSpot[] = [
   { label: 'India Gate Parking', x: 12, y: 1.5, z: 112 },
+  { label: 'Airport 2KM', x: 135, y: 1.5, z: 24 },
   { label: 'Taj Mahal', x: 0, y: 1.5, z: -14 },
   { label: 'City Chowk', x: 0, y: 1.5, z: 48 },
-  { label: 'Flyover', x: -86, y: 1.5, z: -76 },
+  { label: 'Flyover', x: -96, y: 1.5, z: -76 },
   { label: 'Raj Mandir', x: -50, y: 1.5, z: 18 },
   { label: 'Fuel Pump', x: 52, y: 1.5, z: 22 },
 ];

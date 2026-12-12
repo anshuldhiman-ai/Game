@@ -3,35 +3,31 @@
   "sampleRate": 22050,
   "files": {
     "engine.car.0": {
-      "file": "eng-car-0.wav",
-      "duration": 0.7834,
-      "rms": 0.5139,
-      "rpm": 900,
-      "firingHz": 60,
+      "file": "real-car-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 1800,
       "loop": true
     },
     "engine.car.1": {
-      "file": "eng-car-1.wav",
-      "duration": 0.7815,
-      "rms": 0.5131,
-      "rpm": 3090,
-      "firingHz": 206,
+      "file": "real-car-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 3200,
       "loop": true
     },
     "engine.car.2": {
-      "file": "eng-car-2.wav",
-      "duration": 0.7796,
-      "rms": 0.4654,
-      "rpm": 5426,
-      "firingHz": 361.73,
+      "file": "real-car-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 4800,
       "loop": true
     },
     "engine.car.3": {
-      "file": "eng-car-3.wav",
-      "duration": 0.78,
-      "rms": 0.4752,
-      "rpm": 7616,
-      "firingHz": 507.73,
+      "file": "real-car-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 6600,
       "loop": true
     },
     "overrun.car": {
@@ -40,35 +36,31 @@
       "rms": 0.0893
     },
     "engine.bus.0": {
-      "file": "eng-bus-0.wav",
-      "duration": 0.7667,
-      "rms": 0.4807,
-      "rpm": 600,
-      "firingHz": 30,
+      "file": "real-bus-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 1100,
       "loop": true
     },
     "engine.bus.1": {
-      "file": "eng-bus-1.wav",
-      "duration": 0.7805,
-      "rms": 0.5143,
-      "rpm": 1230,
-      "firingHz": 61.5,
+      "file": "real-bus-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 2100,
       "loop": true
     },
     "engine.bus.2": {
-      "file": "eng-bus-2.wav",
-      "duration": 0.7781,
-      "rms": 0.4754,
-      "rpm": 1902,
-      "firingHz": 95.1,
+      "file": "real-bus-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 3400,
       "loop": true
     },
     "engine.bus.3": {
-      "file": "eng-bus-3.wav",
-      "duration": 0.782,
-      "rms": 0.5058,
-      "rpm": 2532,
-      "firingHz": 126.6,
+      "file": "real-bus-engine.ogg",
+      "duration": 4,
+      "rms": 0.35,
+      "rpm": 4800,
       "loop": true
     },
     "overrun.bus": {

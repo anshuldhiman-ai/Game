@@ -411,6 +411,41 @@ export class PedestrianCrowd {
   }
 
   /**
+   * Slaps the nearest pedestrian in front of/near `playerPos` and knocks them down.
+   */
+  public slapNearest(playerPos: THREE.Vector3, forwardDir: THREE.Vector3, range = 2.6): boolean {
+    let best: PedestrianAgent | null = null;
+    let bestDistSq = range * range;
+
+    for (const agent of this.agents) {
+      if (agent.deadTimer > 0) continue;
+      const dx = agent.root.position.x - playerPos.x;
+      const dz = agent.root.position.z - playerPos.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > bestDistSq) continue;
+      const dot = dx * forwardDir.x + dz * forwardDir.z;
+      if (distSq > 0.64 && dot < -0.2) continue;
+      bestDistSq = distSq;
+      best = agent;
+    }
+
+    if (!best) return false;
+
+    const dx = best.root.position.x - playerPos.x;
+    const dz = best.root.position.z - playerPos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len;
+    const nz = dz / len;
+
+    best.deadTimer = 6.0;
+    best.fallTilt = 0;
+    best.velX = nx * 4.8;
+    best.velZ = nz * 4.8;
+    best.velY = 2.4;
+    return true;
+  }
+
+  /**
    * Test every pedestrian against the real footprint of every vehicle.
    *
    * The previous test used a circle around the vehicle's centre, which misses
