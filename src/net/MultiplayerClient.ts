@@ -60,14 +60,14 @@ export class MultiplayerClient {
   private scene: THREE.Scene;
   private onPlayerCountChange: (count: number, statusText: string) => void;
   private lastBroadcastAt = 0;
-  private onSlapCallback?: (attackerName: string) => void;
+  private onSlapCallback?: (attackerName: string, dirX: number, dirZ: number) => void;
   private onVoiceSignalCallback?: (env: VoiceSignalEnvelope) => void;
   private onPeerLeftCallback?: (peerId: string) => void;
 
   constructor(
     scene: THREE.Scene,
     onPlayerCountChange: (count: number, statusText: string) => void,
-    onSlap?: (attackerName: string) => void,
+    onSlap?: (attackerName: string, dirX: number, dirZ: number) => void,
     onVoiceSignal?: (env: VoiceSignalEnvelope) => void,
     onPeerLeft?: (peerId: string) => void,
   ) {
@@ -105,9 +105,9 @@ export class MultiplayerClient {
     });
 
     channel.on('broadcast', { event: 'slap' }, ({ payload }) => {
-      const data = payload as { targetId?: string; attackerName?: string } | undefined;
+      const data = payload as { targetId?: string; attackerName?: string; dirX?: number; dirZ?: number } | undefined;
       if (data?.targetId === this.localId) {
-        this.onSlapCallback?.(data.attackerName || 'Another Player');
+        this.onSlapCallback?.(data.attackerName || 'Another Player', data.dirX ?? 0, data.dirZ ?? 1);
       }
     });
 
@@ -170,12 +170,12 @@ export class MultiplayerClient {
     });
   }
 
-  public sendSlap(targetId: string, attackerName: string): void {
+  public sendSlap(targetId: string, attackerName: string, dirX = 0, dirZ = 1): void {
     if (!this.channel) return;
     void this.channel.send({
       type: 'broadcast',
       event: 'slap',
-      payload: { targetId, attackerName },
+      payload: { targetId, attackerName, dirX, dirZ },
     });
   }
 
@@ -361,7 +361,10 @@ export class MultiplayerClient {
           remote.character.playAnimation('Idle', dt);
         }
 
-        const labelHeight = def.id === 'bus' ? 4.2 : 2.55;
+        const gs = Math.max(1, t.giantScale ?? 1);
+        remote.vehicleGroup.scale.setScalar(gs);
+
+        const labelHeight = (def.id === 'bus' ? 4.2 : 2.55) * gs;
         remote.label.position.set(
           remote.vehicleGroup.position.x,
           remote.vehicleGroup.position.y + labelHeight,
@@ -373,6 +376,8 @@ export class MultiplayerClient {
         if (remote.character.group.parent !== this.scene) {
           this.scene.add(remote.character.group);
         }
+        const gs = Math.max(1, t.giantScale ?? 1);
+        remote.character.group.scale.setScalar(gs);
         remote.character.group.position.x = THREE.MathUtils.lerp(remote.character.group.position.x, t.px, alpha);
         remote.character.group.position.y = THREE.MathUtils.lerp(remote.character.group.position.y, t.py, alpha);
         remote.character.group.position.z = THREE.MathUtils.lerp(remote.character.group.position.z, t.pz, alpha);
@@ -381,7 +386,7 @@ export class MultiplayerClient {
         remote.character.playAnimation(anim, dt);
         remote.label.position.set(
           remote.character.group.position.x,
-          remote.character.group.position.y + 2.35,
+          remote.character.group.position.y + 2.35 * gs,
           remote.character.group.position.z,
         );
       }

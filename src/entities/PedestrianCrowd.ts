@@ -448,9 +448,9 @@ export class PedestrianCrowd {
 
     best.deadTimer = 6.0;
     best.fallTilt = 0;
-    best.velX = nx * 5.2;
-    best.velZ = nz * 5.2;
-    best.velY = 2.6;
+    best.velX = nx * 9.5;
+    best.velZ = nz * 9.5;
+    best.velY = 8.8;
     return true;
   }
 
@@ -536,18 +536,25 @@ export class PedestrianCrowd {
           agent.root.position.x += agent.velX * clampedDt;
           agent.root.position.y += agent.velY * clampedDt;
           agent.root.position.z += agent.velZ * clampedDt;
+          // Tumble smoothly while launched through the air
+          agent.root.rotation.x += clampedDt * 5.2;
+          agent.root.rotation.z += clampedDt * 2.8;
           if (agent.root.position.y <= 0.14) {
             agent.root.position.y = 0.14;
             agent.velX = 0;
             agent.velY = 0;
             agent.velZ = 0;
+            agent.fallTilt = Math.PI / 2;
+            agent.root.rotation.set(Math.PI / 2, agent.root.rotation.y, 0);
           }
+        } else {
+          agent.fallTilt = Math.min(Math.PI / 2, agent.fallTilt + clampedDt * 6.5);
+          agent.root.rotation.x = agent.fallTilt;
+          agent.root.rotation.z = THREE.MathUtils.lerp(agent.root.rotation.z, 0, Math.min(1, clampedDt * 8));
         }
-        agent.fallTilt = Math.min(Math.PI / 2, agent.fallTilt + clampedDt * 6.5);
-        agent.root.rotation.x = agent.fallTilt;
         if (agent.deadTimer === 0) {
           // Respawn cleanly at start of patrol
-          agent.root.rotation.x = 0;
+          agent.root.rotation.set(0, 0, 0);
           agent.progress = 0.1;
           agent.sideOffset = 0;
           agent.targetSideOffset = 0;

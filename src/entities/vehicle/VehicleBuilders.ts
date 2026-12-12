@@ -184,7 +184,7 @@ function loadSupercarModel(): Promise<THREE.Group | null> {
         return null;
       });
   }
-  return cachedSupercar;
+  return cachedSupercar.then((base) => (base ? base.clone(true) : null));
 }
 
 /** Local helper: create a rounded box and drop it at a position. */

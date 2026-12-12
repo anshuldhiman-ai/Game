@@ -23,6 +23,7 @@ export interface PlayerNetState {
   ryaw: number;
   rsteer: number;
   vehicleId?: string;
+  giantScale?: number;
   timestamp: number;
 }
 

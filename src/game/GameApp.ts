@@ -171,12 +171,14 @@ export class GameApp {
         this.hudPlayersEl.textContent = `${count}/${MAX_PLAYERS_PER_ROOM}`;
         this.hudNetStatusEl.textContent = statusText;
       },
-      (attackerName) => {
+      (attackerName, dirX, dirZ) => {
         if (this.wastedTimer > 0) return;
         if (this.mode === 'driving') this.beginExit();
         this.ridingBusRemoteId = null;
         this.player.isSeated = false;
         this.wastedTimer = 2.6;
+        // Launch the slapped player into the air with proper knockback transition
+        this.player.launch(dirX * 9.5, 8.8, dirZ * 9.5);
         this.sound.playSlap();
         this.gta.triggerBloodFlash(`KNOCKED OUT BY ${attackerName.toUpperCase()}!`);
         this.gta.triggerWasted();
@@ -476,7 +478,7 @@ export class GameApp {
       } else {
         const remoteTarget = this.mp.findNearestRemotePlayer(this.player.group.position, fwd);
         if (remoteTarget) {
-          this.mp.sendSlap(remoteTarget.id, this.playerName);
+          this.mp.sendSlap(remoteTarget.id, this.playerName, fwd.x, fwd.z);
           this.sound.playSlap();
           this.spawnSlapEffect(remoteTarget.hitPos);
           this.gta.triggerBloodFlash(`SLAPPED ${remoteTarget.name.toUpperCase()}!`);
@@ -767,6 +769,7 @@ export class GameApp {
       ryaw: av ? av.yaw : this.player.yaw,
       rsteer: av ? av.steerAngle : 0,
       vehicleId: av ? av.definition.id : undefined,
+      giantScale: this.currentGiantScale,
     });
     this.mp.updateRemotes(frameDt);
 

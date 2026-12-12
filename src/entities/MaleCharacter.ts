@@ -366,11 +366,24 @@ export class MaleCharacter {
       this.body.setNextKinematicTranslation({ x, y: y + 0.85, z });
     }
     this.velocityY = 0;
+    this.knockVelX = 0;
+    this.knockVelZ = 0;
     this.speed = 0;
     this.isSprinting = false;
     this.prevPos.set(x, y, z);
     this.physPos.set(x, y, z);
     this.group.position.set(x, y, z);
+    this.group.rotation.x = 0;
+  }
+
+  private knockVelX = 0;
+  private knockVelZ = 0;
+
+  public launch(vx: number, vy: number, vz: number): void {
+    this.knockVelX = vx;
+    this.knockVelZ = vz;
+    this.velocityY = vy;
+    this.isGrounded = false;
   }
 
   public update(dt: number, input: InputState, cameraYaw: number): void {
@@ -429,10 +442,13 @@ export class MaleCharacter {
       }
 
       const desiredTranslation = {
-        x: worldMoveX * this.speed * dt,
+        x: (worldMoveX * this.speed + this.knockVelX) * dt,
         y: this.velocityY * dt,
-        z: worldMoveZ * this.speed * dt,
+        z: (worldMoveZ * this.speed + this.knockVelZ) * dt,
       };
+      const knockDecay = Math.min(1, dt * (this.isGrounded ? 7.5 : 1.2));
+      this.knockVelX = THREE.MathUtils.lerp(this.knockVelX, 0, knockDecay);
+      this.knockVelZ = THREE.MathUtils.lerp(this.knockVelZ, 0, knockDecay);
 
       this.prevPos.copy(this.physPos);
       this.controller.computeColliderMovement(this.collider, desiredTranslation);
@@ -446,6 +462,8 @@ export class MaleCharacter {
     }
 
     this.group.rotation.y = this.yaw;
+    const knockMag = Math.hypot(this.knockVelX, this.knockVelZ);
+    this.group.rotation.x = knockMag > 0.6 ? THREE.MathUtils.lerp(this.group.rotation.x, -0.55, Math.min(1, dt * 10)) : THREE.MathUtils.lerp(this.group.rotation.x, 0, Math.min(1, dt * 10));
 
     let yawDelta = this.yaw - this.prevYaw;
     while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
