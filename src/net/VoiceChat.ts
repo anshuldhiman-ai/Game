@@ -28,7 +28,12 @@ export class VoiceChat {
   private micGainNode: GainNode | null = null;
   private micGainValue = 1.0;
   private remoteVolume = 1.0;
-  private peers = new Map<string, { pc: RTCPeerConnection; audio: HTMLAudioElement }>();
+  private peers = new Map<
+    string,
+    { pc: RTCPeerConnection; audio: HTMLAudioElement; pendingIce: RTCIceCandidateInit[] }
+  >();
+  private autoplayBlocked = false;
+  private retryAutoplayBound = false;
   private enabled = false;
   private localId: string;
   private sendSignal: (toPeerId: string | undefined, signal: VoiceSignalPayload) => void;
@@ -55,6 +60,51 @@ export class VoiceChat {
     this.micGainValue = Math.max(0, Math.min(2, gain));
     if (this.micGainNode && this.micCtx) {
       this.micGainNode.gain.setTargetAtTime(this.micGainValue, this.micCtx.currentTime, 0.02);
+    }
+    if (this.enabled && this.rawStream) {
+      void this.rebuildProcessedStreamIfNeeded();
+    }
+  }
+
+  private async rebuildProcessedStreamIfNeeded(): Promise<void> {
+    if (!this.rawStream) return;
+    if (Math.abs(this.micGainValue - 1.0) < 0.02) {
+      this.localStream = this.rawStream;
+    } else {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!this.micCtx) {
+          this.micCtx = new AudioCtx();
+        }
+        if (this.micCtx.state === 'suspended') {
+          await this.micCtx.resume().catch(() => {});
+        }
+        if (this.micCtx.state === 'running') {
+          if (!this.micGainNode) {
+            const src = this.micCtx.createMediaStreamSource(this.rawStream);
+            const gain = this.micCtx.createGain();
+            const dest = this.micCtx.createMediaStreamDestination();
+            src.connect(gain);
+            gain.connect(dest);
+            this.micGainNode = gain;
+            this.localStream = dest.stream;
+          }
+          this.micGainNode.gain.setTargetAtTime(this.micGainValue, this.micCtx.currentTime, 0.02);
+        } else {
+          this.localStream = this.rawStream;
+        }
+      }
+    }
+
+    const track = this.localStream?.getAudioTracks()[0];
+    if (!track) return;
+    for (const entry of this.peers.values()) {
+      const sender = entry.pc.getSenders().find((s) => s.track?.kind === 'audio');
+      if (sender) {
+        await sender.replaceTrack(track).catch(() => {});
+      }
     }
   }
 
@@ -113,7 +163,9 @@ export class VoiceChat {
         video: false,
       });
 
-      if (ctx) {
+      // Use rawStream directly at 100% gain for maximum WebRTC reliability;
+      // only route through AudioContext GainNode if user adjusts gain != 100%.
+      if (Math.abs(this.micGainValue - 1.0) >= 0.02 && ctx) {
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
@@ -132,11 +184,12 @@ export class VoiceChat {
           this.localStream = this.rawStream;
         }
       } else {
+        if (ctx) void ctx.close().catch(() => {});
         this.localStream = this.rawStream;
       }
 
       this.enabled = true;
-      this.onStateChange(true, 'Voice LIVE (V)');
+      this.updateLiveLabel();
 
       // Announce readiness & initiate offers to all current peers so even
       // listen-only peers (mic OFF) receive our voice stream immediately.
@@ -211,22 +264,57 @@ export class VoiceChat {
     };
 
     pc.ontrack = (e) => {
-      if (e.streams[0]) {
-        audio.srcObject = e.streams[0];
-        void audio.play().catch(() => {
-          // Autoplay allowed after user interaction
-        });
+      const stream = e.streams[0] ?? new MediaStream([e.track]);
+      if (audio.srcObject !== stream) {
+        audio.srcObject = stream;
       }
+      audio.muted = false;
+      audio.volume = this.remoteVolume;
+      void audio.play().catch(() => {
+        this.autoplayBlocked = true;
+        this.ensureAutoplayRetry();
+      });
     };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.removePeer(peerId);
       }
+      if (this.enabled) this.updateLiveLabel();
     };
 
-    this.peers.set(peerId, { pc, audio });
+    this.peers.set(peerId, { pc, audio, pendingIce: [] });
     return pc;
+  }
+
+  private updateLiveLabel(): void {
+    if (!this.enabled) return;
+    let connected = 0;
+    for (const entry of this.peers.values()) {
+      if (entry.pc.connectionState === 'connected') connected++;
+    }
+    this.onStateChange(true, connected > 0 ? `Voice LIVE • ${connected}` : 'Voice LIVE (V)');
+  }
+
+  private ensureAutoplayRetry(): void {
+    if (this.retryAutoplayBound) return;
+    this.retryAutoplayBound = true;
+    const retry = () => {
+      if (!this.autoplayBlocked) return;
+      this.autoplayBlocked = false;
+      for (const entry of this.peers.values()) {
+        void entry.audio.play().catch(() => {
+          this.autoplayBlocked = true;
+        });
+      }
+    };
+    window.addEventListener('pointerdown', retry, { passive: true });
+    window.addEventListener('keydown', retry, { passive: true });
+  }
+
+  public onPeerJoined(peerId: string): void {
+    if (!this.enabled || peerId === this.localId) return;
+    void this.attachLocalStreamAndOffer(peerId);
   }
 
   private async attachLocalStreamAndOffer(peerId: string): Promise<void> {
@@ -276,6 +364,7 @@ export class VoiceChat {
         }
       }
       await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+      await this.flushPendingIce(from);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       this.sendSignal(from, { type: 'answer', sdp: answer });
@@ -286,14 +375,32 @@ export class VoiceChat {
       const entry = this.peers.get(from);
       if (!entry) return;
       await entry.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+      await this.flushPendingIce(from);
       return;
     }
 
     if (signal.type === 'ice') {
       const entry = this.peers.get(from);
       if (!entry) return;
+      if (!entry.pc.remoteDescription) {
+        entry.pendingIce.push(signal.candidate);
+        return;
+      }
       try {
         await entry.pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+      } catch {
+        // Ignore stale ICE candidates
+      }
+    }
+  }
+
+  private async flushPendingIce(peerId: string): Promise<void> {
+    const entry = this.peers.get(peerId);
+    if (!entry || !entry.pc.remoteDescription) return;
+    while (entry.pendingIce.length > 0) {
+      const cand = entry.pendingIce.shift()!;
+      try {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(cand));
       } catch {
         // Ignore stale ICE candidates
       }

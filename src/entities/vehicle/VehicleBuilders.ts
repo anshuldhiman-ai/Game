@@ -41,6 +41,8 @@ export interface InPlaceWheel {
   up: THREE.Vector3;
   /** Car's up axis, expressed in the wheel's parent space (for suspension travel). */
   parentUp: THREE.Vector3;
+  /** Optional physics wheel index when multiple visual wheels share one axle (e.g. dual rear bus tires). */
+  specIndex?: number;
 }
 
 export interface VehicleVisual {
@@ -1443,15 +1445,28 @@ function buildGlbVehicle(
         }
       });
     }
-    root.remove(placeholder);
-    root.add(model);
-
-    root.updateMatrixWorld(true);
+    // Compute wheel axes & seat anchor BEFORE adding `model` to `root` so all
+    // matrices are strictly in `root`-local space (immune to Vehicle.group yaw).
+    model.updateMatrixWorld(true);
     const rootWorldQ = new THREE.Quaternion();
-    root.getWorldQuaternion(rootWorldQ);
 
-    for (let idx = 0; idx < wheelOrder.length; idx++) {
-      const obj = model.getObjectByName(wheelOrder[idx]);
+    const driverSeat = model.getObjectByName('DriverSeat_Cushion') ?? model.getObjectByName('DriverSeat');
+    if (driverSeat) {
+      const seatBox = new THREE.Box3().setFromObject(driverSeat);
+      const sc = new THREE.Vector3();
+      seatBox.getCenter(sc);
+      seatAnchor.position.set(sc.x, seatBox.max.y + 0.04, sc.z);
+    }
+
+    const wheelSpecs: Array<{ name: string; specIndex: number }> = wheelOrder.map((name, idx) => ({
+      name,
+      specIndex: idx,
+    }));
+    if (wheelOrder.includes('Wheel_DL')) wheelSpecs.push({ name: 'Wheel_DL2', specIndex: 2 });
+    if (wheelOrder.includes('Wheel_DR')) wheelSpecs.push({ name: 'Wheel_DR2', specIndex: 4 });
+
+    for (const entry of wheelSpecs) {
+      const obj = model.getObjectByName(entry.name);
       if (!obj || !obj.parent) continue;
       const objWorldQ = new THREE.Quaternion();
       obj.getWorldQuaternion(objWorldQ);
@@ -1465,12 +1480,16 @@ function buildGlbVehicle(
         object: obj,
         rest: obj.quaternion.clone(),
         restPos: obj.position.clone(),
-        restLen: spec.wheels[idx]?.suspensionRest ?? 0.24,
+        restLen: spec.wheels[entry.specIndex]?.suspensionRest ?? 0.24,
         axle: new THREE.Vector3(1, 0, 0).applyQuaternion(rootToObj).normalize(),
         up: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToObj).normalize(),
         parentUp: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToParent).normalize(),
+        specIndex: entry.specIndex,
       });
     }
+
+    root.remove(placeholder);
+    root.add(model);
   });
 
   return visual;

@@ -9,7 +9,7 @@ import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
 import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
-export const MAX_PLAYERS_PER_ROOM = 5;
+export const MAX_PLAYERS_PER_ROOM = 10;
 
 interface RemoteAvatar {
   character: MaleCharacter;
@@ -18,7 +18,14 @@ interface RemoteAvatar {
   vehicleId: string | null;
   vehicleColor?: number;
   vehicleBody?: RAPIER.RigidBody;
+  headlightL?: THREE.SpotLight;
+  headlightR?: THREE.SpotLight;
   wheelSpin: number;
+  predX: number;
+  predY: number;
+  predZ: number;
+  predYaw: number;
+  packetAge: number;
   label: THREE.Sprite;
   target: PlayerNetState;
 }
@@ -70,6 +77,7 @@ export class MultiplayerClient {
   private onVoiceSignalCallback?: (env: VoiceSignalEnvelope) => void;
   private onPeerLeftCallback?: (peerId: string) => void;
   private onWorldEnvCallback?: (timeOfDayIndex: number, monsoonActive?: boolean) => void;
+  private onPeerJoinedCallback?: (peerId: string) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -78,6 +86,7 @@ export class MultiplayerClient {
     onVoiceSignal?: (env: VoiceSignalEnvelope) => void,
     onPeerLeft?: (peerId: string) => void,
     onWorldEnv?: (timeOfDayIndex: number, monsoonActive?: boolean) => void,
+    onPeerJoined?: (peerId: string) => void,
   ) {
     this.scene = scene;
     this.onPlayerCountChange = onPlayerCountChange;
@@ -85,6 +94,7 @@ export class MultiplayerClient {
     this.onVoiceSignalCallback = onVoiceSignal;
     this.onPeerLeftCallback = onPeerLeft;
     this.onWorldEnvCallback = onWorldEnv;
+    this.onPeerJoinedCallback = onPeerJoined;
   }
 
   public setPhysicsWorld(physics: PhysicsWorld): void {
@@ -225,6 +235,21 @@ export class MultiplayerClient {
     return Array.from(this.remotes.keys());
   }
 
+  public getRemoteMapPositions(): Array<{ name: string; x: number; z: number; driving: boolean }> {
+    const out: Array<{ name: string; x: number; z: number; driving: boolean }> = [];
+    for (const remote of this.remotes.values()) {
+      const driving = remote.target.mode === 'driving';
+      const pos = driving ? remote.vehicleGroup.position : remote.character.group.position;
+      out.push({
+        name: remote.target.name,
+        x: pos.x,
+        z: pos.z,
+        driving,
+      });
+    }
+    return out;
+  }
+
   public getOccupiedVehicleIndices(): Set<number> {
     const occupied = new Set<number>();
     for (const remote of this.remotes.values()) {
@@ -278,7 +303,7 @@ export class MultiplayerClient {
     return best;
   }
 
-  public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number } | null {
+  public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number; speed: number } | null {
     const remote = this.remotes.get(id);
     if (!remote || remote.target.mode !== 'driving' || remote.target.vehicleId !== 'bus') {
       return null;
@@ -286,6 +311,7 @@ export class MultiplayerClient {
     return {
       pos: remote.vehicleGroup.position.clone(),
       yaw: remote.vehicleGroup.rotation.y,
+      speed: remote.target.speed,
     };
   }
 
@@ -302,18 +328,31 @@ export class MultiplayerClient {
       this.scene.add(character.group);
       this.scene.add(label);
 
+      const isDriving = state.mode === 'driving';
       remote = {
         character,
         vehicleGroup,
         vehicleVisual: null,
         vehicleId: null,
         wheelSpin: 0,
+        predX: isDriving ? state.rx : state.px,
+        predY: isDriving ? (state.ry ?? 0) : state.py,
+        predZ: isDriving ? state.rz : state.pz,
+        predYaw: isDriving ? state.ryaw : state.yaw,
+        packetAge: 0,
         label,
         target: state,
       };
       this.remotes.set(state.id, remote);
+      this.onPeerJoinedCallback?.(state.id);
     } else {
       remote.target = state;
+      const isDriving = state.mode === 'driving';
+      remote.predX = isDriving ? state.rx : state.px;
+      remote.predY = isDriving ? (state.ry ?? 0) : state.py;
+      remote.predZ = isDriving ? state.rz : state.pz;
+      remote.predYaw = isDriving ? state.ryaw : state.yaw;
+      remote.packetAge = 0;
     }
   }
 
@@ -360,6 +399,21 @@ export class MultiplayerClient {
     remote.vehicleId = vehicleId;
     remote.vehicleColor = vehicleColor;
 
+    // Real SpotLight headlights attached in vehicle-local space (+Z forward)
+    const half = def.spec.half;
+    const frontZ = half[2] * 0.96;
+    const sideX = half[0] * 0.64;
+    const lampY = def.id === 'bus' ? 1.05 : half[1] * 0.68;
+    const hlL = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    const hlR = new THREE.SpotLight(0xfff5dc, 0, 65, Math.PI / 3.8, 0.72, 1.15);
+    hlL.position.set(-sideX, lampY, frontZ);
+    hlL.target.position.set(-sideX, lampY - 1.6, frontZ + 20);
+    hlR.position.set(sideX, lampY, frontZ);
+    hlR.target.position.set(sideX, lampY - 1.6, frontZ + 20);
+    remote.vehicleGroup.add(hlL, hlL.target, hlR, hlR.target);
+    remote.headlightL = hlL;
+    remote.headlightR = hlR;
+
     if (this.physics) {
       if (remote.vehicleBody) {
         this.physics.world.removeRigidBody(remote.vehicleBody);
@@ -376,9 +430,19 @@ export class MultiplayerClient {
   }
 
   public updateRemotes(dt: number): void {
-    const alpha = Math.min(1, dt * 12);
+    const posAlpha = 1 - Math.exp(-15 * dt);
+    const rotAlpha = 1 - Math.exp(-18 * dt);
     for (const remote of this.remotes.values()) {
       const t = remote.target;
+      remote.packetAge += dt;
+
+      // Dead-reckon along velocity between 20Hz network ticks so high-speed
+      // vehicles & walking players glide smoothly without 50ms stop-go jitter.
+      if (remote.packetAge < 0.35 && Math.abs(t.speed) > 0.15) {
+        const heading = t.mode === 'driving' ? t.ryaw : t.yaw;
+        remote.predX += Math.sin(heading) * t.speed * dt;
+        remote.predZ += Math.cos(heading) * t.speed * dt;
+      }
 
       if (t.mode === 'driving') {
         const vid = t.vehicleId ?? 'auto';
@@ -390,10 +454,14 @@ export class MultiplayerClient {
 
         const def = findVehicle(vid);
         const fallbackY = Math.max(...def.spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]));
-        remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, t.rx, alpha);
-        remote.vehicleGroup.position.y = THREE.MathUtils.lerp(remote.vehicleGroup.position.y, t.ry ?? fallbackY, alpha);
-        remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, t.rz, alpha);
-        remote.vehicleGroup.rotation.y = lerpAngle(remote.vehicleGroup.rotation.y, t.ryaw, alpha);
+        remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, remote.predX, posAlpha);
+        remote.vehicleGroup.position.y = THREE.MathUtils.lerp(
+          remote.vehicleGroup.position.y,
+          t.ry ?? fallbackY,
+          posAlpha,
+        );
+        remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
+        remote.vehicleGroup.rotation.y = lerpAngle(remote.vehicleGroup.rotation.y, remote.predYaw, rotAlpha);
 
         const vis = remote.vehicleVisual;
         if (vis) {
@@ -402,7 +470,8 @@ export class MultiplayerClient {
           if (vis.wheelsAreInPlace && vis.inPlaceWheels) {
             for (let i = 0; i < vis.inPlaceWheels.length; i++) {
               const w = vis.inPlaceWheels[i];
-              const isFront = def.spec.wheels[i]?.steer ?? false;
+              const specIdx = w.specIndex ?? i;
+              const isFront = def.spec.wheels[specIdx]?.steer ?? false;
               const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, isFront ? t.rsteer : 0);
               const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, remote.wheelSpin);
               w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
@@ -426,6 +495,38 @@ export class MultiplayerClient {
             remote.character.group.scale.setScalar(1);
           }
           remote.character.playAnimation('Idle', dt);
+
+          // Sync remote vehicle brake & reverse lights
+          vis.brakeLightMat.emissiveIntensity = THREE.MathUtils.lerp(
+            vis.brakeLightMat.emissiveIntensity,
+            t.braking ? 4.2 : 0.45,
+            Math.min(1, dt * 14),
+          );
+          if (vis.reverseLightMat) {
+            vis.reverseLightMat.emissiveIntensity = THREE.MathUtils.lerp(
+              vis.reverseLightMat.emissiveIntensity,
+              t.reversing ? 3.8 : 0.0,
+              Math.min(1, dt * 16),
+            );
+          }
+        }
+
+        // Sync remote vehicle headlights (0 = OFF, 1 = LOW BEAM, 2 = HIGH BEAM)
+        const hlMode = t.headlightMode ?? 0;
+        if (remote.headlightL && remote.headlightR) {
+          const isHigh = hlMode === 2;
+          const intensity = hlMode === 0 ? 0 : isHigh ? 280 : 120;
+          const dist = isHigh ? 120 : 62;
+          const angle = isHigh ? Math.PI / 5.4 : Math.PI / 3.8;
+          const aimZ = def.spec.half[2] * 0.96 + (isHigh ? 44 : 18);
+          const aimY = (def.id === 'bus' ? 1.05 : def.spec.half[1] * 0.68) + (isHigh ? -0.55 : -1.75);
+          for (const spot of [remote.headlightL, remote.headlightR]) {
+            spot.intensity = intensity;
+            spot.distance = dist;
+            spot.angle = angle;
+            spot.target.position.z = aimZ;
+            spot.target.position.y = aimY;
+          }
         }
 
         const gs = Math.max(1, t.giantScale ?? 1);
@@ -464,10 +565,10 @@ export class MultiplayerClient {
         }
         const gs = Math.max(1, t.giantScale ?? 1);
         remote.character.group.scale.setScalar(gs);
-        remote.character.group.position.x = THREE.MathUtils.lerp(remote.character.group.position.x, t.px, alpha);
-        remote.character.group.position.y = THREE.MathUtils.lerp(remote.character.group.position.y, t.py, alpha);
-        remote.character.group.position.z = THREE.MathUtils.lerp(remote.character.group.position.z, t.pz, alpha);
-        remote.character.group.rotation.y = lerpAngle(remote.character.group.rotation.y, t.yaw, alpha);
+        remote.character.group.position.x = THREE.MathUtils.lerp(remote.character.group.position.x, remote.predX, posAlpha);
+        remote.character.group.position.y = THREE.MathUtils.lerp(remote.character.group.position.y, remote.predY, posAlpha);
+        remote.character.group.position.z = THREE.MathUtils.lerp(remote.character.group.position.z, remote.predZ, posAlpha);
+        remote.character.group.rotation.y = lerpAngle(remote.character.group.rotation.y, remote.predYaw, rotAlpha);
         const anim = t.speed > 6.0 ? 'Run' : t.speed > 0.35 ? 'Walk' : 'Idle';
         remote.character.playAnimation(anim, dt);
         remote.label.position.set(

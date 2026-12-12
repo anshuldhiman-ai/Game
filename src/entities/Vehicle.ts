@@ -218,9 +218,11 @@ export class Vehicle {
     if (this.visual.wheelsAreInPlace) {
       const inPlace = this.visual.inPlaceWheels;
       if (!inPlace) return;
-      for (let i = 0; i < inPlace.length && i < spec.wheels.length; i++) {
+      for (let i = 0; i < inPlace.length; i++) {
         const w = inPlace[i];
-        const state = this.physics.wheelVisual(i);
+        const specIdx = w.specIndex ?? i;
+        if (specIdx >= spec.wheels.length) continue;
+        const state = this.physics.wheelVisual(specIdx);
         const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, -0.08, spec.maxSuspensionTravel * 0.55);
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);

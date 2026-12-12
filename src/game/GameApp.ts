@@ -195,6 +195,10 @@ export class GameApp {
           this.applyMonsoonState(monsoonActive);
         }
       },
+      (peerId) => {
+        this.voice?.onPeerJoined(peerId);
+        this.mp.sendWorldEnv(this.timeOfDayIndex, this.monsoon.active);
+      },
     );
 
     this.voice = new VoiceChat(
@@ -548,7 +552,7 @@ export class GameApp {
           this.ridingBusRemoteId = null;
           this.player.isSeated = false;
         } else {
-          const seatLocal = new THREE.Vector3(-0.62, 1.32, 1.4).applyAxisAngle(
+          const seatLocal = new THREE.Vector3(0.62, 0.42, 1.2).applyAxisAngle(
             new THREE.Vector3(0, 1, 0),
             busPose.yaw,
           );
@@ -597,21 +601,37 @@ export class GameApp {
 
     // ---- HUD ---------------------------------------------------------------
     const av = this.activeVehicle;
-    const speedMps = this.mode === 'driving' && av ? Math.abs(av.speed) : this.player.speed;
+    const ridingBusPose = this.ridingBusRemoteId ? this.mp.getRemoteBusPose(this.ridingBusRemoteId) : null;
+    const speedMps =
+      this.mode === 'driving' && av
+        ? Math.abs(av.speed)
+        : ridingBusPose
+          ? Math.abs(ridingBusPose.speed)
+          : this.player.speed;
     const kmh = Math.round(speedMps * 3.6);
     this.hudSpeedEl.textContent = String(kmh);
     this.hudModeEl.textContent =
       this.mode === 'driving' && av
         ? `DRIVING ${av.definition.name.toUpperCase()}`
-        : this.player.isSprinting
-          ? 'SPRINTING'
-          : 'ON FOOT';
+        : ridingBusPose
+          ? 'BUS PASSENGER'
+          : this.player.isSprinting
+            ? 'SPRINTING'
+            : 'ON FOOT';
     if (this.speedArcEl) {
-      const ratio = Math.min(1, kmh / 200);
+      const maxKmh = av?.definition.id === 'bus' || ridingBusPose ? 1000 : 320;
+      const ratio = Math.min(1, kmh / maxKmh);
       this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
     }
     if (this.hudGearEl) {
-      this.hudGearEl.textContent = this.mode === 'driving' && av ? av.physics.gear : 'P';
+      this.hudGearEl.textContent =
+        this.mode === 'driving' && av
+          ? av.physics.gear
+          : ridingBusPose
+            ? ridingBusPose.speed < -0.5
+              ? 'R'
+              : 'D'
+            : 'P';
     }
     if (this.hudNitroEl) {
       this.hudNitroEl.classList.toggle('active', Boolean(this.mode === 'driving' && av?.isBoosting));
@@ -739,6 +759,9 @@ export class GameApp {
       vehicleId: av ? av.definition.id : undefined,
       vehicleColor: av ? av.color : undefined,
       vehicleSpawnIndex: this.activeIndex >= 0 ? this.activeIndex : undefined,
+      headlightMode: this.mode === 'driving' ? this.headlightMode : 0,
+      braking: av ? av.isBraking : false,
+      reversing: av ? av.physics.isReversing : false,
       giantScale: this.currentGiantScale,
     });
     this.mp.updateRemotes(frameDt);
@@ -1408,16 +1431,33 @@ export class GameApp {
     const ctx = this.minimapCtx;
     if (!ctx) return;
 
-    const size = 144;
-    const scale = size / 290;
+    const size = 176;
+    const scale = size / 300;
     const toMap = (wx: number, wz: number): [number, number] => [
       size / 2 + (wx - 12) * scale,
       size / 2 + wz * scale,
     ];
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#0b1320';
+    const bgGrad = ctx.createRadialGradient(size / 2, size / 2, 12, size / 2, size / 2, size * 0.72);
+    bgGrad.addColorStop(0, '#0f1a2e');
+    bgGrad.addColorStop(1, '#070c16');
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, size, size);
+
+    // Subtle radar grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    ctx.lineWidth = 1;
+    for (let g = 28; g < size; g += 28) {
+      ctx.beginPath();
+      ctx.moveTo(g, 0);
+      ctx.lineTo(g, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, g);
+      ctx.lineTo(size, g);
+      ctx.stroke();
+    }
 
     // City road grid + East Airport connector
     ctx.strokeStyle = '#334155';
@@ -1496,9 +1536,56 @@ export class GameApp {
       drawDot(ai.mesh.group.position.x, ai.mesh.group.position.z, '#facc15', 2.0);
     }
 
-    // Player directional heading arrow
+    // Online Friends on Minimap (dot + name, or edge arrow + distance if off-map)
     const av = this.activeVehicle;
     const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    const friends = this.mp.getRemoteMapPositions();
+    for (const f of friends) {
+      const [fx, fy] = toMap(f.x, f.z);
+      const pad = 12;
+      const inBounds = fx >= pad && fx <= size - pad && fy >= pad && fy <= size - pad;
+      const distM = Math.round(Math.hypot(f.x - focus.x, f.z - focus.z));
+      const shortName = f.name.slice(0, 8);
+
+      if (inBounds) {
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.28)';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f472b6';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fdf2f8';
+        ctx.font = 'bold 8.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(shortName, fx, fy - 7);
+      } else {
+        const cx = Math.max(pad, Math.min(size - pad, fx));
+        const cy = Math.max(pad, Math.min(size - pad, fy));
+        const ang = Math.atan2(fy - size / 2, fx - size / 2);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#f472b6';
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, 4);
+        ctx.lineTo(-4, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.fillStyle = '#fbcfe8';
+        ctx.font = 'bold 8px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${shortName} ${distM}m`, cx, cy + (cy > size / 2 ? -9 : 11));
+      }
+    }
+
+    // Player directional heading arrow
     const heading = this.mode === 'driving' && av ? av.yaw : this.player.yaw;
     const [px, py] = toMap(focus.x, focus.z);
     ctx.save();

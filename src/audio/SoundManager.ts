@@ -191,11 +191,11 @@ export class SoundManager {
       //   idle 900 rpm, no throttle -> 0.42 * 0.32 * 0.45 = 0.060
       //   coasting at 7000 rpm      -> 0.42 * 0.90 * 0.45 = 0.170
       //   full throttle at redline  -> 0.42 * 1.00 * 1.00 = 0.420
-      const presence = 0.32 + 0.68 * Math.min(1, rpmNorm);
-      const level = 0.42 * presence * (0.45 + 0.55 * load) * (boosting ? 1.15 : 1);
-      this.engineBus.gain.setTargetAtTime(level, now, 0.08);
-      const cutoff = 420 + 1450 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
-      this.engineTone.frequency.setTargetAtTime(cutoff, now, 0.07);
+      const presence = 0.34 + 0.66 * Math.min(1, rpmNorm);
+      const level = 0.56 * presence * (0.48 + 0.52 * load) * (boosting ? 1.18 : 1);
+      this.engineBus.gain.setTargetAtTime(level, now, 0.07);
+      const cutoff = 520 + 2200 * (0.35 + 0.65 * load) * (0.45 + 0.55 * Math.min(1, rpmNorm));
+      this.engineTone.frequency.setTargetAtTime(cutoff, now, 0.06);
     }
 
     // Exhaust crackle on a lift-off or a gearshift, which is where a real

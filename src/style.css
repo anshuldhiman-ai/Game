@@ -298,12 +298,12 @@ canvas {
 }
 
 .minimap {
-  width: 144px;
-  height: 144px;
-  border-radius: 16px;
-  border: 1.5px solid rgba(255, 255, 255, 0.18);
-  background: rgba(10, 14, 22, 0.82);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  width: 176px;
+  height: 176px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  background: rgba(10, 14, 22, 0.88);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(56, 189, 248, 0.08);
   pointer-events: none;
 }
 
