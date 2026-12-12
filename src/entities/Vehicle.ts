@@ -108,7 +108,7 @@ export class Vehicle {
     color?: number,
   ) {
     this.definition = definition;
-    this.color = color;
+    this.color = color ?? definition.color;
 
     // Spawn with the wheels just touching: chassis origin sits one suspension
     // rest length plus one tyre radius above the road, plus a hair so it does

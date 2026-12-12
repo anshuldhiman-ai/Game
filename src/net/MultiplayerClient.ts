@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
 import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/VehicleBuilders';
-import { findVehicle } from '../entities/vehicle/VehicleCatalogue';
+import { findVehicle, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
@@ -382,7 +382,10 @@ export class MultiplayerClient {
 
       if (t.mode === 'driving') {
         const vid = t.vehicleId ?? 'auto';
-        this.ensureRemoteVehicle(remote, vid, t.vehicleColor);
+        const vColor =
+          t.vehicleColor ??
+          (typeof t.vehicleSpawnIndex === 'number' ? VEHICLE_SPAWNS[t.vehicleSpawnIndex]?.color : undefined);
+        this.ensureRemoteVehicle(remote, vid, vColor);
         remote.vehicleGroup.visible = true;
 
         const def = findVehicle(vid);
