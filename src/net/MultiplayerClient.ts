@@ -125,7 +125,7 @@ export class MultiplayerClient {
     const url = import.meta.env.VITE_SUPABASE_URL as string;
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
     this.supabase = createClient(url, key, {
-      realtime: { params: { eventsPerSecond: 20 } },
+      realtime: { params: { eventsPerSecond: 60 } },
     });
 
     const channel = this.supabase.channel(`room:${roomCode}`, {
@@ -247,7 +247,7 @@ export class MultiplayerClient {
   public broadcastState(state: Omit<PlayerNetState, 'id' | 'timestamp'>): void {
     if (!this.channel) return;
     const now = performance.now();
-    if (now - this.lastBroadcastAt < 50) return;
+    if (now - this.lastBroadcastAt < 16) return;
     this.lastBroadcastAt = now;
 
     void this.channel.send({
@@ -685,7 +685,12 @@ export class MultiplayerClient {
           remote.vehicleBody.setEnabled(false);
         }
         remote.character.isSeated = false;
+        remote.character.isCrouching = Boolean(t.crouching);
         if (remote.character.group.parent !== this.scene) {
+          // The avatar is a child of the seat while driving. Preserve its world
+          // pose before detaching or it briefly appears at the world origin.
+          remote.character.group.getWorldPosition(remote.character.group.position);
+          remote.character.group.getWorldQuaternion(remote.character.group.quaternion);
           this.scene.add(remote.character.group);
         }
         const gs = Math.max(1, t.giantScale ?? 1);
@@ -694,7 +699,7 @@ export class MultiplayerClient {
         remote.character.group.position.y = THREE.MathUtils.lerp(remote.character.group.position.y, remote.predY, posAlpha);
         remote.character.group.position.z = THREE.MathUtils.lerp(remote.character.group.position.z, remote.predZ, posAlpha);
         remote.character.group.rotation.y = lerpAngle(remote.character.group.rotation.y, remote.predYaw, rotAlpha);
-        const anim = t.speed > 6.0 ? 'Run' : t.speed > 0.35 ? 'Walk' : 'Idle';
+        const anim = t.crouching ? 'Crouch' : t.speed > 6.0 ? 'Run' : t.speed > 0.35 ? 'Walk' : 'Idle';
         remote.character.playAnimation(anim, dt);
         remote.label.position.set(
           remote.character.group.position.x,

@@ -3,7 +3,7 @@ import type { InputState } from '../types';
 export class InputManager {
   public cameraYaw = 0;
   public cameraPitch = 0.24;
-  public cameraDistance = 9.0;
+  public cameraDistance = 6.5;
   public cameraSensitivity = 1.0;
   public isDragging = false;
   private isTouchDevice = false;
@@ -22,6 +22,11 @@ export class InputManager {
   private voiceToggleQueued = false;
   private speedCheatToggleQueued = false;
   private resetCarsQueued = false;
+  private fireQueued = false;
+  private fireHeld = false;
+  private battleToggleQueued = false;
+  private ytToggleQueued = false;
+  private battleMode = false;
   private lastSpeedCheatDigitAt = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -78,6 +83,10 @@ export class InputManager {
     if (!e.repeat && e.code === 'KeyU') {
       this.resetCarsQueued = true;
     }
+    if (!e.repeat && e.code === 'KeyY') {
+      this.ytToggleQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyB') this.battleToggleQueued = true;
     if (!e.repeat && (e.code === 'Digit6' || e.code === 'Numpad6')) {
       this.lastSpeedCheatDigitAt = performance.now();
     } else if (!e.repeat && (e.code === 'Digit9' || e.code === 'Numpad9')) {
@@ -96,15 +105,28 @@ export class InputManager {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.button === 0 && this.battleMode) {
+      this.fireQueued = true;
+      this.fireHeld = true;
+      if (document.pointerLockElement !== this.domElement) void this.toggleMouseMode();
+      return;
+    }
     this.isDragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
   };
 
+  public setBattleMode(enabled: boolean): void {
+    this.battleMode = enabled;
+    const touchFire = document.getElementById('touch-fire');
+    if (touchFire) touchFire.hidden = !enabled;
+  }
+
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.isDragging) return;
-    const dx = e.clientX - this.lastPointerX;
-    const dy = e.clientY - this.lastPointerY;
+    if (!this.isDragging && document.pointerLockElement !== this.domElement) return;
+    const locked = document.pointerLockElement === this.domElement;
+    const dx = locked ? e.movementX : e.clientX - this.lastPointerX;
+    const dy = locked ? e.movementY : e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
 
@@ -112,8 +134,21 @@ export class InputManager {
     this.cameraPitch = Math.max(0.12, Math.min(1.15, this.cameraPitch + dy * 0.0045 * this.cameraSensitivity));
   };
 
+  public async toggleMouseMode(): Promise<void> {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+      return;
+    }
+    try {
+      await this.domElement.requestPointerLock();
+    } catch {
+      // Pointer lock may be unavailable in an embedded or insecure context.
+    }
+  }
+
   private onPointerUp = (): void => {
     this.isDragging = false;
+    this.fireHeld = false;
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -164,6 +199,19 @@ export class InputManager {
       e.stopPropagation();
       this.interactQueued = true;
     });
+
+    const touchFire = document.getElementById('touch-fire');
+    touchFire?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.fireQueued = true;
+      this.fireHeld = true;
+    });
+    const relFire = () => {
+      this.fireHeld = false;
+    };
+    touchFire?.addEventListener('pointerup', relFire);
+    touchFire?.addEventListener('pointercancel', relFire);
+    touchFire?.addEventListener('pointerleave', relFire);
   }
 
   public sample(): InputState {
@@ -193,6 +241,12 @@ export class InputManager {
     this.speedCheatToggleQueued = false;
     const resetCarsPressed = this.resetCarsQueued;
     this.resetCarsQueued = false;
+    const firePressed = this.fireQueued;
+    this.fireQueued = false;
+    const battleTogglePressed = this.battleToggleQueued;
+    this.battleToggleQueued = false;
+    const ytTogglePressed = this.ytToggleQueued;
+    this.ytToggleQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -200,6 +254,7 @@ export class InputManager {
       left: this.keys.has('KeyA') || this.keys.has('ArrowLeft'),
       right: this.keys.has('KeyD') || this.keys.has('ArrowRight'),
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
       jump: this.keys.has('Space'),
       interactPressed,
       cameraSwitchPressed,
@@ -215,6 +270,10 @@ export class InputManager {
       speedCheatTogglePressed,
       resetCarsPressed,
       grenadeHeld: this.keys.has('KeyX'),
+      firePressed,
+      fireHeld: this.fireHeld,
+      battleTogglePressed,
+      ytTogglePressed,
     };
   }
 

@@ -200,11 +200,13 @@ export class SoundManager {
       this.engineTone.frequency.setTargetAtTime(cutoff, now, 0.06);
     }
 
-    // Exhaust crackle on a lift-off or a gearshift, which is where a real
-    // exhaust barks.
+    // Exhaust crackle ("patakhey") on lift-off, gearshift, or Supra-style boost bursts
     const lifted = this.prevThrottle > 0.5 && throttle < 0.1;
-    if ((this.model.justShifted || (lifted && rpmNorm > 0.35)) && now - this.lastOverrunAt > 0.3) {
+    if ((this.model.justShifted || (lifted && rpmNorm > 0.35) || (boosting && Math.random() < 0.08)) && now - this.lastOverrunAt > 0.22) {
       this.playOverrun(ctx, profile, 0.5 + rpmNorm * 0.5);
+      if (profile === 'car') {
+        this.playPatakhey(0.65 + rpmNorm * 0.35);
+      }
       this.lastOverrunAt = now;
     }
     this.prevThrottle = throttle;
@@ -419,6 +421,79 @@ export class SoundManager {
       return;
     }
     this.playSynthHorn(ctx, vehicle);
+  }
+
+  public playGunshot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1900, t);
+      filter.frequency.exponentialRampToValueAtTime(520, t + 0.11);
+      filter.Q.value = 0.9;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.55, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(this.sfxBus as GainNode);
+      src.start(t);
+      src.stop(t + 0.13);
+    }
+
+    const thump = ctx.createOscillator();
+    thump.type = 'sawtooth';
+    thump.frequency.setValueAtTime(175, t);
+    thump.frequency.exponentialRampToValueAtTime(48, t + 0.08);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.42, t);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    thump.connect(tg);
+    tg.connect(this.sfxBus as GainNode);
+    thump.start(t);
+    thump.stop(t + 0.1);
+  }
+
+  public playPatakhey(strength = 1): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const pops = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < pops; i++) {
+      const delay = i * (0.045 + Math.random() * 0.055);
+      const t = ctx.currentTime + delay;
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1250 + Math.random() * 900, t);
+        bp.Q.value = 1.4;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.38 * strength, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxBus as GainNode);
+        src.start(t);
+        src.stop(t + 0.09);
+      }
+      const boom = ctx.createOscillator();
+      boom.type = 'triangle';
+      boom.frequency.setValueAtTime(130 + Math.random() * 45, t);
+      boom.frequency.exponentialRampToValueAtTime(38, t + 0.07);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.32 * strength, t);
+      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+      boom.connect(bg);
+      bg.connect(this.sfxBus as GainNode);
+      boom.start(t);
+      boom.stop(t + 0.08);
+    }
   }
 
   public playSlap(): void {

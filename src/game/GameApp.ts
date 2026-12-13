@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SoundManager } from '../audio/SoundManager';
+import { YouTubePlayer } from '../audio/YouTubePlayer';
 import { AutoRickshaw } from '../entities/AutoRickshaw';
 import { MaleCharacter } from '../entities/MaleCharacter';
 import { PedestrianCrowd, type VehicleProbe } from '../entities/PedestrianCrowd';
@@ -85,6 +86,7 @@ export class GameApp {
   private voice!: VoiceChat;
 
   private mode: PlayerMode = 'foot';
+  private battleMode = false;
   private playerName: string;
   private animFrameId = 0;
   private lastTime = performance.now();
@@ -99,7 +101,7 @@ export class GameApp {
   private prevCamPitch = 0.24;
   private visionOffsetX = 0;
   private visionOffsetY = 0;
-  private smoothedCamDist = 9.0;
+  private smoothedCamDist = 6.5;
 
   // Entry / exit transition
   private transitionStartPos = new THREE.Vector3();
@@ -123,6 +125,13 @@ export class GameApp {
     age: number;
   }> = [];
   private fireballs: Array<{ mesh: THREE.Mesh; age: number }> = [];
+  private banTimer = 0;
+  private fireCooldown = 0;
+  private ytPlayer!: YouTubePlayer;
+  private ytStatusEl = document.getElementById('yt-status');
+  private banOverlayEl = document.getElementById('ban-overlay');
+  private banReasonEl = document.getElementById('ban-reason');
+  private banCountdownEl = document.getElementById('ban-countdown');
   private grenadeHudEl = document.getElementById('grenade-hud');
   private grenadeTimerEl = document.getElementById('grenade-timer');
   private aimLine!: THREE.Line;
@@ -196,12 +205,24 @@ export class GameApp {
     this.setupSkyAndLighting();
 
     // Built after the sky so the first frame already has the full chain.
-    this.postfx = new PostFX(this.renderer, this.scene, this.camera, 'balanced');
+    const isMobileDevice =
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0 ||
+      window.matchMedia('(pointer: coarse)').matches;
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, isMobileDevice ? 'performance' : 'balanced');
     this.postfx.setSize(window.innerWidth, window.innerHeight);
     this.updateFxHud();
 
     this.gta = new GtaSystems((spot) => this.teleportTo(spot));
     this.input = new InputManager(this.renderer.domElement);
+    this.input.setBattleMode(false);
+    const mouseModeBtn = document.getElementById('hud-mouse-btn');
+    mouseModeBtn?.addEventListener('click', () => void this.input.toggleMouseMode());
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === this.renderer.domElement;
+      mouseModeBtn?.classList.toggle('live', locked);
+      if (mouseModeBtn) mouseModeBtn.textContent = locked ? '🖱 Mouse On (Esc)' : '🖱 Mouse Mode';
+    });
     this.mp = new MultiplayerClient(
       this.scene,
       (count, statusText) => {
@@ -296,6 +317,7 @@ export class GameApp {
       }
     });
     this.setupMobileSettingsPanel();
+    this.setupYouTubeAndBattleUi();
     document.getElementById('hud-reset-cars-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       (e.currentTarget as HTMLButtonElement).blur();
@@ -304,6 +326,7 @@ export class GameApp {
     this.volGameInput?.addEventListener('input', () => {
       const pct = Number(this.volGameInput!.value);
       this.sound.setMasterVolume(pct / 100);
+      this.ytPlayer?.setVolume(pct);
       if (this.volGameVal) this.volGameVal.textContent = `${pct}%`;
     });
     this.volMicInput?.addEventListener('input', () => {
@@ -505,10 +528,35 @@ export class GameApp {
       this.fpsLastUpdate = now;
     }
 
+    if (this.banTimer > 0) {
+      this.banTimer = Math.max(0, this.banTimer - frameDt);
+      if (this.banCountdownEl) {
+        this.banCountdownEl.textContent = String(Math.ceil(this.banTimer));
+      }
+      if (this.banTimer === 0) {
+        if (this.banOverlayEl) this.banOverlayEl.hidden = true;
+        this.player.teleport(0, 0.5, 14);
+      }
+      this.postfx.render(frameDt);
+      return;
+    }
+
     const sampled = this.input.sample();
+    if (sampled.ytTogglePressed) {
+      const ytPanel = document.getElementById('yt-panel');
+      if (ytPanel) ytPanel.hidden = !ytPanel.hidden;
+    }
     if (sampled.speedCheatTogglePressed) {
       this.speedCheatEnabled = !this.speedCheatEnabled;
       if (this.speedCheatPanel) this.speedCheatPanel.hidden = !this.speedCheatEnabled;
+    }
+    if (sampled.battleTogglePressed) {
+      this.toggleBattleMode();
+    }
+    if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - frameDt);
+    if ((sampled.firePressed || sampled.fireHeld) && this.fireCooldown === 0 && this.battleMode && this.mode === 'foot' && this.player.transitionMode === 'none') {
+      this.fireCooldown = 0.11;
+      this.fireBattleShot();
     }
     if (sampled.cameraSwitchPressed) {
       this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
@@ -703,7 +751,9 @@ export class GameApp {
     const kmh = Math.round(speedMps * 3.6);
     this.hudSpeedEl.textContent = String(kmh);
     this.hudModeEl.textContent =
-      this.mode === 'driving' && av
+      this.battleMode && this.mode === 'foot'
+        ? `BATTLE • AK-47${this.player.isCrouching ? ' • CROUCH' : ''}`
+        : this.mode === 'driving' && av
         ? `DRIVING ${av.definition.name.toUpperCase()}`
         : ridingBusPose
           ? 'BUS PASSENGER'
@@ -761,17 +811,41 @@ export class GameApp {
     this.updateGiantPower(frameDt, activeFocusPos);
     this.crowd.update(frameDt, activeFocusPos, Boolean(sampled.hornPressed));
 
-    // ---- Bulldozer Demolition & Front-Blade Instant Kill -----------------
+    // ---- Bulldozer Demolition, Car Crushing & Ram Mandir Protection --------
     if (this.mode === 'driving' && av && av.definition.id === 'bulldozer') {
       const fwdX = Math.sin(av.yaw);
       const fwdZ = Math.cos(av.yaw);
       const bladeX = av.group.position.x + fwdX * 3.0;
       const bladeZ = av.group.position.z + fwdZ * 3.0;
 
+      // Ram Mandir is strictly protected: touching/deforming it causes an immediate 20s ban!
+      const rm = this.world.ramMandirBounds;
+      if (Math.hypot(bladeX - rm.cx, bladeZ - rm.cz) < rm.radius + 2.6) {
+        this.triggerBan(20, 'Ram Mandir is protected! You cannot destroy or deform it.');
+        return;
+      }
+
       for (const d of this.world.destructibles) {
         if (d.destroyed) continue;
         if (Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 2.4) {
           this.demolishStructure(d.id, true);
+        }
+      }
+
+      // Bulldozer crushes & launches other cars in front of its blade
+      for (let vi = 0; vi < this.vehicles.length; vi++) {
+        if (vi === this.activeIndex) continue;
+        const other = this.vehicles[vi];
+        if (!other.group.visible) continue;
+        const dist = Math.hypot(bladeX - other.group.position.x, bladeZ - other.group.position.z);
+        if (dist < 3.6) {
+          if (!other.isBurning) {
+            other.applyExplosionDamage(2);
+            this.mp.sendCarDamage(vi, other.damageHits);
+          }
+          const m = other.definition.spec.mass;
+          other.physics.body.applyImpulse({ x: fwdX * m * 6.5, y: m * 3.2, z: fwdZ * m * 6.5 }, true);
+          this.sound.playCrash(0.85, 'metal');
         }
       }
 
@@ -898,6 +972,7 @@ export class GameApp {
       braking: av ? av.isBraking : false,
       reversing: av ? av.physics.isReversing : false,
       giantScale: this.currentGiantScale,
+      crouching: this.mode === 'foot' && this.player.isCrouching,
     });
     this.mp.updateRemotes(frameDt);
 
@@ -1003,6 +1078,88 @@ export class GameApp {
     ring.lookAt(this.camera.position);
     this.scene.add(ring);
     this.slapEffects.push({ ring, age: 0 });
+  }
+
+  private fireBattleShot(): void {
+    this.sound.unlock();
+    this.sound.playGunshot();
+    this.player.triggerFire();
+
+    const direction = new THREE.Vector3();
+    this.camera.getWorldDirection(direction);
+    const yaw = Math.atan2(direction.x, direction.z);
+    this.player.yaw = yaw;
+
+    const muzzlePos = this.player.group.position
+      .clone()
+      .add(new THREE.Vector3(Math.sin(yaw) * 0.65, this.player.isCrouching ? 0.92 : 1.38, Math.cos(yaw) * 0.65));
+
+    // Check Ram Mandir protection
+    const rm = this.world.ramMandirBounds;
+    const toRm = new THREE.Vector3(rm.cx - muzzlePos.x, 0, rm.cz - muzzlePos.z);
+    const projRm = toRm.dot(direction);
+    if (projRm > 0 && projRm < 75) {
+      const closestRm = muzzlePos.clone().addScaledVector(direction, projRm);
+      if (Math.hypot(closestRm.x - rm.cx, closestRm.z - rm.cz) < rm.radius) {
+        this.triggerBan(20, 'Ram Mandir is protected! Firing at it is banned.');
+        return;
+      }
+    }
+
+    // Check vehicle hit along ray
+    let hitPos: THREE.Vector3 | null = null;
+    let bestDist = 75;
+    for (let vi = 0; vi < this.vehicles.length; vi++) {
+      const v = this.vehicles[vi];
+      if (!v.group.visible) continue;
+      const toV = v.group.position.clone().sub(muzzlePos);
+      const proj = toV.dot(direction);
+      if (proj > 0 && proj < bestDist) {
+        const pt = muzzlePos.clone().addScaledVector(direction, proj);
+        if (pt.distanceTo(v.group.position) < Math.max(v.definition.spec.half[0], v.definition.spec.half[2]) + 0.6) {
+          bestDist = proj;
+          hitPos = pt;
+          this.sound.playCrash(0.42, 'metal');
+          this.spawnSlapEffect(pt);
+          if (Math.random() < 0.35) {
+            v.applyExplosionDamage(1);
+            this.mp.sendCarDamage(vi, v.damageHits);
+          }
+          break;
+        }
+      }
+    }
+
+    // Check pedestrian hit along ray
+    const pedProbe = new THREE.Vector3();
+    for (let step = 4; step <= 48; step += 4) {
+      const samplePt = muzzlePos.clone().addScaledVector(direction, step);
+      if (this.crowd.slapNearest(samplePt, direction, pedProbe, 2.2)) {
+        hitPos = pedProbe;
+        this.spawnSlapEffect(pedProbe);
+        break;
+      }
+    }
+
+    // Check remote player hit
+    const target = this.mp.findNearestRemotePlayer(muzzlePos, direction, 70);
+    if (target) {
+      hitPos = target.hitPos;
+      this.mp.sendSlap(target.id, this.playerName, direction.x, direction.z);
+      this.spawnSlapEffect(target.hitPos);
+    }
+
+    const end = hitPos ?? muzzlePos.clone().addScaledVector(direction, 75);
+    const tracer = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([muzzlePos, end]),
+      new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.95 }),
+    );
+    this.scene.add(tracer);
+    window.setTimeout(() => {
+      this.scene.remove(tracer);
+      tracer.geometry.dispose();
+      (tracer.material as THREE.Material).dispose();
+    }, 65);
   }
 
   private updateSlapEffects(dt: number): void {
@@ -1298,6 +1455,11 @@ export class GameApp {
   }
 
   private triggerExplosion(pos: THREE.Vector3): void {
+    const rm = this.world.ramMandirBounds;
+    if (Math.hypot(pos.x - rm.cx, pos.z - rm.cz) < rm.radius + 6) {
+      this.triggerBan(20, 'Ram Mandir is protected! Explosives are banned near it.');
+      return;
+    }
     this.sound.playCrash(1.0, 'stone');
     this.sound.playCrash(0.95, 'metal');
     this.gta.reportCrash(1.0);
@@ -1759,6 +1921,86 @@ export class GameApp {
     this.postfx.setSize(window.innerWidth, window.innerHeight);
   };
 
+  private triggerBan(seconds: number, reason: string): void {
+    this.banTimer = Math.max(this.banTimer, seconds);
+    if (this.mode === 'driving') {
+      this.activeVehicle?.physics.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.beginExit();
+    }
+    if (this.banReasonEl) this.banReasonEl.textContent = reason;
+    if (this.banCountdownEl) this.banCountdownEl.textContent = String(Math.ceil(this.banTimer));
+    if (this.banOverlayEl) this.banOverlayEl.hidden = false;
+  }
+
+  private toggleBattleMode(): void {
+    this.battleMode = !this.battleMode;
+    this.input.setBattleMode(this.battleMode);
+    this.player.setBattleMode(this.battleMode);
+    const btn = document.getElementById('hud-battle-btn');
+    btn?.classList.toggle('live', this.battleMode);
+    this.gta.triggerBloodFlash(this.battleMode ? 'BATTLE MODE • AK-47 READY' : 'FREE ROAM');
+  }
+
+  private setupYouTubeAndBattleUi(): void {
+    this.ytPlayer = new YouTubePlayer('yt-audio-host', (status) => {
+      if (this.ytStatusEl) this.ytStatusEl.textContent = status;
+    });
+
+    const ytBtn = document.getElementById('hud-yt-btn') as HTMLButtonElement | null;
+    const ytPanel = document.getElementById('yt-panel');
+    const ytInput = document.getElementById('yt-url-input') as HTMLInputElement | null;
+    const ytPlay = document.getElementById('yt-play-btn') as HTMLButtonElement | null;
+    const ytPause = document.getElementById('yt-pause-btn') as HTMLButtonElement | null;
+    const ytStop = document.getElementById('yt-stop-btn') as HTMLButtonElement | null;
+
+    ytBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ytBtn.blur();
+      if (ytPanel) ytPanel.hidden = !ytPanel.hidden;
+    });
+    ytPlay?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ytInput?.value) {
+        this.ytPlayer.playUrl(ytInput.value);
+      }
+    });
+    ytPause?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.ytPlayer.togglePlayPause();
+    });
+    ytStop?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.ytPlayer.stop();
+    });
+
+    document.getElementById('hud-battle-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.toggleBattleMode();
+    });
+
+    // Portrait mobile rotate hint
+    const rotateHint = document.getElementById('rotate-hint');
+    const rotateBtn = document.getElementById('rotate-now-btn');
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const updateRotateHint = () => {
+      if (!rotateHint) return;
+      rotateHint.hidden = !(isTouch && window.innerHeight > window.innerWidth);
+    };
+    window.addEventListener('resize', updateRotateHint);
+    updateRotateHint();
+    rotateBtn?.addEventListener('click', async () => {
+      try {
+        await document.documentElement.requestFullscreen?.();
+        const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+        await orient?.lock?.('landscape');
+      } catch {
+        // Ignore if browser restricts orientation lock
+      }
+      updateRotateHint();
+    });
+  }
+
   private setupMobileSettingsPanel(): void {
     const settingsBtn = document.getElementById('hud-settings-btn') as HTMLButtonElement | null;
     const settingsPanel = document.getElementById('settings-panel');
@@ -2203,6 +2445,7 @@ export class GameApp {
     if (tx >= -10 && tx <= size + 10 && ty >= -10 && ty <= size + 10) {
       ctx.fillText('TAJ', tx, ty + 0.5);
     }
+    drawPin(-54, -64, '#ff6b00', 'RAM');
     drawPin(0, 118, '#d97706', 'IG');
     drawPin(31, 104, '#16a34a', 'P');
     drawPin(-96, 0, '#6366f1', 'FLY');
@@ -2311,6 +2554,7 @@ export class GameApp {
     this.input.dispose();
     this.driftMarks.dispose();
     this.sound.dispose();
+    this.ytPlayer?.dispose();
     this.gta.dispose();
     this.postfx.dispose();
     this.envTarget?.dispose();

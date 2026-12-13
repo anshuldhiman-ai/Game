@@ -33,6 +33,7 @@ export interface PlayerNetState {
   braking?: boolean;
   reversing?: boolean;
   giantScale?: number;
+  crouching?: boolean;
   timestamp: number;
 }
 
@@ -42,6 +43,7 @@ export interface InputState {
   left: boolean;
   right: boolean;
   sprint: boolean;
+  crouch: boolean;
   jump: boolean;
   interactPressed: boolean;
   cameraSwitchPressed?: boolean;
@@ -57,4 +59,8 @@ export interface InputState {
   speedCheatTogglePressed?: boolean;
   resetCarsPressed?: boolean;
   grenadeHeld?: boolean;
+  firePressed?: boolean;
+  fireHeld?: boolean;
+  battleTogglePressed?: boolean;
+  ytTogglePressed?: boolean;
 }

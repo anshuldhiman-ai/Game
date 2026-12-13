@@ -220,6 +220,7 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
 export class IndiaWorld {
   public readonly group = new THREE.Group();
   public readonly destructibles: DestructibleStructure[] = [];
+  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 18 };
   private physics: PhysicsWorld;
   private stoneBump = makeNoiseBumpTexture(256, 30);
   private asphaltMaps: SurfaceMaps = makeAsphaltMaps();
@@ -239,6 +240,7 @@ export class IndiaWorld {
     this.buildGroundAndRoads();
     this.build3DRoadDetailsAndRoundabout();
     this.buildTajMahal();
+    this.buildRamMandir();
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
     this.buildBoundaryWalls();
@@ -1057,6 +1059,108 @@ export class IndiaWorld {
     this.physics.addStaticBox(1.1, baseTop + 0.48, tajZ, 1.2, 0.95, 2.3);
   }
 
+  private buildRamMandir(): void {
+    const rx = this.ramMandirBounds.cx;
+    const rz = this.ramMandirBounds.cz;
+    const temple = new THREE.Group();
+    const sandstoneMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        color: 0xe2a87e,
+        roughness: 0.78,
+        bumpMap: this.stoneBump,
+        bumpScale: 0.03,
+      }),
+      'stone',
+    );
+    const trimMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xc97b53, roughness: 0.8 }),
+      'stone',
+    );
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.88,
+      roughness: 0.2,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.15,
+    });
+    const saffronMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b00,
+      emissive: 0xff6b00,
+      emissiveIntensity: 0.35,
+      roughness: 0.5,
+      side: THREE.DoubleSide,
+    });
+
+    // Stepped Jagati Sandstone Plinth
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(28, 1.8, 32), trimMat);
+    plinth.position.set(rx, 0.9, rz);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    temple.add(plinth);
+    this.physics.addStaticBox(rx, 0.9, rz, 28, 1.8, 32);
+
+    // Grand Entry Steps (+Z facing)
+    for (let s = 0; s < 5; s++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(8, 0.36, 0.9), sandstoneMat);
+      step.position.set(rx, 0.18 + s * 0.36, rz + 16 + (4 - s) * 0.85);
+      temple.add(step);
+    }
+
+    // Sanctum & Mandapa Halls
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(16, 7.2, 20), sandstoneMat);
+    hall.position.set(rx, 1.8 + 3.6, rz - 1);
+    hall.castShadow = true;
+    hall.receiveShadow = true;
+    temple.add(hall);
+    this.physics.addStaticBox(rx, 5.4, rz - 1, 16, 7.2, 20);
+
+    // Ornate Carved Columns along Perimeter
+    for (const sx of [-7.5, -3.5, 3.5, 7.5]) {
+      for (const sz of [-10, -4, 2, 8]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 7.2, 10), trimMat);
+        col.position.set(rx + sx, 5.4, rz + sz);
+        col.castShadow = true;
+        temple.add(col);
+      }
+    }
+
+    // 3 Tiered Mandapa Domes (Nritya, Rang, Gudh Mandapa)
+    for (const [dz, r, h] of [
+      [7.5, 2.8, 3.4],
+      [2.5, 3.4, 4.4],
+      [-2.5, 3.8, 5.2],
+    ] as const) {
+      const dome = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), sandstoneMat);
+      dome.position.set(rx, 9.0 + h / 2, rz + dz);
+      dome.castShadow = true;
+      temple.add(dome);
+      const kalash = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 1.1, 8), goldMat);
+      kalash.position.set(rx, 9.0 + h + 0.5, rz + dz);
+      temple.add(kalash);
+    }
+
+    // Towering Nagara Shikhara Spire over Garbhagriha
+    const shikhara = new THREE.Mesh(new THREE.ConeGeometry(4.6, 13.5, 8), trimMat);
+    shikhara.position.set(rx, 9.0 + 6.75, rz - 7.5);
+    shikhara.castShadow = true;
+    temple.add(shikhara);
+
+    const amalaka = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.7, 12), goldMat);
+    amalaka.position.set(rx, 22.8, rz - 7.5);
+    temple.add(amalaka);
+
+    const mainKalash = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.35, 2.6, 10), goldMat);
+    mainKalash.position.set(rx, 24.4, rz - 7.5);
+    temple.add(mainKalash);
+
+    // Saffron Dhwaja Flag at Apex
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.3), saffronMat);
+    flag.position.set(rx + 1.4, 25.0, rz - 7.5);
+    temple.add(flag);
+
+    this.group.add(temple);
+  }
+
   private buildIndianNeighborhood(): void {
     const specs: Array<{
       x: number;
@@ -1418,63 +1522,77 @@ export class IndiaWorld {
       [-34, 24], [34, 24], [-34, 4], [34, 4],
     ];
 
-    for (const [x, z] of treeCoords) {
+    for (const [tIdx, [x, z]] of treeCoords.entries()) {
+      const treeGroup = new THREE.Group();
+      this.group.add(treeGroup);
+
       const planter = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.28, 10), planterMat);
       planter.position.set(x, 0.14, z);
       planter.receiveShadow = true;
-      this.group.add(planter);
+      treeGroup.add(planter);
 
       // Flared root collar + main trunk + angled limbs
       const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.66, 0.7, 10), trunkMat);
       rootFlare.position.set(x, 0.35, z);
-      this.group.add(rootFlare);
+      treeGroup.add(rootFlare);
 
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 3.6, 10), trunkMat);
       trunk.position.set(x, 1.8, z);
       trunk.castShadow = true;
-      this.group.add(trunk);
+      treeGroup.add(trunk);
 
       const branchL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 1.7, 8), trunkMat);
       branchL.position.set(x - 0.52, 3.35, z + 0.25);
       branchL.rotation.z = 0.58;
       branchL.rotation.x = 0.22;
-      this.group.add(branchL);
+      treeGroup.add(branchL);
 
       const branchR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 1.6, 8), trunkMat);
       branchR.position.set(x + 0.55, 3.45, z - 0.25);
       branchR.rotation.z = -0.54;
       branchR.rotation.x = -0.2;
-      this.group.add(branchR);
+      treeGroup.add(branchR);
 
       // 5-cluster layered organic canopy (shaded base + mid + sunlit tips)
       const crownBase = new THREE.Mesh(new THREE.DodecahedronGeometry(2.05, 1), leafDeepMat);
       crownBase.position.set(x, 4.05, z);
       crownBase.scale.set(1.22, 0.72, 1.22);
       crownBase.castShadow = true;
-      this.group.add(crownBase);
+      treeGroup.add(crownBase);
 
       const crownMain = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), leafMat);
       crownMain.position.set(x + 0.4, 4.75, z + 0.25);
       crownMain.scale.set(1.12, 0.85, 1.12);
       crownMain.castShadow = true;
-      this.group.add(crownMain);
+      treeGroup.add(crownMain);
 
       const crownTop = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafHiMat);
       crownTop.position.set(x + 0.15, 5.65, z - 0.15);
       crownTop.castShadow = true;
-      this.group.add(crownTop);
+      treeGroup.add(crownTop);
 
       const crownSideL = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafMat);
       crownSideL.position.set(x - 1.05, 4.15, z + 0.55);
       crownSideL.castShadow = true;
-      this.group.add(crownSideL);
+      treeGroup.add(crownSideL);
 
       const crownSideR = new THREE.Mesh(new THREE.DodecahedronGeometry(1.25, 1), leafHiMat);
       crownSideR.position.set(x + 1.05, 4.35, z - 0.55);
       crownSideR.castShadow = true;
-      this.group.add(crownSideR);
+      treeGroup.add(crownSideR);
 
-      this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
+      const treeBody = this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
+      this.destructibles.push({
+        id: `tree-${tIdx}`,
+        name: `Tree #${tIdx + 1}`,
+        mesh: treeGroup,
+        bodies: [treeBody],
+        cx: x,
+        cz: z,
+        radius: 1.8,
+        color: 0x2c6b34,
+        destroyed: false,
+      });
     }
 
     const lampCoords: Array<[number, number, number]> = [

@@ -1,9 +1,13 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#090d14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -42,6 +46,7 @@
           <div id="lobby-error" class="error-msg" hidden></div>
 
           <button id="join-btn" type="submit">Enter World</button>
+          <button id="btn-install-app" type="button" class="settings-action-btn" hidden>📲 Install App on Phone</button>
         </form>
 
         <div id="connection-hint" class="hint"></div>
@@ -58,13 +63,30 @@
         <div class="pill">FX <strong id="hud-fx">BALANCED</strong></div>
         <button id="hud-mic-btn" type="button" class="pill mic-btn">🎤 Mic OFF (V)</button>
         <button id="hud-audio-btn" type="button" class="pill mic-btn">🔊 Audio</button>
+        <button id="hud-yt-btn" type="button" class="pill mic-btn" title="YouTube Song Player (Y)">🎵 YT Music (Y)</button>
+        <button id="hud-battle-btn" type="button" class="pill mic-btn" title="Toggle AK-47 Battle Mode (B)">⚔️ Battle (B)</button>
         <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset All Cars (U)">🔄 Reset Cars</button>
         <button id="hud-settings-btn" type="button" class="pill mic-btn" title="Controls & Display Settings">⚙️</button>
+      </div>
+
+      <div id="yt-panel" class="audio-mixer-panel yt-panel" hidden>
+        <div class="mixer-title">🎵 YouTube Music Player (Y)</div>
+        <div class="yt-input-row">
+          <input id="yt-url-input" type="url" placeholder="Paste any YouTube link..." />
+          <button id="yt-play-btn" type="button" class="yt-btn primary">▶</button>
+        </div>
+        <div class="yt-controls-row">
+          <button id="yt-pause-btn" type="button" class="yt-btn">⏯ Pause/Play</button>
+          <button id="yt-stop-btn" type="button" class="yt-btn">⏹ Stop</button>
+          <span id="yt-status" class="yt-status">Idle</span>
+        </div>
+        <div id="yt-audio-host" class="yt-audio-host" aria-hidden="true"></div>
       </div>
 
       <div id="settings-panel" class="audio-mixer-panel settings-panel" hidden>
         <div class="mixer-title">Controls &amp; Display</div>
         <button id="btn-fullscreen-rotate" type="button" class="settings-action-btn">⛶ Fullscreen &amp; Rotate Landscape</button>
+        <button id="hud-install-btn" type="button" class="settings-action-btn" hidden>📲 Install App on Phone</button>
         <label class="mixer-row">
           <span>Touch Controls</span>
           <select id="touch-mode-select" class="settings-select">
@@ -201,6 +223,8 @@
         </div>
         <div class="action-pad">
           <div class="action-row">
+            <button type="button" id="touch-fire" class="touch-btn action fire" hidden>🔫 FIRE</button>
+            <button type="button" data-key="KeyB" class="touch-btn action small">⚔️ BATTLE</button>
             <button type="button" data-key="KeyX" class="touch-btn action small">💣 GRENADE</button>
             <button type="button" data-key="KeyL" class="touch-btn action small">LIGHTS</button>
             <button type="button" data-key="KeyC" class="touch-btn action small">CAM</button>
@@ -212,6 +236,19 @@
           </div>
           <button type="button" data-key="Space" class="touch-btn action wide">JUMP / BRAKE</button>
         </div>
+      </div>
+
+      <div id="ban-overlay" class="ban-overlay" hidden>
+        <div class="ban-card">
+          <h2>⛔ TEMPORARILY BANNED</h2>
+          <p id="ban-reason">Ram Mandir is protected! Do not destroy or attack it.</p>
+          <div class="ban-timer">Resuming in <strong id="ban-countdown">20</strong>s</div>
+        </div>
+      </div>
+
+      <div id="rotate-hint" class="rotate-hint" hidden>
+        <span>📱 Rotate phone to Landscape for best experience</span>
+        <button id="rotate-now-btn" type="button">↻ Rotate</button>
       </div>
     </div>
 

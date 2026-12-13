@@ -100,6 +100,11 @@ export class Vehicle {
   private flamePuffs: Array<{ mesh: THREE.Mesh; phase: number; speed: number; radius: number }> = [];
   private smokePuffs: Array<{ mesh: THREE.Mesh; phase: number; speed: number; driftX: number; driftZ: number }> = [];
   private fireTime = 0;
+  private exhaustGroup: THREE.Group | null = null;
+  private exhaustFlames: THREE.Mesh[] = [];
+  private exhaustGasPuffs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  private backfireTimer = 0;
+  private prevBoosting = false;
   private doorTarget = 0;
   private doorCurrent = 0;
   /** Which side's door is open: +1 right, -1 left, 0 none. */
@@ -191,6 +196,7 @@ export class Vehicle {
     this.syncDoorVisual(dt);
     this.syncDetails(dt);
     this.updateFireAnimation(dt);
+    this.updateExhaustBackfire(dt);
   }
 
   public setPerformanceTuning(tuning: VehiclePerformanceTuning | null): void {
@@ -579,6 +585,93 @@ export class Vehicle {
       sm.mesh.rotation.x += dt * 1.1;
       sm.mesh.rotation.y += dt * 1.4;
       (sm.mesh.material as THREE.MeshStandardMaterial).opacity = Math.sin(t * Math.PI) * 0.58;
+    }
+  }
+
+  private ensureExhaustFx(): void {
+    if (this.exhaustGroup) return;
+    const grp = new THREE.Group();
+    const half = this.definition.spec.half;
+    const rearZ = -(half[2] + 0.05);
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xff1e00,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flameGeo = new THREE.ConeGeometry(0.14, 0.85, 8);
+    flameGeo.rotateX(-Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const f = new THREE.Mesh(flameGeo, flameMat.clone());
+      f.position.set(side * 0.36, 0.35, rearZ - 0.35);
+      f.visible = false;
+      grp.add(f);
+      this.exhaustFlames.push(f);
+    }
+
+    const gasGeo = new THREE.DodecahedronGeometry(0.24, 1);
+    for (let i = 0; i < 6; i++) {
+      const gMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xdc2626 : 0xef4444,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      const gm = new THREE.Mesh(gasGeo, gMat);
+      gm.visible = false;
+      grp.add(gm);
+      this.exhaustGasPuffs.push({ mesh: gm, phase: i / 6 });
+    }
+    this.driveGroup.add(grp);
+    this.exhaustGroup = grp;
+  }
+
+  public triggerBackfire(duration = 0.35): void {
+    this.backfireTimer = Math.max(this.backfireTimer, duration);
+  }
+
+  private updateExhaustBackfire(dt: number): void {
+    if (this.prevBoosting && !this.boostActive && Math.abs(this.speed) > 10) {
+      this.backfireTimer = 0.42;
+    }
+    this.prevBoosting = this.boostActive;
+    if (this.backfireTimer > 0) this.backfireTimer = Math.max(0, this.backfireTimer - dt);
+
+    const active = this.boostActive || this.backfireTimer > 0;
+    if (!active) {
+      if (this.exhaustGroup) {
+        for (const f of this.exhaustFlames) f.visible = false;
+        for (const g of this.exhaustGasPuffs) g.mesh.visible = false;
+      }
+      return;
+    }
+
+    this.ensureExhaustFx();
+    const tNow = performance.now() * 0.015;
+    const half = this.definition.spec.half;
+    const rearZ = -(half[2] + 0.05);
+
+    for (let i = 0; i < this.exhaustFlames.length; i++) {
+      const f = this.exhaustFlames[i];
+      f.visible = true;
+      const flicker = 0.7 + Math.abs(Math.sin(tNow * 2.2 + i * 1.7)) * 0.9;
+      f.scale.set(0.85 + flicker * 0.3, 0.85 + flicker * 0.3, flicker);
+      (f.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.random() * 0.25;
+    }
+
+    for (let i = 0; i < this.exhaustGasPuffs.length; i++) {
+      const gp = this.exhaustGasPuffs[i];
+      gp.mesh.visible = true;
+      const t = (tNow * 0.14 + gp.phase) % 1;
+      const side = i % 2 === 0 ? -1 : 1;
+      gp.mesh.position.set(
+        side * 0.36 + Math.sin(t * 6 + i) * 0.16,
+        0.36 + t * 0.48,
+        rearZ - 0.35 - t * 2.4,
+      );
+      gp.mesh.scale.setScalar(0.65 + t * 1.85);
+      (gp.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.6;
     }
   }
 }

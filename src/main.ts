@@ -20,8 +20,35 @@ const lobbyError = document.getElementById('lobby-error')!;
 const hintEl = document.getElementById('connection-hint')!;
 const hudRoomEl = document.getElementById('hud-room')!;
 const leaveBtn = document.getElementById('leave-btn')!;
+const installLobbyBtn = document.getElementById('btn-install-app') as HTMLButtonElement | null;
+const installHudBtn = document.getElementById('hud-install-btn') as HTMLButtonElement | null;
 
 let activeGame: GameApp | null = null;
+let deferredInstallPrompt: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null = null;
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e as unknown as typeof deferredInstallPrompt;
+  if (installLobbyBtn) installLobbyBtn.hidden = false;
+  if (installHudBtn) installHudBtn.hidden = false;
+});
+
+const handleInstallClick = async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => {});
+  deferredInstallPrompt = null;
+  if (installLobbyBtn) installLobbyBtn.hidden = true;
+  if (installHudBtn) installHudBtn.hidden = true;
+};
+installLobbyBtn?.addEventListener('click', () => { void handleInstallClick(); });
+installHudBtn?.addEventListener('click', () => { void handleInstallClick(); });
 
 if (isSupabaseConfigured()) {
   hintEl.textContent = 'Supabase Realtime detected: multiplayer rooms (up to 10 players) are active.';
@@ -55,6 +82,15 @@ joinForm.addEventListener('submit', async (e) => {
   hudRoomEl.textContent = roomCode;
   lobbyOverlay.hidden = true;
   hudEl.hidden = false;
+
+  // On mobile phones, auto-enter fullscreen landscape for seamless play
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  if (isTouch) {
+    void document.documentElement.requestFullscreen?.().catch(() => {});
+    const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+    void orient?.lock?.('landscape')?.catch(() => {});
+  }
+
   joinBtn.disabled = false;
   joinBtn.textContent = 'Join World';
 });

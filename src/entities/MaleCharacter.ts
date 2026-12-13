@@ -60,6 +60,7 @@ export class MaleCharacter {
   public isGrounded = true;
   public isSeated = false;
   public isSprinting = false;
+  public isCrouching = false;
   public gaitPhase = 0;
   public steerInput = 0;
   public transitionMode: 'none' | 'entering' | 'exiting' = 'none';
@@ -70,7 +71,10 @@ export class MaleCharacter {
   private controller: RAPIER.KinematicCharacterController | null = null;
   private slapTimer = 0;
   private throwTimer = 0;
+  private fireRecoilTimer = 0;
+  public battleMode = false;
   public isCookingGrenade = false;
+  private muzzleFlash!: THREE.Mesh;
 
   // Smooth articulated human skeleton
   private rootVisual = new THREE.Group();
@@ -90,6 +94,7 @@ export class MaleCharacter {
   private rightHip = new THREE.Group();
   private rightKnee = new THREE.Group();
   private rightAnkle = new THREE.Group();
+  private battleWeapon = new THREE.Group();
 
   private idleTime = 0;
   private prevYaw = 0;
@@ -377,6 +382,38 @@ export class MaleCharacter {
     buildLeg(-1, this.leftHip, this.leftKnee, this.leftAnkle);
     buildLeg(1, this.rightHip, this.rightKnee, this.rightAnkle);
 
+    // Low-poly AK-47 silhouette attached to the right hand. It is deliberately
+    // built from simple parts so it remains visible and cheap at multiplayer
+    // scale, while still reading clearly as a rifle in the third-person view.
+    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x20252b, metalness: 0.78, roughness: 0.28 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b351d, roughness: 0.7 });
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.075, 0.34), gunMetal);
+    receiver.position.z = 0.08;
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.42, 8), gunMetal);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.z = 0.45;
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.25), wood);
+    stock.position.z = -0.2;
+    stock.rotation.x = -0.12;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.15, 0.045), wood);
+    grip.position.set(0, -0.09, 0.03);
+    grip.rotation.x = -0.22;
+    const magazine = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.18, 0.055), gunMetal);
+    magazine.position.set(0, -0.09, 0.16);
+    magazine.rotation.x = -0.18;
+    this.battleWeapon.add(receiver, barrel, stock, grip, magazine);
+    this.muzzleFlash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 }),
+    );
+    this.muzzleFlash.position.set(0, 0.015, 0.54);
+    this.muzzleFlash.visible = false;
+    this.battleWeapon.add(this.muzzleFlash);
+    this.battleWeapon.position.set(0.03, -0.28, 0.12);
+    this.battleWeapon.rotation.x = -0.08;
+    this.rightElbow.add(this.battleWeapon);
+    this.battleWeapon.visible = false;
+
     this.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         obj.receiveShadow = true;
@@ -390,6 +427,15 @@ export class MaleCharacter {
 
   public triggerThrow(): void {
     this.throwTimer = 0.42;
+  }
+
+  public triggerFire(): void {
+    this.fireRecoilTimer = 0.12;
+  }
+
+  public setBattleMode(enabled: boolean): void {
+    this.battleMode = enabled;
+    this.battleWeapon.visible = enabled && !this.isSeated;
   }
 
   public teleport(x: number, y: number, z: number): void {
@@ -438,8 +484,9 @@ export class MaleCharacter {
     if (input.right) moveX += 1;
 
     const len = Math.hypot(moveX, moveZ);
-    this.isSprinting = len > 0 && input.sprint;
-    const targetSpeed = len > 0 ? (this.isSprinting ? 8.4 : 3.6) : 0;
+    this.isCrouching = Boolean(input.crouch) && len > 0;
+    this.isSprinting = len > 0 && input.sprint && !this.isCrouching;
+    const targetSpeed = len > 0 ? (this.isCrouching ? 1.8 : this.isSprinting ? 8.4 : 3.6) : 0;
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 14));
 
     let worldMoveX = 0;
@@ -522,6 +569,12 @@ export class MaleCharacter {
     }
     if (this.throwTimer > 0) {
       this.throwTimer = Math.max(0, this.throwTimer - dt);
+    }
+    if (this.fireRecoilTimer > 0) {
+      this.fireRecoilTimer = Math.max(0, this.fireRecoilTimer - dt);
+    }
+    if (this.muzzleFlash) {
+      this.muzzleFlash.visible = this.fireRecoilTimer > 0.06 && this.battleWeapon.visible;
     }
 
     let desiredHeadYaw = cameraYaw + Math.PI - this.yaw;
@@ -643,6 +696,14 @@ export class MaleCharacter {
       this.rightElbow.rotation.x = -1.25;
       this.leftShoulder.rotation.x = -0.65;
       this.torsoGroup.rotation.y += 0.28;
+    } else if (this.battleMode && !this.isSeated) {
+      const kick = this.fireRecoilTimer > 0 ? Math.sin((this.fireRecoilTimer / 0.12) * Math.PI) * 0.22 : 0;
+      this.rightShoulder.rotation.x = -1.38 - kick;
+      this.rightShoulder.rotation.z = -0.14;
+      this.rightElbow.rotation.x = -0.35 - kick * 0.6;
+      this.leftShoulder.rotation.x = -1.18 - kick * 0.5;
+      this.leftShoulder.rotation.z = 0.44;
+      this.leftElbow.rotation.x = -0.95;
     } else if (this.slapTimer > 0) {
       const p = 1 - this.slapTimer / 0.34;
       const swing = Math.sin(p * Math.PI);
@@ -794,16 +855,26 @@ export class MaleCharacter {
       this.applySeatedPose(dt);
       return;
     }
-    if (name === 'Run') {
+    if (name === 'Crouch') {
+      this.speed = 1.4;
+      this.isSprinting = false;
+      this.isCrouching = true;
+    } else if (name === 'Run') {
       this.speed = 6.5;
       this.isSprinting = true;
+      this.isCrouching = false;
     } else if (name === 'Walk') {
       this.speed = 2.6;
       this.isSprinting = false;
+      this.isCrouching = false;
     } else {
       this.speed = 0;
       this.isSprinting = false;
+      this.isCrouching = false;
     }
     this.updateHumanAnimation(dt, this.yaw + Math.PI);
+    const crouchScale = this.isCrouching ? 0.72 : 1;
+    this.rootVisual.scale.y = THREE.MathUtils.lerp(this.rootVisual.scale.y, crouchScale, Math.min(1, dt * 12));
+    this.rootVisual.position.y = THREE.MathUtils.lerp(this.rootVisual.position.y, this.isCrouching ? 0.08 : 0, Math.min(1, dt * 12));
   }
 }
