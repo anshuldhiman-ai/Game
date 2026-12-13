@@ -76,6 +76,11 @@ export class SoundManager {
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
 
+  private airOsc: OscillatorNode | null = null;
+  private airSubOsc: OscillatorNode | null = null;
+  private airFilter: BiquadFilterNode | null = null;
+  private airGain: GainNode | null = null;
+
   private lastHornAt = -1;
   private lastCrashAt = -1;
   private lastOverrunAt = -1;
@@ -768,6 +773,64 @@ export class SoundManager {
   }
 
   /** Diagnostics for the debug hook and for verifying a build in a browser. */
+  public updateAircraftSound(
+    kind: 'plane' | 'helicopter' | null,
+    speedMps: number,
+    throttle: number,
+    boosting: boolean,
+    rotorSpeed: number,
+  ): void {
+    if (!kind) {
+      if (this.airGain && this.ctx) {
+        this.airGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (!this.airGain) {
+      this.airGain = ctx.createGain();
+      this.airGain.gain.value = 0;
+      this.airFilter = ctx.createBiquadFilter();
+      this.airFilter.type = 'lowpass';
+      this.airFilter.frequency.value = 600;
+
+      this.airOsc = ctx.createOscillator();
+      this.airOsc.type = 'sawtooth';
+      this.airOsc.frequency.value = 110;
+
+      this.airSubOsc = ctx.createOscillator();
+      this.airSubOsc.type = 'triangle';
+      this.airSubOsc.frequency.value = 28;
+
+      this.airOsc.connect(this.airFilter);
+      this.airSubOsc.connect(this.airFilter);
+      this.airFilter.connect(this.airGain);
+      this.airGain.connect(this.sfxBus as GainNode);
+
+      this.airOsc.start();
+      this.airSubOsc.start();
+    }
+
+    const t = ctx.currentTime;
+    const speedNorm = Math.min(1, Math.abs(speedMps) / 90);
+    if (kind === 'plane') {
+      const freq = 140 + speedNorm * 220 + throttle * 65 + (boosting ? 95 : 0);
+      this.airOsc?.frequency.setTargetAtTime(freq, t, 0.05);
+      this.airSubOsc?.frequency.setTargetAtTime(freq * 0.5, t, 0.05);
+      this.airFilter?.frequency.setTargetAtTime(900 + speedNorm * 1400 + (boosting ? 800 : 0), t, 0.05);
+      this.airGain.gain.setTargetAtTime(0.11 + throttle * 0.08 + speedNorm * 0.08, t, 0.06);
+    } else {
+      // Helicopter blade-slap pulse + turbine hum
+      const bladeHz = 11 + rotorSpeed * 14 + throttle * 3;
+      this.airSubOsc?.frequency.setTargetAtTime(bladeHz, t, 0.04);
+      this.airOsc?.frequency.setTargetAtTime(95 + rotorSpeed * 130, t, 0.05);
+      this.airFilter?.frequency.setTargetAtTime(420 + rotorSpeed * 520, t, 0.05);
+      this.airGain.gain.setTargetAtTime(0.04 + rotorSpeed * 0.16, t, 0.06);
+    }
+  }
+
   public debugState(): Record<string, unknown> {
     return {
       base: AUDIO_BASE,
@@ -801,6 +864,8 @@ export class SoundManager {
       this.windSource?.stop();
       this.nitroSource?.stop();
       this.rainSource?.stop();
+      this.airOsc?.stop();
+      this.airSubOsc?.stop();
       void this.ctx?.close();
     } catch {
       // Ignore cleanup errors.

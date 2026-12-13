@@ -157,6 +157,7 @@ export class GameApp {
   private hudSpeedEl = document.getElementById('hud-speed')!;
   private hudFpsEl = document.getElementById('hud-fps')!;
   private hudGearEl = document.getElementById('hud-gear');
+  private touchDescendBtn = document.getElementById('touch-descend');
   private hudNitroEl = document.getElementById('hud-nitro');
   private hudRpmBarEl = document.getElementById('hud-rpm-bar');
   private speedArcEl = document.getElementById('speed-arc') as SVGPathElement | null;
@@ -772,12 +773,17 @@ export class GameApp {
     if (this.hudGearEl) {
       this.hudGearEl.textContent =
         this.mode === 'driving' && av
-          ? av.physics.gear
+          ? av.isAircraft
+            ? `ALT ${Math.max(0, Math.round(av.group.position.y))}m`
+            : av.physics.gear
           : ridingBusPose
             ? ridingBusPose.speed < -0.5
               ? 'R'
               : 'D'
             : 'P';
+    }
+    if (this.touchDescendBtn) {
+      this.touchDescendBtn.hidden = !(this.mode === 'driving' && av?.isAircraft);
     }
     if (this.hudNitroEl) {
       this.hudNitroEl.classList.toggle('active', Boolean(this.mode === 'driving' && av?.isBoosting));
@@ -911,7 +917,7 @@ export class GameApp {
       this.sound.playCrash(activeCrash, matType);
       this.gta.reportCrash(activeCrash);
     }
-    const driveProfile = engineProfileFor(av);
+    const driveProfile = av?.isAircraft ? null : engineProfileFor(av);
     this.sound.updateEngine(
       this.mode === 'driving' && av && driveProfile
         ? {
@@ -924,6 +930,15 @@ export class GameApp {
             grounded: av.physics.groundedFraction > 0.1,
           }
         : null,
+    );
+    this.sound.updateAircraftSound(
+      this.mode === 'driving' && av?.definition.spec.flightMode
+        ? av.definition.spec.flightMode
+        : null,
+      av?.speed ?? 0,
+      sampled.forward ? 1 : 0,
+      Boolean(av?.isBoosting),
+      av?.rotorSpeed ?? 0,
     );
 
     // Auto-align camera smoothly behind movement when not dragging mouse
@@ -1851,7 +1866,7 @@ export class GameApp {
     // View distances scale with the vehicle so the bus is not seen from
     // hatchback range.
     const halfLong = this.mode === 'driving' && av ? av.definition.spec.half[2] : 1.4;
-    let viewDistOffset = halfLong * 1.15;
+    let viewDistOffset = halfLong * (av?.isAircraft ? 1.85 : 1.15);
     let effectivePitch = this.input.cameraPitch;
     if (this.cameraViewIndex === 1) {
       viewDistOffset -= 2.6;
@@ -2463,11 +2478,18 @@ export class GameApp {
       const v = this.vehicles[i];
       if (!v.group.visible) continue;
       const isActive = i === this.activeIndex;
+      const dotColor = v.isBurning
+        ? '#ef4444'
+        : isActive
+          ? '#22c55e'
+          : v.isAircraft
+            ? '#38bdf8'
+            : '#ff8c00';
       drawDot(
         v.group.position.x,
         v.group.position.z,
-        v.isBurning ? '#ef4444' : isActive ? '#22c55e' : '#ff8c00',
-        isActive ? 4.0 : 3.0,
+        dotColor,
+        isActive ? 4.0 : v.isAircraft ? 3.8 : 3.0,
       );
     }
 

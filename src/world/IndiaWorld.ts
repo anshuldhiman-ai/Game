@@ -241,6 +241,7 @@ export class IndiaWorld {
     this.build3DRoadDetailsAndRoundabout();
     this.buildTajMahal();
     this.buildRamMandir();
+    this.buildHelipad();
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
     this.buildBoundaryWalls();
@@ -1620,6 +1621,41 @@ export class IndiaWorld {
 
       this.physics.addStaticBox(x, 2.8, z, 0.35, 5.6, 0.35);
     }
+  }
+
+  private buildHelipad(): void {
+    const pad = new THREE.Group();
+    pad.position.set(58, 0.06, 110);
+
+    const concrete = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.8, 7.0, 0.12, 32),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 }),
+    );
+    concrete.receiveShadow = true;
+    pad.add(concrete);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(5.2, 5.7, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.065;
+    pad.add(ring);
+
+    const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const barGeo = new THREE.PlaneGeometry(0.65, 4.2);
+    for (const sx of [-1.25, 1.25]) {
+      const bar = new THREE.Mesh(barGeo, hMat);
+      bar.rotation.x = -Math.PI / 2;
+      bar.position.set(sx, 0.068, 0);
+      pad.add(bar);
+    }
+    const cross = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.65), hMat);
+    cross.rotation.x = -Math.PI / 2;
+    cross.position.y = 0.068;
+    pad.add(cross);
+
+    this.group.add(pad);
   }
 
   private buildBoundaryWalls(): void {

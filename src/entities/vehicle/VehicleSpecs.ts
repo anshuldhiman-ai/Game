@@ -30,7 +30,9 @@ export type VehicleClass =
   | 'bus'
   | 'minitruck'
   | 'supercar'
-  | 'bulldozer';
+  | 'bulldozer'
+  | 'plane'
+  | 'helicopter';
 
 /** A three-wheeler: one steered front wheel, two driven rears. */
 function autoWheels(radius: number, suspensionRest: number): WheelSpec[] {
@@ -364,4 +366,60 @@ export const BULLDOZER: VehicleSpec = {
   maxSuspensionForce: 240000,
   maxSuspensionTravel: 0.28,
   wheels: fourWheels(3.1, 2.45, 0.56, 'awd', 0.34),
+};
+
+export const JET_PLANE: VehicleSpec = {
+  label: 'Tejas Jet',
+  half: [1.35, 0.85, 4.4],
+  colliderOffset: [0, 0.25, 0],
+  mass: 3200,
+  centerOfMass: [0, -0.25, 0.1],
+  engineForce: 42000,
+  handbrakeForce: 14000,
+  reverseForce: 8000,
+  topSpeed: 125,
+  antiRollStiffness: 24000,
+  downforce: 0,
+  maxSteer: 0.48,
+  steerRate: 3.6,
+  brakeDecel: 11.0,
+  frictionSlip: 2.6,
+  sideFrictionStiffness: 1.4,
+  suspensionStiffness: 42,
+  suspensionCompression: 2.4,
+  suspensionRelaxation: 1.9,
+  maxSuspensionForce: 55000,
+  maxSuspensionTravel: 0.24,
+  flightMode: 'plane',
+  wheels: [
+    { mount: [0, 0, 3.05], steer: true, drive: false, handbrake: false, radius: 0.32, suspensionRest: 0.34, label: 'F' },
+    { mount: [-1.25, 0, -1.2], steer: false, drive: true, handbrake: true, radius: 0.36, suspensionRest: 0.34, label: 'RL' },
+    { mount: [1.25, 0, -1.2], steer: false, drive: true, handbrake: true, radius: 0.36, suspensionRest: 0.34, label: 'RR' },
+  ],
+};
+
+export const HELICOPTER: VehicleSpec = {
+  label: 'Chetak Chopper',
+  half: [1.2, 1.05, 3.3],
+  colliderOffset: [0, 0.35, 0],
+  mass: 2400,
+  centerOfMass: [0, -0.35, 0],
+  engineForce: 18000,
+  handbrakeForce: 12000,
+  reverseForce: 8000,
+  topSpeed: 72,
+  antiRollStiffness: 28000,
+  downforce: 0,
+  maxSteer: 0.35,
+  steerRate: 3.0,
+  brakeDecel: 10.0,
+  frictionSlip: 2.8,
+  sideFrictionStiffness: 1.6,
+  suspensionStiffness: 45,
+  suspensionCompression: 2.5,
+  suspensionRelaxation: 2.0,
+  maxSuspensionForce: 48000,
+  maxSuspensionTravel: 0.2,
+  flightMode: 'helicopter',
+  wheels: fourWheels(2.8, 1.9, 0.16, 'awd', 0.22),
 };

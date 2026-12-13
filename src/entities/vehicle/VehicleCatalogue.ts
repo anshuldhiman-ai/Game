@@ -6,6 +6,8 @@ import {
   CITY_BUS,
   CITY_BUS_V2,
   HATCHBACK,
+  HELICOPTER,
+  JET_PLANE,
   OFFROADER,
   PREMIUM_SUV,
   SEDAN,
@@ -97,6 +99,20 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     spec: BULLDOZER,
     drivable: true,
   },
+  {
+    id: 'plane',
+    name: 'Tejas Jet',
+    prompt: 'Tejas Jet Plane',
+    spec: JET_PLANE,
+    drivable: true,
+  },
+  {
+    id: 'helicopter',
+    name: 'Chetak',
+    prompt: 'Chetak Helicopter',
+    spec: HELICOPTER,
+    drivable: true,
+  },
 ];
 
 export function findVehicle(id: string): VehicleDefinition {
@@ -121,4 +137,7 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: numb
   { id: 'bulldozer', x: 39, z: 100, yaw: -Math.PI / 2, color: 0xf59e0b },
   { id: 'bus', x: 39, z: 107, yaw: -Math.PI / 2 },
   { id: 'bus-v2', x: 39, z: 114, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  // Helipad near India Gate Parking & Tejas Jet on 2km Airport Runway
+  { id: 'helicopter', x: 58, z: 110, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'plane', x: 135, z: 45, yaw: 0, color: 0xf8fafc },
 ];

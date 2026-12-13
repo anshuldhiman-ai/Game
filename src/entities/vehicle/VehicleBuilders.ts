@@ -1628,6 +1628,253 @@ function buildGlbVehicle(
   return visual;
 }
 
+function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
+  const root = new THREE.Group();
+  const paint = makePaint(color);
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.45, roughness: 0.35 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.4 });
+  const canopyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    metalness: 0.15,
+    roughness: 0.08,
+    transmission: 0.45,
+    transparent: true,
+    opacity: 0.85,
+  });
+
+  // Main fuselage (+Z forward)
+  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 6.8, 18), paint);
+  fuselage.rotation.x = Math.PI / 2;
+  fuselage.position.set(0, 0.82, 0.1);
+  fuselage.castShadow = true;
+  root.add(fuselage);
+
+  // Nose cone
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.2, 18), accentMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 0.82, 4.6);
+  nose.castShadow = true;
+  root.add(nose);
+
+  // Cockpit glass canopy
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.52, 16, 12), canopyMat);
+  canopy.scale.set(0.95, 0.85, 2.5);
+  canopy.position.set(0, 1.32, 1.65);
+  root.add(canopy);
+
+  // Swept delta main wings
+  for (const side of [-1, 1] as const) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 2.1), paint);
+    wing.position.set(side * 2.35, 0.72, -0.35);
+    wing.rotation.y = side * -0.38;
+    wing.castShadow = true;
+    root.add(wing);
+
+    // Wingtip accent + nav light (green port/left +X? wait: +X is left, -X is right)
+    const navMat = new THREE.MeshBasicMaterial({ color: side > 0 ? 0xef4444 : 0x22c55e });
+    const nav = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), navMat);
+    nav.position.set(side * 4.15, 0.75, -1.05);
+    root.add(nav);
+
+    // Horizontal tail stabilizer
+    const hStab = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 0.9), accentMat);
+    hStab.position.set(side * 0.95, 0.9, -3.15);
+    hStab.rotation.y = side * -0.32;
+    hStab.castShadow = true;
+    root.add(hStab);
+  }
+
+  // Vertical tail fin
+  const vTail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.55, 1.45), accentMat);
+  vTail.position.set(0, 1.72, -2.95);
+  vTail.rotation.x = -0.28;
+  vTail.castShadow = true;
+  root.add(vTail);
+
+  // Twin jet exhaust nozzles + afterburner cones
+  const burnerMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.7 });
+  for (const sx of [-0.34, 0.34]) {
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.65, 14), darkMat);
+    nozzle.rotation.x = Math.PI / 2;
+    nozzle.position.set(sx, 0.78, -3.45);
+    root.add(nozzle);
+
+    const burner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.1, 12), burnerMat);
+    burner.rotation.x = -Math.PI / 2;
+    burner.position.set(sx, 0.78, -4.15);
+    burner.name = 'jet-afterburner';
+    root.add(burner);
+  }
+
+  // Landing gear struts
+  for (const w of spec.wheels) {
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.65, 8), darkMat);
+    strut.position.set(w.mount[0], 0.35, w.mount[2]);
+    root.add(strut);
+  }
+
+  // Landing headlight on nose gear
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 2.2,
+  });
+  const headlight = makeLamp(0.24, 0.14, 0.08, lensMat, darkMat);
+  headlight.position.set(0, 0.62, 3.6);
+  root.add(headlight);
+
+  const brakeLightMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.6,
+  });
+  const wheels = spec.wheels.map((w) =>
+    makeWheel(w.radius, 0.24, VEHICLE_MATERIALS.tyre(), VEHICLE_MATERIALS.rim()),
+  );
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(0, 0.88, 1.45);
+  root.add(seatAnchor);
+
+  return {
+    root,
+    wheels,
+    doors: [],
+    seatAnchor,
+    steeringWheel: null,
+    brakeLightMat,
+  };
+}
+
+function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
+  const root = new THREE.Group();
+  const paint = makePaint(color);
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.32 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.38 });
+  const canopyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    metalness: 0.12,
+    roughness: 0.08,
+    transmission: 0.48,
+    transparent: true,
+    opacity: 0.84,
+  });
+
+  // Main cabin body
+  const cabin = roundedBox(1.85, 1.35, 3.1, paint, 0.28);
+  cabin.position.set(0, 1.05, 0.35);
+  cabin.castShadow = true;
+  root.add(cabin);
+
+  // Panoramic front glass canopy
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.92, 16, 12), canopyMat);
+  canopy.scale.set(0.96, 0.78, 1.25);
+  canopy.position.set(0, 1.02, 1.45);
+  root.add(canopy);
+
+  // Top turbine cowling
+  const turbine = roundedBox(1.1, 0.55, 2.2, accentMat, 0.18);
+  turbine.position.set(0, 1.88, 0.1);
+  turbine.castShadow = true;
+  root.add(turbine);
+
+  // Tail boom
+  const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 3.6, 12), paint);
+  tailBoom.rotation.x = Math.PI / 2;
+  tailBoom.position.set(0, 1.25, -2.85);
+  tailBoom.castShadow = true;
+  root.add(tailBoom);
+
+  // Tail fin
+  const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.05, 0.65), accentMat);
+  tailFin.position.set(0, 1.72, -4.45);
+  tailFin.rotation.x = -0.3;
+  root.add(tailFin);
+
+  // Horizontal stabilizer on tail
+  const hTail = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.07, 0.42), accentMat);
+  hTail.position.set(0, 1.25, -3.95);
+  root.add(hTail);
+
+  // Tail rotor (spins around X)
+  const tailRotor = new THREE.Group();
+  tailRotor.name = 'heli-tail-rotor';
+  tailRotor.position.set(0.14, 1.72, -4.45);
+  const trBlade = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.05, 0.11), darkMat);
+  const trBlade2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 1.05), darkMat);
+  tailRotor.add(trBlade, trBlade2);
+  root.add(tailRotor);
+
+  // Main 4-blade rotor assembly (spins around Y)
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.48, 10), darkMat);
+  mast.position.set(0, 2.32, 0.2);
+  root.add(mast);
+
+  const mainRotor = new THREE.Group();
+  mainRotor.name = 'heli-main-rotor';
+  mainRotor.position.set(0, 2.52, 0.2);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.14, 12), accentMat);
+  mainRotor.add(hub);
+  for (let b = 0; b < 4; b++) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 3.8), darkMat);
+    blade.rotation.y = (b * Math.PI) / 2;
+    blade.position.set(Math.sin(blade.rotation.y) * 1.9, 0, Math.cos(blade.rotation.y) * 1.9);
+    blade.castShadow = true;
+    mainRotor.add(blade);
+  }
+  root.add(mainRotor);
+
+  // Twin tubular landing skids
+  for (const side of [-1, 1] as const) {
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.5, 10), darkMat);
+    skid.rotation.x = Math.PI / 2;
+    skid.position.set(side * 0.96, 0.06, 0.2);
+    root.add(skid);
+
+    for (const sz of [-0.75, 1.1]) {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.62, 8), darkMat);
+      strut.position.set(side * 0.86, 0.34, sz);
+      strut.rotation.z = side * 0.24;
+      root.add(strut);
+    }
+  }
+
+  // Searchlight / Headlight
+  const heliLensMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 2.4,
+  });
+  const headlight = makeLamp(0.32, 0.18, 0.08, heliLensMat, darkMat);
+  headlight.position.set(0, 0.62, 2.15);
+  root.add(headlight);
+
+  const brakeLightMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.6,
+  });
+
+  // Invisible wheel meshes so physics skids sit cleanly without visual tyres
+  const wheels = spec.wheels.map((w) => {
+    const wg = makeWheel(w.radius, 0.12, VEHICLE_MATERIALS.tyre(), VEHICLE_MATERIALS.rim());
+    wg.visible = false;
+    return wg;
+  });
+
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(-0.34, 0.72, 0.88);
+  root.add(seatAnchor);
+
+  return {
+    root,
+    wheels,
+    doors: [],
+    seatAnchor,
+    steeringWheel: null,
+    brakeLightMat,
+  };
+}
+
 export function buildVehicleVisual(
   id: string,
   spec: VehicleSpec,
@@ -1704,11 +1951,17 @@ export function buildVehicleVisual(
     case 'bulldozer':
       visual = buildBulldozer(spec);
       break;
+    case 'plane':
+      visual = buildPlane(spec, color);
+      break;
+    case 'helicopter':
+      visual = buildHelicopter(spec, color);
+      break;
     default:
       visual = buildSedan(spec);
   }
 
-  if (color !== undefined && id !== 'supercar' && id !== 'auto' && id !== 'bus') {
+  if (color !== undefined && id !== 'supercar' && id !== 'auto' && id !== 'bus' && id !== 'plane' && id !== 'helicopter') {
     visual.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;

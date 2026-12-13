@@ -80,6 +80,14 @@ export class Vehicle {
     return this.physics.airborne;
   }
 
+  public get isAircraft(): boolean {
+    return Boolean(this.definition.spec.flightMode);
+  }
+
+  public get rotorSpeed(): number {
+    return this.physics.rotorSpeed;
+  }
+
   /** Handbrake is down: the car is sliding, so the tyres should squeal. */
   public get isSliding(): boolean {
     return Math.abs(this.physics.lateralSpeed) > 3.2;
@@ -231,15 +239,18 @@ export class Vehicle {
   public controlsFromInput(input: InputState, hasDriver: boolean): VehicleControls {
     if (!hasDriver) {
       // Engage parking brake when unmanned so buses/cars never creep on their own
-      return { throttle: 0, brake: 0, handbrake: 1, steer: 0 };
+      return { throttle: 0, brake: 0, handbrake: 1, steer: 0, climb: 0, dive: 0, hasDriver: false };
     }
     this.boostActive = Boolean(input.sprint && input.forward);
     return {
       throttle: input.forward ? 1 : 0,
       // S is the brake *and* the reverse pedal; the physics decides which.
       brake: input.backward ? 1 : 0,
-      handbrake: input.jump ? 1 : 0,
+      handbrake: this.definition.spec.flightMode ? 0 : input.jump ? 1 : 0,
       steer: (input.left ? 1 : 0) - (input.right ? 1 : 0),
+      climb: input.jump ? 1 : 0,
+      dive: input.crouch ? 1 : 0,
+      hasDriver: true,
     };
   }
 
@@ -375,6 +386,25 @@ export class Vehicle {
         -ratio * 2.1,
         Math.min(1, dt * 10),
       );
+    }
+
+    // Aircraft rotor / jet afterburner animation
+    if (this.definition.spec.flightMode === 'helicopter') {
+      const rSpeed = this.physics.rotorSpeed;
+      const mainRotor = this.visual.root.getObjectByName('heli-main-rotor');
+      if (mainRotor) mainRotor.rotation.y += dt * (2 + rSpeed * 32);
+      const tailRotor = this.visual.root.getObjectByName('heli-tail-rotor');
+      if (tailRotor) tailRotor.rotation.x += dt * (3 + rSpeed * 42);
+    } else if (this.definition.spec.flightMode === 'plane') {
+      const rSpeed = this.physics.rotorSpeed;
+      const boostScale = this.boostActive ? 1.65 : 1.0;
+      this.visual.root.traverse((obj) => {
+        if (obj.name === 'jet-afterburner') {
+          const flameScale = Math.max(0.05, rSpeed * boostScale * (0.85 + Math.random() * 0.3));
+          obj.scale.set(1, flameScale, 1);
+          obj.visible = rSpeed > 0.15;
+        }
+      });
     }
   }
 
