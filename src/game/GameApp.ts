@@ -20,7 +20,7 @@ import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
 import { DriftMarks } from './DriftMarks';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
-import { PostFX } from './PostFX';
+import { PostFX, type PostQuality } from './PostFX';
 
 const FIXED_DT = 1 / 60;
 
@@ -30,7 +30,7 @@ type EngineProfile = 'rickshaw' | 'car' | 'bus' | null;
 function engineProfileFor(v: Vehicle | null): EngineProfile {
   if (!v) return null;
   if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
-  if (v.definition.id === 'bus' || v.definition.id === 'bus-v2') return 'bus';
+  if (v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'bulldozer') return 'bus';
   return 'car';
 }
 
@@ -127,6 +127,7 @@ export class GameApp {
   private fireballs: Array<{ mesh: THREE.Mesh; age: number }> = [];
   private banTimer = 0;
   private fireCooldown = 0;
+  private fuelStationCooldown = 0;
   private ytPlayer!: YouTubePlayer;
   private ytStatusEl = document.getElementById('yt-status');
   private banOverlayEl = document.getElementById('ban-overlay');
@@ -185,7 +186,10 @@ export class GameApp {
   private speedCheatAccelerationValue = document.getElementById('speed-cheat-accel-value');
   private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
 
-  constructor(container: HTMLElement, playerName: string) {
+  private hudToastEl = document.getElementById('hud-toast');
+  private hudToastTimer = 0;
+
+  constructor(container: HTMLElement, playerName: string, initialQuality?: Exclude<PostQuality, 'off'>) {
     this.playerName = playerName;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -210,7 +214,8 @@ export class GameApp {
       'ontouchstart' in window ||
       navigator.maxTouchPoints > 0 ||
       window.matchMedia('(pointer: coarse)').matches;
-    this.postfx = new PostFX(this.renderer, this.scene, this.camera, isMobileDevice ? 'performance' : 'balanced');
+    const startQuality = initialQuality ?? (isMobileDevice ? 'performance' : 'balanced');
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, startQuality);
     this.postfx.setSize(window.innerWidth, window.innerHeight);
     this.updateFxHud();
 
@@ -383,7 +388,6 @@ export class GameApp {
     this.envSky = new Sky();
     this.envSky.scale.setScalar(500);
     this.envScene.add(this.envSky);
-    this.refreshEnvironment();
 
     this.hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x566447, 0.65);
     this.scene.add(this.hemiLight);
@@ -441,13 +445,45 @@ export class GameApp {
     this.scene.environment = target.texture;
   }
 
-  public async start(roomCode: string): Promise<{ ok: boolean; error?: string }> {
+  /** Freeze static world/landmark matrices to eliminate per-frame matrix recomputation overhead. */
+  private freezeStaticMatrices(root: THREE.Object3D, excludes?: Set<THREE.Object3D>): void {
+    const visit = (obj: THREE.Object3D) => {
+      if (excludes?.has(obj)) return;
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+      for (const child of obj.children) {
+        visit(child);
+      }
+    };
+    visit(root);
+  }
+
+  private showHudToast(message: string, durationSec = 2.6): void {
+    if (!this.hudToastEl) return;
+    this.hudToastEl.textContent = message;
+    this.hudToastEl.hidden = false;
+    this.hudToastTimer = durationSec;
+  }
+
+  public async start(
+    roomCode: string,
+    onProgress?: (pct: number, label: string) => void,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+    onProgress?.(15, 'Initializing Rapier physics...');
+    await yieldFrame();
     this.physics = await PhysicsWorld.create();
     this.mp.setPhysicsWorld(this.physics);
+
+    onProgress?.(35, 'Building India & Rajasthan world...');
+    await yieldFrame();
     this.world = new IndiaWorld(this.physics);
     this.scene.add(this.world.group);
     this.applyTimeOfDay();
 
+    onProgress?.(55, 'Placing monuments, airport & weather...');
+    await yieldFrame();
     this.landmarks = new CityLandmarks(this.physics);
     this.scene.add(this.landmarks.group);
     this.monsoon = new MonsoonWeather(this.scene);
@@ -458,6 +494,23 @@ export class GameApp {
     this.wet.scan(this.world.group);
     this.wet.scan(this.landmarks.group);
 
+    // Freeze static world & landmark meshes for higher FPS across all presets
+    const lm = this.landmarks as unknown as {
+      metroTrain?: THREE.Object3D;
+      expressTrain?: THREE.Object3D;
+      tollLanes?: Array<{ pivot: THREE.Object3D }>;
+      fatakBarriers?: THREE.Object3D[];
+    };
+    const landmarkExcludes = new Set<THREE.Object3D>();
+    if (lm.metroTrain) landmarkExcludes.add(lm.metroTrain);
+    if (lm.expressTrain) landmarkExcludes.add(lm.expressTrain);
+    lm.tollLanes?.forEach((l) => landmarkExcludes.add(l.pivot));
+    lm.fatakBarriers?.forEach((b) => landmarkExcludes.add(b));
+    this.freezeStaticMatrices(this.world.group);
+    this.freezeStaticMatrices(this.landmarks.group, landmarkExcludes);
+
+    onProgress?.(72, 'Spawning vehicles, aircraft & crowd...');
+    await yieldFrame();
     this.crowd = new PedestrianCrowd();
     this.scene.add(this.crowd.group);
 
@@ -488,10 +541,13 @@ export class GameApp {
       this.giantOrbs.push({ mesh, basePos: new THREE.Vector3(ox, 1.35, oz), cooldown: 0 });
     }
 
+    onProgress?.(88, 'Connecting to multiplayer room...');
+    await yieldFrame();
     const res = await this.mp.connect(roomCode, this.playerName);
     if (!res.ok) {
       return res;
     }
+    onProgress?.(100, 'Entering world!');
     this.lastTime = performance.now();
     this.fpsLastUpdate = this.lastTime;
     this.loop();
@@ -794,18 +850,68 @@ export class GameApp {
       this.hudRpmBarEl.style.width = `${rpmPct}%`;
     }
 
+    if (this.hudToastTimer > 0) {
+      this.hudToastTimer = Math.max(0, this.hudToastTimer - frameDt);
+      if (this.hudToastTimer === 0 && this.hudToastEl) {
+        this.hudToastEl.hidden = true;
+      }
+    }
+
     this.updateCrosshair(frameDt);
     this.updateAITraffic(frameDt);
-    this.landmarks.update(frameDt);
+    this.fuelStationCooldown = Math.max(0, this.fuelStationCooldown - frameDt);
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
-    // Safety net: never fall infinitely into void if ever out of bounds
-    if (activeFocusPos.y < -12) {
+    this.landmarks.update(frameDt, activeFocusPos);
+
+    // Bharat Fuel Station (56, 68): auto-refuel & repair when driving into the forecourt
+    if (
+      this.mode === 'driving' &&
+      av &&
+      !av.isAircraft &&
+      Math.abs(av.group.position.x - 56) < 9.5 &&
+      Math.abs(av.group.position.z - 68) < 9.5 &&
+      av.group.position.y < 3.5
+    ) {
+      if (av.damageHits > 0 || av.isBurning || this.fuelStationCooldown <= 0) {
+        av.setDamageLevel(0);
+        this.mp.sendCarDamage(this.activeIndex, 0);
+        this.fuelStationCooldown = 6;
+        this.showHudToast('⛽ Refueled & Repaired at Bharat Petroleum!');
+        this.sound.playHorn('car');
+      }
+    }
+
+    // Out-of-map fallback: keep players & vehicles inside the playable world/runway corridor,
+    // while allowing airborne aircraft to fly freely across the expanded sky.
+    const isAirborneAircraft = this.mode === 'driving' && Boolean(av?.isAircraft && av.group.position.y > 4);
+    const inRunwayCorridor =
+      activeFocusPos.x >= 115 && activeFocusPos.x <= 155 && activeFocusPos.z > 335 && activeFocusPos.z <= 2050;
+    const outOfMap = isAirborneAircraft
+      ? Math.abs(activeFocusPos.x) > 480 ||
+        activeFocusPos.z < -480 ||
+        activeFocusPos.z > 2050 ||
+        activeFocusPos.y < -4 ||
+        activeFocusPos.y > 265
+      : Math.abs(activeFocusPos.x) > 335 ||
+        activeFocusPos.z < -335 ||
+        (activeFocusPos.z > 335 && !inRunwayCorridor) ||
+        activeFocusPos.y < -4 ||
+        activeFocusPos.y > 265;
+    if (outOfMap) {
       if (this.mode === 'driving' && av) {
-        av.teleport(0, 1.2, 14, 0);
+        av.stopImmediate();
+        const nearRunway = av.isAircraft || (activeFocusPos.z > 335 && activeFocusPos.x >= 100 && activeFocusPos.x <= 175);
+        if (nearRunway) {
+          av.teleport(135, 1.4, 60, 0);
+        } else {
+          av.teleport(0, 1.2, 14, 0);
+        }
+        av.stopImmediate();
       } else {
         this.player.teleport(0, 0.5, 14);
       }
+      this.showHudToast('Returned to playable map');
     }
     this.skyAtmosphere.update(frameDt);
     this.updateSlapEffects(frameDt);
@@ -888,6 +994,43 @@ export class GameApp {
       }
     }
 
+    // Moving Indian Express Train strikes players on foot and damages/launches vehicles on the tracks
+    const train = this.landmarks.getExpressTrainPose();
+    if (Math.abs(train.speedZ) > 0.5) {
+      if (this.mode === 'foot' && this.wastedTimer === 0 && this.player.transitionMode === 'none' && this.giantTimer === 0) {
+        const pp = this.player.group.position;
+        if (
+          pp.y < 4.5 &&
+          Math.abs(pp.x - train.x) < train.halfW + 0.55 &&
+          Math.abs(pp.z - train.z) < train.halfL + 0.55
+        ) {
+          this.wastedTimer = 2.4;
+          this.sound.playCrash(1.0, 'metal');
+          this.gta.triggerBloodFlash('STRUCK BY EXPRESS TRAIN!');
+          this.gta.triggerWasted();
+        }
+      }
+      for (const v of this.vehicles) {
+        if (v.group.position.y > 4.5) continue;
+        if (
+          Math.abs(v.group.position.x - train.x) < train.halfW + v.halfWidth &&
+          Math.abs(v.group.position.z - train.z) < train.halfL + v.halfLength
+        ) {
+          const pushSign = v.group.position.x >= train.x ? 1 : -1;
+          const imp = v.mass * 18;
+          v.physics.body.applyImpulse(
+            { x: pushSign * imp, y: v.mass * 4.5, z: Math.sign(train.speedZ) * imp * 0.65 },
+            true,
+          );
+          if (v.damageHits < 4) {
+            v.setDamageLevel(v.damageHits + 2);
+            this.sound.playCrash(1.0, 'metal');
+            if (v === av) this.gta.reportCrash(1.0);
+          }
+        }
+      }
+    }
+
     this.gta.update(
       frameDt,
       activeFocusPos,
@@ -928,15 +1071,19 @@ export class GameApp {
             boosting: av.isBoosting,
             lateralSpeed: av.physics.lateralSpeed,
             grounded: av.physics.groundedFraction > 0.1,
+            pitchScale: av.definition.id === 'bulldozer' ? 0.72 : 1.0,
           }
         : null,
     );
+    const airVel = av ? av.physics.body.linvel() : null;
+    const airTotalSpeed = airVel ? Math.hypot(airVel.x, airVel.y, airVel.z) : 0;
+    const airLoad = sampled.forward || sampled.jump || sampled.backward ? 1 : 0;
     this.sound.updateAircraftSound(
       this.mode === 'driving' && av?.definition.spec.flightMode
         ? av.definition.spec.flightMode
         : null,
-      av?.speed ?? 0,
-      sampled.forward ? 1 : 0,
+      airTotalSpeed,
+      airLoad,
       Boolean(av?.isBoosting),
       av?.rotorSpeed ?? 0,
     );
@@ -1060,6 +1207,18 @@ export class GameApp {
         halfLength: 1.15,
         speed: ai.speed,
         mass: 380,
+        speedLoss: 0,
+      });
+    }
+    const train = this.landmarks.getExpressTrainPose();
+    if (Math.abs(train.speedZ) > 0.5) {
+      probes.push({
+        pos: new THREE.Vector3(train.x, 0.8, train.z),
+        yaw: 0,
+        halfWidth: train.halfW,
+        halfLength: train.halfL,
+        speed: train.speedZ,
+        mass: 180000,
         speedLoss: 0,
       });
     }
@@ -2140,8 +2299,11 @@ export class GameApp {
 
   private updateFxHud(): void {
     const q = this.postfx.currentQuality;
+    localStorage.setItem('mi_fx_quality', q);
     const fxSel = document.getElementById('settings-fx-select') as HTMLSelectElement | null;
     if (fxSel && fxSel.value !== q) fxSel.value = q;
+    const lobbyFxSel = document.getElementById('lobby-fx-select') as HTMLSelectElement | null;
+    if (lobbyFxSel && lobbyFxSel.value !== q) lobbyFxSel.value = q;
     if (this.hudFxEl) {
       this.hudFxEl.textContent =
         q === 'quality'
@@ -2153,14 +2315,15 @@ export class GameApp {
               : 'PERFORMANCE';
     }
     if (this.renderer && this.sunLight) {
+      const dpr = window.devicePixelRatio || 1;
       const pr =
         q === 'quality'
-          ? Math.min(window.devicePixelRatio, 1.75)
+          ? Math.min(dpr, 2)
           : q === 'high'
-            ? Math.min(window.devicePixelRatio, 1.5)
+            ? Math.min(dpr, 1.5)
             : q === 'balanced'
-              ? Math.min(window.devicePixelRatio, 1.15)
-              : Math.min(window.devicePixelRatio, 0.85);
+              ? Math.min(dpr, 1.25)
+              : 1;
       this.renderer.setPixelRatio(pr);
       this.postfx?.setSize(window.innerWidth, window.innerHeight);
       const sm = q === 'quality' ? 2048 : q === 'high' ? 1536 : q === 'balanced' ? 1024 : 512;
@@ -2421,14 +2584,28 @@ export class GameApp {
       ctx.stroke();
     };
 
-    // Full City Road Network + Connectors + 2km Airport Track + Metro Viaduct + Flyover Ramp
-    drawRoad(-115, 14, 135, 14, 9); // Main East-West Rajpath + Airport connector
-    drawRoad(82, 54, 135, 54, 7.5); // Flyover <-> 2km Airport connector
-    drawRoad(0, 10, 0, 122, 9); // North-South India Gate Avenue
-    drawRoad(-82, -104, 82, -104, 7.5); // North Perimeter
-    drawRoad(-82, 96, 82, 96, 7.5); // South Perimeter
-    drawRoad(-82, -104, -82, 96, 7.5); // West Perimeter
-    drawRoad(82, -104, 82, 96, 7.5); // East Perimeter
+    // Full City Road Network + Rajasthan Outer Desert Ring (±320m) + 2km Airport Track + Waterfront
+    drawRoad(-300, 14, 300, 14, 8.5); // Main East-West Rajpath + Waterfront Bridge + Desert Highway
+    drawRoad(82, 54, 166, 54, 7.5); // Flyover <-> 2km Airport & Terminal connector
+    drawRoad(0, -300, 0, 300, 8.5); // North-South India Gate Avenue + Desert Connectors
+    drawRoad(-82, -104, 82, -104, 7.5); // Inner North Perimeter
+    drawRoad(-82, 96, 82, 96, 7.5); // Inner South Perimeter
+    drawRoad(-82, -104, -82, 96, 7.5); // Inner West Perimeter
+    drawRoad(82, -104, 82, 96, 7.5); // Inner East Perimeter
+    // Outer Ring Expressway (±180m)
+    drawRoad(-180, -180, 180, -180, 9.5);
+    drawRoad(-180, 180, 180, 180, 9.5);
+    drawRoad(-180, -180, -180, 180, 9.5);
+    drawRoad(180, -180, 180, 180, 9.5);
+    // Rajasthan Outer Desert Ring (±300m inside WORLD_HALF_SIZE = 320)
+    drawRoad(-300, -300, 300, -300, 7.5, '#b45309');
+    drawRoad(-300, 300, 300, 300, 7.5, '#b45309');
+    drawRoad(-300, -300, -300, 300, 7.5, '#b45309');
+    drawRoad(300, -300, 300, 300, 7.5, '#b45309');
+    // Railway Fatak Track (East-West / North-South crossing)
+    drawRoad(228, -300, 228, 300, 3.5, '#78716c');
+    // Marine Drive Water Strip
+    drawRoad(-222, -218, -222, 218, 22, '#0369a1');
     drawRoad(135, 0, 135, 2000, 13, '#64748b'); // 2 km Airport Runway
     drawRoad(100, -110, 100, 110, 4.5, '#0284c7'); // Metro Train Viaduct
     drawRoad(108, 54, 108, 96, 4.5, '#f59e0b'); // Metro Flyover Access Ramp
@@ -2456,6 +2633,8 @@ export class GameApp {
       ctx.fillText(label, mx, my + 0.5);
     };
     drawPin(0, -64, '#e2e8f0', 'TAJ');
+    drawPin(-140, -140, '#0ea5e9', 'H2');
+    drawPin(166, 54, '#6366f1', 'AIR');
     ctx.fillStyle = '#0f172a';
     if (tx >= -10 && tx <= size + 10 && ty >= -10 && ty <= size + 10) {
       ctx.fillText('TAJ', tx, ty + 0.5);
@@ -2465,6 +2644,8 @@ export class GameApp {
     drawPin(31, 104, '#16a34a', 'P');
     drawPin(-96, 0, '#6366f1', 'FLY');
     drawPin(135, 24, '#0284c7', 'AIR');
+    drawPin(0, 228, '#eab308', 'TOLL');
+    drawPin(228, 14, '#ef4444', 'RAIL');
 
     const drawDot = (wx: number, wz: number, color: string, r: number) => {
       const [mx, my] = toMap(wx, wz);

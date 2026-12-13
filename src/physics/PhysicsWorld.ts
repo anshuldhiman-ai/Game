@@ -24,10 +24,10 @@ export class PhysicsWorld {
     world.integrationParameters.maxCcdSubsteps = 4;
     const pw = new PhysicsWorld(world);
 
-    // Ground slab
+    // Ground slab (expanded 500 x 500 half-extents covering the 640m x 640m world + waterfront)
     const groundDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0);
     const groundBody = world.createRigidBody(groundDesc);
-    const groundCol = RAPIER.ColliderDesc.cuboid(160, 0.5, 160)
+    const groundCol = RAPIER.ColliderDesc.cuboid(500, 0.5, 500)
       .setFriction(1.0)
       .setCollisionGroups(STATIC_GROUPS);
     world.createCollider(groundCol, groundBody);
@@ -56,6 +56,16 @@ export class PhysicsWorld {
     const body = this.world.createRigidBody(bodyDesc);
     const colDesc = RAPIER.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2)
       .setFriction(0.7)
+      .setCollisionGroups(STATIC_GROUPS);
+    this.world.createCollider(colDesc, body);
+    return body;
+  }
+
+  public addKinematicBox(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): RAPIER.RigidBody {
+    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(cx, cy, cz);
+    const body = this.world.createRigidBody(bodyDesc);
+    const colDesc = RAPIER.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2)
+      .setFriction(0.8)
       .setCollisionGroups(STATIC_GROUPS);
     this.world.createCollider(colDesc, body);
     return body;

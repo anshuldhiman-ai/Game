@@ -531,7 +531,10 @@ export class RapierVehicle {
 
     // ---- Counter-steer assist (§6) + Ackermann geometry (§4C) -------------
     const speedAbs = Math.abs(vForward);
-    const speedFactor = THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp(speedAbs / 42, 0, 1));
+    const speedFactor =
+      spec.flightMode === 'plane'
+        ? THREE.MathUtils.lerp(1.0, 0.35, THREE.MathUtils.clamp(speedAbs / 35, 0, 1))
+        : THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp(speedAbs / 42, 0, 1));
     const maxSteer = Math.min(0.84, spec.maxSteer * 1.85) * speedFactor;
     const counterSteer =
       this.groundedFraction > 0.1 && Math.abs(vLateral) > 2.2 && Math.abs(controls.steer) < 0.25
@@ -577,7 +580,13 @@ export class RapierVehicle {
 
     const driveWheels = spec.wheels.filter((w) => w.drive).length || 1;
 
-    if (controls.throttle > 0.01) {
+    if (spec.flightMode === 'helicopter') {
+      // Helicopter skids/wheels only brake when parked or settling; cyclic thrust handles movement.
+      if (!controls.hasDriver || (this.groundedFraction > 0.1 && this.rotorSpeed < 0.35)) {
+        brake = 1;
+        this.isBraking = true;
+      }
+    } else if (controls.throttle > 0.01) {
       if (vForward < -0.5) {
         brake = controls.throttle;
         this.isBraking = true;
@@ -673,8 +682,8 @@ export class RapierVehicle {
     const frictionCircleScale = combinedDemand > 1 ? 1 / combinedDemand : 1;
 
     // Dynamic drift: handbrake OR hard braking while steering at high speed breaks rear traction
-    const brakeDrift = this.isBraking && speedAbs > 8.5 && Math.abs(controls.steer) > 0.25;
-    const hardCornerDrift = speedAbs > 9 && Math.abs(controls.steer) > 0.65 && this.isDriving;
+    const brakeDrift = !spec.flightMode && this.isBraking && speedAbs > 8.5 && Math.abs(controls.steer) > 0.25;
+    const hardCornerDrift = !spec.flightMode && speedAbs > 9 && Math.abs(controls.steer) > 0.65 && this.isDriving;
     if ((this.isHandbraking || brakeDrift) && speedAbs > 8.5 && Math.abs(controls.steer) > 0.25 && this.groundedFraction > 0.2) {
       const kick = Math.sign(controls.steer) * spec.mass * 2.2 * Math.min(1, speedAbs / 20) * dt;
       this.body.applyTorqueImpulse({ x: 0, y: kick, z: 0 }, true);
@@ -786,7 +795,7 @@ export class RapierVehicle {
       }
 
       // Responsive yaw turn assist + drift yaw when steering on ground
-      if (Math.abs(controls.steer) > 0.08 && speedAbs > 1.5) {
+      if (spec.flightMode !== 'helicopter' && Math.abs(controls.steer) > 0.08 && speedAbs > 1.5) {
         const yawStrength = hardCornerDrift || this.isHandbraking ? 2.85 : 1.95;
         const yawTorque = controls.steer * Math.sign(vForward || 1) * spec.mass * yawStrength * dt;
         this.body.applyTorqueImpulse({ x: 0, y: yawTorque, z: 0 }, true);
@@ -810,12 +819,12 @@ export class RapierVehicle {
       // velocity directly, so the dip looks the same off the same jump whatever
       // the vehicle weighs. The weight difference on landing lives in the
       // suspension and in how loud the thud is, not here.
-      if (this.justLanded && this.landingSpeed > 1.5) {
+      if (!spec.flightMode && this.justLanded && this.landingSpeed > 1.5) {
         const ang = this.body.angvel();
         const dip = THREE.MathUtils.clamp(this.landingSpeed * 0.16, 0, 1.6);
         this.body.setAngvel({ x: ang.x + dip, y: ang.y, z: ang.z }, true);
       }
-    } else {
+    } else if (!spec.flightMode) {
       // ---- Airborne attitude -------------------------------------------------
       // Gravity is mass-independent: every vehicle falls at the same rate, and
       // Rapier already gives us that for free. What is NOT mass-independent is
@@ -936,6 +945,47 @@ export class RapierVehicle {
     this.prevForwardSpeed = vForward;
   }
 
+  /**
+   * Apply local-axis pitch/roll attitude PD control and world-Y yaw rate control
+   * so aircraft behave identically at any compass heading (0..360°).
+   */
+  private applyAircraftAttitudeTorque(
+    dt: number,
+    mass: number,
+    fwd: THREE.Vector3,
+    right: THREE.Vector3,
+    up: THREE.Vector3,
+    targetFwdY: number,
+    targetRightY: number,
+    targetYawRate: number,
+    kpPitch: number,
+    kdPitch: number,
+    kpRoll: number,
+    kdRoll: number,
+    kdYaw: number,
+  ): void {
+    const ang = this.body.angvel();
+    const angPitch = ang.x * right.x + ang.y * right.y + ang.z * right.z;
+    const angRoll = ang.x * fwd.x + ang.y * fwd.y + ang.z * fwd.z;
+
+    const pitchError = targetFwdY - fwd.y;
+    const rollError = up.y >= 0 ? targetRightY - right.y : -Math.sign(right.y || 1) * 1.2;
+
+    // +right torque pitches nose down, +fwd torque rolls +X (left) side up
+    const localPitchTorque = -pitchError * mass * kpPitch - angPitch * mass * kdPitch;
+    const localRollTorque = rollError * mass * kpRoll - angRoll * mass * kdRoll;
+    const yawTorqueWorldY = (targetYawRate - ang.y) * mass * kdYaw;
+
+    this.body.applyTorqueImpulse(
+      {
+        x: (right.x * localPitchTorque + fwd.x * localRollTorque) * dt,
+        y: (right.y * localPitchTorque + fwd.y * localRollTorque + yawTorqueWorldY) * dt,
+        z: (right.z * localPitchTorque + fwd.z * localRollTorque) * dt,
+      },
+      true,
+    );
+  }
+
   private stepPlaneFlight(
     dt: number,
     controls: VehicleControls,
@@ -952,49 +1002,138 @@ export class RapierVehicle {
     const dive = controls.dive ?? 0;
     const airborne = this.groundedFraction < 0.25;
 
-    // Spin propeller / turbine smoothly
-    const targetSpin = controls.hasDriver ? (0.45 + 0.55 * Math.max(controls.throttle, airborne ? 0.5 : 0)) : 0;
-    this.rotorSpeed = THREE.MathUtils.lerp(this.rotorSpeed, targetSpin, Math.min(1, dt * 3.5));
+    // Responsive jet turbine spool: startup -> idle -> throttle/afterburner -> shutdown
+    const targetSpin = controls.hasDriver
+      ? THREE.MathUtils.clamp(
+          0.42 + controls.throttle * 0.42 + (airborne ? 0.12 : 0) + (this.engineBoost > 1 ? 0.15 : 0),
+          0.42,
+          1.0,
+        )
+      : 0;
+    const spinRate = controls.hasDriver ? (targetSpin > this.rotorSpeed ? 1.4 : 0.8) : 0.4;
+    this.rotorSpeed = THREE.MathUtils.lerp(this.rotorSpeed, targetSpin, Math.min(1, dt * spinRate));
 
-    // Jet / propeller forward thrust (also assists takeoff roll on runway)
-    const maxAirSpeed = spec.topSpeed * (this.engineBoost > 1 ? 1.35 : 1);
+    // Jet forward thrust, airbrake & induced turn drag
+    const maxAirSpeed = spec.topSpeed * (this.engineBoost > 1 ? 1.38 : 1);
     if (controls.throttle > 0.01 && vForward < maxAirSpeed) {
-      const thrust = spec.engineForce * this.engineBoost * controls.throttle * (airborne ? 1.35 : 0.75) * dt;
+      const thrust =
+        spec.engineForce *
+        this.engineBoost *
+        controls.throttle *
+        (airborne ? 1.45 : 0.85) *
+        dt;
       this.body.applyImpulse({ x: fwd.x * thrust, y: fwd.y * thrust, z: fwd.z * thrust }, true);
-    } else if (controls.brake > 0.01 && airborne && vForward > 12) {
-      const airBrake = -mass * 14 * controls.brake * dt;
-      this.body.applyImpulse({ x: fwd.x * airBrake, y: fwd.y * airBrake, z: fwd.z * airBrake }, true);
+    } else if (airborne) {
+      if (controls.brake > 0.01 && vForward > 10) {
+        const airBrake = -mass * 18 * controls.brake * dt;
+        this.body.applyImpulse({ x: fwd.x * airBrake, y: fwd.y * airBrake, z: fwd.z * airBrake }, true);
+      } else if (vForward > 6) {
+        // Parasitic + induced drag in turns
+        const bankSq = right.y * right.y;
+        const dragAccel = -vForward * (0.08 + 0.35 * bankSq);
+        this.body.applyImpulse(
+          { x: fwd.x * mass * dragAccel * dt, y: fwd.y * mass * dragAccel * dt, z: fwd.z * mass * dragAccel * dt },
+          true,
+        );
+      }
     }
 
-    // Wing lift proportional to forward airspeed
-    const speedRatio = THREE.MathUtils.clamp(vForward / 22, 0, 1.15);
-    if (speedRatio > 0.25) {
-      const ceilingFade = pos.y > 220 ? THREE.MathUtils.clamp(1 - (pos.y - 220) / 30, 0, 1) : 1;
-      const climbBoost = 1 + climb * 0.48 - dive * 0.42;
-      const liftForce = mass * GRAVITY * speedRatio * climbBoost * ceilingFade;
-      this.body.applyImpulse({ x: up.x * liftForce * dt, y: up.y * liftForce * dt, z: up.z * liftForce * dt }, true);
-    }
+    // True aerodynamic lift proportional to vForward^2 (below stall speed 14 m/s, lift < weight -> gravity pulls down)
+    const ceilingFade = pos.y > 220 ? THREE.MathUtils.clamp(1 - (pos.y - 220) / 30, 0, 1) : 1;
+    const stallSpeed = 14;
+    const cruiseSpeed = 20;
+    const speedRatio = Math.max(0, vForward) / cruiseSpeed;
+    const baseLiftFactor = Math.min(speedRatio * speedRatio, 1.06);
+    const aoaAuthority = THREE.MathUtils.clamp(vForward / stallSpeed, 0, 1);
+    const aoaBonus = (climb - dive) * 0.55 * aoaAuthority;
+    const totalLiftFactor = Math.max(0, Math.min(baseLiftFactor + aoaBonus, 1.45));
+    const liftMag = mass * GRAVITY * totalLiftFactor * ceilingFade;
 
-    // Flight attitude & steering
-    if (airborne || (vForward > 14 && climb > 0.1)) {
-      const ang = this.body.angvel();
-      const targetFwdY = THREE.MathUtils.clamp((climb - dive) * 0.45, -0.42, 0.48);
-      const targetRightY = -controls.steer * 0.48;
-
-      const pitchTorque = -(targetFwdY - fwd.y) * mass * 22 - ang.x * mass * 4.5;
-      const rollTorque = (targetRightY - right.y) * mass * 24 - ang.z * mass * 5.0;
-      const yawRate = controls.steer * (airborne ? 1.35 : 0.85);
-      const yawTorque = (yawRate - ang.y) * mass * 6.5;
-
-      this.body.applyTorqueImpulse(
-        { x: pitchTorque * dt, y: yawTorque * dt, z: rollTorque * dt },
+    if (airborne) {
+      this.body.applyImpulse(
+        { x: up.x * liftMag * dt, y: up.y * liftMag * dt, z: up.z * liftMag * dt },
         true,
       );
+      if (vForward >= stallSpeed && climb < 0.05 && dive < 0.05) {
+        const vertDamp = -vel.y * mass * 1.1 * dt;
+        this.body.applyImpulse({ x: 0, y: vertDamp, z: 0 }, true);
+      }
+    } else if (vForward > stallSpeed && climb > 0.05) {
+      // Runway takeoff lift once above stall speed
+      this.body.applyImpulse(
+        { x: up.x * liftMag * dt, y: up.y * liftMag * dt, z: up.z * liftMag * dt },
+        true,
+      );
+    }
 
-      // Gentle lateral slip damping in flight so turns feel crisp
+    // Flight attitude, coordinated banking, stall nose-drop & landing stabilization
+    if (airborne) {
+      const targetFwdY =
+        vForward < stallSpeed
+          ? -0.25
+          : climb > 0.05 || dive > 0.05
+            ? THREE.MathUtils.clamp((climb - dive) * 0.48, -0.45, 0.5)
+            : vForward > 35 && controls.throttle > 0.01
+              ? 0.03
+              : 0.0;
+      const targetRightY = -controls.steer * 0.52; // ~31° coordinated bank; auto-levels when released
+      const targetYawRate = controls.steer * 1.35 - right.y * 0.35;
+
+      this.applyAircraftAttitudeTorque(
+        dt,
+        mass,
+        fwd,
+        right,
+        up,
+        targetFwdY,
+        targetRightY,
+        targetYawRate,
+        24,
+        5.5,
+        26,
+        6.0,
+        6.5,
+      );
+
+      // Strong lateral slip damping so turns carve cleanly instead of sliding sideways
       const vLat = vel.x * right.x + vel.y * right.y + vel.z * right.z;
-      const latDamp = -vLat * mass * 1.4 * dt;
+      const latDamp = -vLat * mass * 3.4 * dt;
       this.body.applyImpulse({ x: right.x * latDamp, y: right.y * latDamp, z: right.z * latDamp }, true);
+    } else if (vForward > 14 && climb > 0.05) {
+      // Safe takeoff pitch rotation (~11°) without tail-strike
+      this.applyAircraftAttitudeTorque(
+        dt,
+        mass,
+        fwd,
+        right,
+        up,
+        0.19,
+        0,
+        controls.steer * 0.75,
+        22,
+        6.0,
+        28,
+        7.0,
+        5.0,
+      );
+    } else {
+      // On runway / touchdown: level pitch and wings cleanly so landing gear absorbs impact
+      const ang = this.body.angvel();
+      this.applyAircraftAttitudeTorque(
+        dt,
+        mass,
+        fwd,
+        right,
+        up,
+        0,
+        0,
+        ang.y, // leave ground yaw to nosewheel steering
+        28,
+        7.5,
+        32,
+        8.5,
+        0,
+      );
     }
   }
 
@@ -1003,7 +1142,7 @@ export class RapierVehicle {
     controls: VehicleControls,
     fwd: THREE.Vector3,
     right: THREE.Vector3,
-    _up: THREE.Vector3,
+    up: THREE.Vector3,
     vel: { x: number; y: number; z: number },
   ): void {
     const spec = this.spec;
@@ -1013,48 +1152,74 @@ export class RapierVehicle {
     const dive = controls.dive ?? 0;
     const airborne = this.groundedFraction < 0.25;
 
-    // Spool main & tail rotors
-    const targetRotor = controls.hasDriver ? 1.0 : 0.0;
-    const spoolRate = controls.hasDriver ? 1.15 : 0.45;
+    // Responsive rotor spool: starting -> idle -> climb/accel -> slowing -> shutdown
+    const driveInput = Math.max(controls.throttle, controls.brake);
+    let targetRotor = 0;
+    if (controls.hasDriver) {
+      if (climb > 0.05 || airborne || driveInput > 0.05) {
+        targetRotor = THREE.MathUtils.clamp(
+          0.68 + climb * 0.24 + driveInput * 0.14 + (this.engineBoost > 1 ? 0.12 : 0) - dive * 0.2,
+          0.45,
+          1.0,
+        );
+      } else {
+        targetRotor = 0.42; // Engine started & idling on ground
+      }
+    }
+    const spoolRate = controls.hasDriver
+      ? targetRotor > this.rotorSpeed
+        ? (climb > 0.05 ? 1.8 : 0.95)
+        : 0.75
+      : 0.35;
     this.rotorSpeed = THREE.MathUtils.lerp(this.rotorSpeed, targetRotor, Math.min(1, dt * spoolRate));
 
-    if (this.rotorSpeed < 0.35) return;
-
-    const liftPower = THREE.MathUtils.clamp((this.rotorSpeed - 0.35) / 0.65, 0, 1);
+    const liftPower = THREE.MathUtils.clamp((this.rotorSpeed - 0.15) / 0.55, 0, 1);
     const ceilingFade = pos.y > 210 ? THREE.MathUtils.clamp(1 - (pos.y - 210) / 30, 0, 1) : 1;
 
-    // Collective vertical thrust (Space = climb, C = descend, idle = auto-hover)
-    let verticalAccel = 0;
+    // Collective lift along tilted `up` vector; gravity (-9.81) always acts naturally
+    let collectiveThrust = 0;
     if (climb > 0.05) {
-      verticalAccel = (GRAVITY + 14.5 * climb) * liftPower * ceilingFade;
+      collectiveThrust = mass * (GRAVITY + 13.5 * climb) * this.rotorSpeed * ceilingFade;
     } else if (dive > 0.05) {
-      verticalAccel = Math.max(0, GRAVITY - 10.5 * dive) * liftPower;
-    } else if (airborne) {
-      // Auto-hover: hold altitude smoothly
-      verticalAccel = (GRAVITY - vel.y * 2.9) * liftPower * ceilingFade;
+      collectiveThrust = mass * GRAVITY * 0.35 * this.rotorSpeed * ceilingFade;
+    } else if (controls.hasDriver && this.rotorSpeed > 0.78) {
+      collectiveThrust = mass * GRAVITY * 0.99 * ceilingFade;
+      if (up.y > 0.94) {
+        this.body.applyImpulse({ x: 0, y: -vel.y * mass * 1.4 * dt, z: 0 }, true);
+      }
     }
 
-    if (verticalAccel > 0.01) {
-      this.body.applyImpulse({ x: 0, y: mass * verticalAccel * dt, z: 0 }, true);
+    if (collectiveThrust > 0.01) {
+      this.body.applyImpulse(
+        {
+          x: up.x * collectiveThrust * dt,
+          y: up.y * collectiveThrust * dt,
+          z: up.z * collectiveThrust * dt,
+        },
+        true,
+      );
     }
 
-    // Cyclic horizontal flight (W/S forward/back) + Yaw (A/D)
+    // Cyclic horizontal flight (W/S forward/back along world-horizontal heading + Shift dash)
     const driveCmd = controls.throttle - controls.brake;
-    const boostMult = this.engineBoost > 1 ? 1.45 : 1.0;
-    if (airborne || Math.abs(driveCmd) > 0.05) {
+    const boostMult = this.engineBoost > 1 ? 1.55 : 1.0;
+    if (airborne && liftPower > 0.35) {
       const fwdFlat = new THREE.Vector3(fwd.x, 0, fwd.z);
       if (fwdFlat.lengthSq() > 1e-4) fwdFlat.normalize();
       const rightFlat = new THREE.Vector3(right.x, 0, right.z);
       if (rightFlat.lengthSq() > 1e-4) rightFlat.normalize();
 
-      const horizThrust = driveCmd * mass * 22 * boostMult * liftPower * dt;
-      this.body.applyImpulse({ x: fwdFlat.x * horizThrust, y: 0, z: fwdFlat.z * horizThrust }, true);
+      if (Math.abs(driveCmd) > 0.01) {
+        const horizThrust = driveCmd * mass * 24 * boostMult * liftPower * dt;
+        this.body.applyImpulse({ x: fwdFlat.x * horizThrust, y: 0, z: fwdFlat.z * horizThrust }, true);
+      }
 
-      // Horizontal air drag + lateral stabilization
+      // Horizontal air drag + lateral stabilization (settles smoothly into hover when W/S released)
       const vFwdFlat = vel.x * fwdFlat.x + vel.z * fwdFlat.z;
       const vSideFlat = vel.x * rightFlat.x + vel.z * rightFlat.z;
-      const dragFwd = -vFwdFlat * mass * 0.42 * dt;
-      const dragSide = -vSideFlat * mass * 1.65 * dt;
+      const fwdDragRate = Math.abs(driveCmd) > 0.05 ? 0.5 : 1.25;
+      const dragFwd = -vFwdFlat * mass * fwdDragRate * dt;
+      const dragSide = -vSideFlat * mass * 2.4 * dt;
       this.body.applyImpulse(
         {
           x: fwdFlat.x * dragFwd + rightFlat.x * dragSide,
@@ -1065,19 +1230,25 @@ export class RapierVehicle {
       );
     }
 
-    // Cyclic pitch/roll attitude + tail-rotor yaw
-    const ang = this.body.angvel();
-    const targetFwdY = airborne ? -driveCmd * 0.24 : 0;
-    const targetRightY = airborne ? -controls.steer * 0.22 : 0;
-    const targetYawRate = controls.steer * (airborne ? 1.85 : 0.9) * liftPower;
+    // Strong attitude stabilization (always active, even on ground or unmanned, so it never tips over)
+    const targetFwdY = airborne ? -driveCmd * (this.engineBoost > 1 ? 0.3 : 0.26) : 0; // ~15° pitch tilt
+    const targetRightY = airborne ? -controls.steer * 0.21 : 0; // ~12° roll bank into turns
+    const targetYawRate = liftPower > 0.2 ? controls.steer * (airborne ? 2.0 : 0.9) * liftPower : 0;
 
-    const pitchTorque = -(targetFwdY - fwd.y) * mass * 26 - ang.x * mass * 5.2;
-    const rollTorque = (targetRightY - right.y) * mass * 26 - ang.z * mass * 5.2;
-    const yawTorque = (targetYawRate - ang.y) * mass * 7.5;
-
-    this.body.applyTorqueImpulse(
-      { x: pitchTorque * dt, y: yawTorque * dt, z: rollTorque * dt },
-      true,
+    this.applyAircraftAttitudeTorque(
+      dt,
+      mass,
+      fwd,
+      right,
+      up,
+      targetFwdY,
+      targetRightY,
+      targetYawRate,
+      airborne ? 30 : 36,
+      airborne ? 6.5 : 8.5,
+      airborne ? 30 : 36,
+      airborne ? 6.5 : 8.5,
+      airborne ? 7.5 : 6.0,
     );
   }
 

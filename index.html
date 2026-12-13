@@ -29,23 +29,55 @@
         </div>
         <h1>Street &amp; Monument</h1>
         <p class="subtitle">
-          Walk the plaza, climb the sandstone steps, and drive your auto-rickshaw in real-time multiplayer.
+          Explore India Gate, Taj Mahal, Rajasthan Desert, 2 km Airport Runway &amp; Metro in real-time multiplayer.
         </p>
 
+        <div class="lobby-highlights" aria-label="World Highlights">
+          <span class="highlight-chip">🏜️ Rajasthan Desert</span>
+          <span class="highlight-chip">✈️ 2km Airport &amp; Jet</span>
+          <span class="highlight-chip">🏛️ India Gate &amp; Taj</span>
+          <span class="highlight-chip">🚂 Metro &amp; Railway</span>
+        </div>
+
         <form id="join-form">
-          <div class="field">
-            <label for="player-name">Player Name</label>
-            <input id="player-name" type="text" maxlength="16" placeholder="e.g. Aarav" required />
+          <div class="field-row">
+            <div class="field">
+              <label for="player-name">Player Name</label>
+              <input id="player-name" type="text" maxlength="16" placeholder="e.g. Aarav" required />
+            </div>
+
+            <div class="field">
+              <label for="room-code">Room Code</label>
+              <input id="room-code" type="text" maxlength="20" value="india-1" required />
+            </div>
           </div>
 
           <div class="field">
-            <label for="room-code">Room Code</label>
-            <input id="room-code" type="text" maxlength="20" value="india-1" required />
+            <label for="lobby-fx-select">Graphics Quality</label>
+            <select id="lobby-fx-select" class="lobby-select">
+              <option value="performance">Performance (Max FPS)</option>
+              <option value="balanced" selected>Medium (Balanced)</option>
+              <option value="high">High (Bloom &amp; MSAA)</option>
+              <option value="quality">Ultra (AO &amp; Full Shadows)</option>
+            </select>
+          </div>
+
+          <div id="lobby-progress" class="lobby-progress" hidden>
+            <div class="lobby-progress-top">
+              <span id="lobby-progress-label">Preparing world...</span>
+              <strong id="lobby-progress-pct">0%</strong>
+            </div>
+            <div class="lobby-progress-track">
+              <div id="lobby-progress-fill" class="lobby-progress-fill"></div>
+            </div>
           </div>
 
           <div id="lobby-error" class="error-msg" hidden></div>
 
-          <button id="join-btn" type="submit">Enter World</button>
+          <div class="lobby-actions">
+            <button id="join-btn" type="submit">Enter World</button>
+            <button id="lobby-controls-btn" type="button" class="lobby-secondary-btn">🎮 Controls (H)</button>
+          </div>
           <button id="btn-install-app" type="button" class="settings-action-btn" hidden>📲 Install App on Phone</button>
         </form>
 
@@ -66,6 +98,7 @@
         <button id="hud-yt-btn" type="button" class="pill mic-btn" title="YouTube Song Player (Y)">🎵 YT Music (Y)</button>
         <button id="hud-battle-btn" type="button" class="pill mic-btn" title="Toggle AK-47 Battle Mode (B)">⚔️ Battle (B)</button>
         <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset All Cars (U)">🔄 Reset Cars</button>
+        <button id="hud-controls-btn" type="button" class="pill mic-btn" title="Controls Guide (H)">🎮 Controls (H)</button>
         <button id="hud-settings-btn" type="button" class="pill mic-btn" title="Controls & Display Settings">⚙️</button>
       </div>
 
@@ -80,7 +113,6 @@
           <button id="yt-stop-btn" type="button" class="yt-btn">⏹ Stop</button>
           <span id="yt-status" class="yt-status">Idle</span>
         </div>
-        <div id="yt-audio-host" class="yt-audio-host" aria-hidden="true"></div>
       </div>
 
       <div id="settings-panel" class="audio-mixer-panel settings-panel" hidden>
@@ -251,8 +283,96 @@
         <span>📱 Rotate phone to Landscape for best experience</span>
         <button id="rotate-now-btn" type="button">↻ Rotate</button>
       </div>
+
+      <div id="hud-toast" class="hud-toast" hidden></div>
     </div>
 
+    <!-- Complete Controls Modal (accessible from Lobby & In-Game HUD via H or button) -->
+    <div id="controls-modal" class="controls-modal" role="dialog" aria-modal="true" aria-labelledby="controls-modal-title" hidden>
+      <div class="controls-modal-card">
+        <div class="controls-modal-header">
+          <div>
+            <span class="badge">CONTROLS GUIDE</span>
+            <h2 id="controls-modal-title">All Keys &amp; Flight Controls</h2>
+          </div>
+          <button id="controls-close-btn" type="button" class="controls-close-btn" aria-label="Close Controls">✕</button>
+        </div>
+
+        <div class="controls-grid">
+          <section class="controls-section">
+            <h3>🏃 On Foot &amp; Combat</h3>
+            <div class="key-list">
+              <div class="key-item"><kbd>W A S D</kbd><span>Move</span></div>
+              <div class="key-item"><kbd>Shift</kbd><span>Sprint</span></div>
+              <div class="key-item"><kbd>Space</kbd><span>Jump</span></div>
+              <div class="key-item"><kbd>C</kbd><span>Crouch</span></div>
+              <div class="key-item"><kbd>E</kbd><span>Enter / Exit Vehicle</span></div>
+              <div class="key-item"><kbd>F</kbd><span>Slap</span></div>
+              <div class="key-item"><kbd>B</kbd><span>Battle Mode (AK-47)</span></div>
+              <div class="key-item"><kbd>Click</kbd><span>Fire</span></div>
+              <div class="key-item"><kbd>X</kbd><span>Hold / Throw Grenade</span></div>
+              <div class="key-item"><kbd>G</kbd><span>Giant Titan Mode</span></div>
+            </div>
+          </section>
+
+          <section class="controls-section">
+            <h3>🚗 Cars, Bus &amp; Bulldozer</h3>
+            <div class="key-list">
+              <div class="key-item"><kbd>W</kbd><span>Accelerate</span></div>
+              <div class="key-item"><kbd>S</kbd><span>Brake / Reverse</span></div>
+              <div class="key-item"><kbd>A / D</kbd><span>Steer</span></div>
+              <div class="key-item"><kbd>Space</kbd><span>Handbrake / Drift</span></div>
+              <div class="key-item"><kbd>Shift</kbd><span>Nitro Boost</span></div>
+              <div class="key-item"><kbd>L</kbd><span>Headlights</span></div>
+              <div class="key-item"><kbd>H</kbd><span>Horn</span></div>
+              <div class="key-item"><kbd>C</kbd><span>Camera View</span></div>
+              <div class="key-item"><kbd>U</kbd><span>Reset Cars</span></div>
+            </div>
+          </section>
+
+          <section class="controls-section">
+            <h3>✈️ Airplane (Tejas Jet)</h3>
+            <div class="key-list">
+              <div class="key-item"><kbd>W</kbd><span>Throttle</span></div>
+              <div class="key-item"><kbd>S</kbd><span>Airbrake / Brake</span></div>
+              <div class="key-item"><kbd>Space</kbd><span>Pitch Up / Climb</span></div>
+              <div class="key-item"><kbd>C / Ctrl</kbd><span>Pitch Down / Dive</span></div>
+              <div class="key-item"><kbd>A / D</kbd><span>Bank &amp; Turn</span></div>
+              <div class="key-item"><kbd>Shift</kbd><span>Afterburner</span></div>
+            </div>
+          </section>
+
+          <section class="controls-section">
+            <h3>🚁 Helicopter (Chetak)</h3>
+            <div class="key-list">
+              <div class="key-item"><kbd>Space</kbd><span>Collective Up (Climb)</span></div>
+              <div class="key-item"><kbd>C / Ctrl</kbd><span>Collective Down (Descend)</span></div>
+              <div class="key-item"><kbd>W / S</kbd><span>Cyclic Forward / Back</span></div>
+              <div class="key-item"><kbd>A / D</kbd><span>Yaw &amp; Bank</span></div>
+              <div class="key-item"><kbd>Shift</kbd><span>Turbo Dash</span></div>
+            </div>
+          </section>
+
+          <section class="controls-section controls-section-wide">
+            <h3>🌍 World, Audio &amp; Multiplayer</h3>
+            <div class="key-list key-list-2col">
+              <div class="key-item"><kbd>T</kbd><span>Time of Day</span></div>
+              <div class="key-item"><kbd>M</kbd><span>Monsoon Rain</span></div>
+              <div class="key-item"><kbd>R</kbd><span>Live Radio</span></div>
+              <div class="key-item"><kbd>Y</kbd><span>YouTube Music</span></div>
+              <div class="key-item"><kbd>V</kbd><span>Mic Toggle</span></div>
+              <div class="key-item"><kbd>P</kbd><span>Graphics Quality (Performance / Medium / High / Ultra)</span></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="controls-modal-footer">
+          <span>Tip: Press <kbd>H</kbd> or <kbd>Esc</kbd> anytime to close this guide.</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="yt-audio-host" class="yt-audio-host" aria-hidden="true"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -106,12 +106,14 @@ function buildTexture(): THREE.Texture {
 
   for (let y = 0; y < TEXTURE_SIZE; y++) {
     for (let x = 0; x < TEXTURE_SIZE; x++) {
-      const d = cloudDensity(x / TEXTURE_SIZE, y / TEXTURE_SIZE);
-      // Store density in red and a cheap "height" shaping in green, so the
-      // shader can light the tops of the puffs differently from the bases.
+      const u = x / TEXTURE_SIZE;
+      const v = y / TEXTURE_SIZE;
+      const d = cloudDensity(u, v);
+      // Secondary shifted octave for wispy multi-puff detail in the shader.
+      const detail = cloudDensity(u * 2.0 + 0.37, v * 2.0 + 0.71);
       const i = (y * TEXTURE_SIZE + x) * 4;
       img.data[i] = Math.round(d * 255);
-      img.data[i + 1] = Math.round(THREE.MathUtils.clamp((d - 0.5) * 2 + 0.5, 0, 1) * 255);
+      img.data[i + 1] = Math.round(detail * 255);
       img.data[i + 2] = 0;
       img.data[i + 3] = 255;
     }
@@ -138,7 +140,7 @@ const VERTEX = /* glsl */ `
     // the projection cannot run to infinity at the horizon and smear every
     // cloud into an unreadable vertical streak.
     vec3 dir = normalize(position);
-    vCloudUv = dir.xz / max(dir.y, 0.18);
+    vCloudUv = dir.xz / max(dir.y, 0.16);
     vWorldDir = dir;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -163,32 +165,27 @@ const FRAGMENT = /* glsl */ `
   void main() {
     vec2 uv = vCloudUv * uScale + uWind * uTime;
     vec4 tex = texture2D(uMap, uv);
-    float density = tex.r;
+    float detail = texture2D(uMap, uv * 2.15 + uWind * uTime * 0.45).g;
+    float density = mix(tex.r, tex.r * 0.76 + detail * 0.30, 0.48);
 
     float alpha = smoothstep(uCoverage, uCoverage + uSoftness, density);
     if (alpha <= 0.004) discard;
 
-    // Shading follows how far into a puff the pixel is, so the rim reads as the
-    // grey base of the cloud and the core as its sunlit top. This is what makes
-    // cumulus visible at all: a pale sky behind a white cloud has almost no
-    // contrast, so the silhouette has to come from the underside being darker
-    // than the sky, not from the top being brighter.
-    //
-    // depth is deliberately built from how far density rises ABOVE the
-    // coverage cut-off, not from the same range as alpha. Sharing a range
-    // means the shading only starts once the pixel is already opaque, so the
-    // visible body of every cloud sits at the bright end of the ramp and the
-    // dark base is never drawn: measured, the deck then reads as flat white
-    // against a flat sky. Thickness from the threshold puts the grey underside
-    // exactly where the cloud becomes visible.
-    float depth = smoothstep(0.0, uSoftness * 2.6, max(density - uCoverage, 0.0));
+    // Directional self-shadowing sample towards the sun in UV space so puffs
+    // read with sunlit tops/rims and cool shaded undersides.
+    vec2 sunStep = normalize(uSunDir.xz + vec2(0.0001)) * 0.022;
+    float sunDensity = texture2D(uMap, uv + sunStep).r;
+    float sunOcc = clamp((sunDensity - tex.r) * 4.2, 0.0, 1.0);
+
+    float depth = smoothstep(0.0, uSoftness * 2.8, max(density - uCoverage, 0.0));
+    float topLight = clamp(depth * (1.0 - sunOcc * 0.62) + (1.0 - sunOcc) * 0.22, 0.0, 1.0);
     float sunFacing = dot(normalize(vWorldDir), normalize(uSunDir)) * 0.5 + 0.5;
 
-    vec3 lit = mix(uShadowColor, uColor, depth);
-    // Silver lining, kept tight: a broad highlight just blows the whole deck to
-    // flat white under the midday sun and the shape disappears again.
-    lit += uSunColor * pow(sunFacing, 6.0) * depth * 0.45;
-    lit += uSunColor * pow(sunFacing, 16.0) * 0.22;
+    vec3 lit = mix(uShadowColor, uColor, topLight);
+    // Silver lining on cloud edges facing the sun
+    float edgeMask = 1.0 - depth * 0.55;
+    lit += uSunColor * pow(sunFacing, 7.0) * edgeMask * 0.48;
+    lit += uSunColor * pow(sunFacing, 18.0) * 0.26;
 
     // Fade out below the horizon so the deck meets the fog rather than
     // ending on a visible edge.

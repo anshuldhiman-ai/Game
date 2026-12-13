@@ -17,12 +17,13 @@ import {
   makeAsphaltMaps,
   makeGrassMaps,
   makeJunctionMaps,
+  makeSandMaps,
   surfaceMaterial,
   type SurfaceMaps,
 } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
 
-export const WORLD_HALF_SIZE = 120;
+export const WORLD_HALF_SIZE = 320;
 
 function makeNoiseBumpTexture(size = 256, contrast = 40): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -226,6 +227,7 @@ export class IndiaWorld {
   private asphaltMaps: SurfaceMaps = makeAsphaltMaps();
   private grassMaps: SurfaceMaps = makeGrassMaps();
   private junctionMaps: SurfaceMaps = makeJunctionMaps();
+  private sandMaps: SurfaceMaps = makeSandMaps();
   private lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff0b3,
     emissive: 0xffd570,
@@ -242,8 +244,11 @@ export class IndiaWorld {
     this.buildTajMahal();
     this.buildRamMandir();
     this.buildHelipad();
+    this.buildExpandedCityAndRooftopHelipad();
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
+    this.buildRajasthanTharDesert();
+    this.build3DGrassTufts();
     this.buildBoundaryWalls();
   }
 
@@ -265,10 +270,10 @@ export class IndiaWorld {
   private buildGroundAndRoads(): void {
     // ---- Ground ----------------------------------------------------------
     // One plane carrying a full PBR grass set: albedo, normal and roughness.
-    const groundSize = WORLD_HALF_SIZE * 2 + 40;
+    const groundSize = WORLD_HALF_SIZE * 2 + 80;
     const groundMat = surfaceMaterial(this.grassMaps, {
-      repeatX: groundSize / 4,
-      repeatY: groundSize / 4,
+      repeatX: groundSize / 14,
+      repeatY: groundSize / 14,
       roughness: 1,
       envMapIntensity: 0.65,
       normalScale: 0.9,
@@ -306,7 +311,7 @@ export class IndiaWorld {
 
     // Main east-west avenue, split at x = 0 junction so zero planes overlap.
     addRoad(-63.5, 14, 14, 113, Math.PI / 2);
-    addRoad(45, 14, 14, 60, Math.PI / 2);
+    addRoad(41, 14, 14, 68, Math.PI / 2);
     // East avenue extension leading through the East gateway onto the 2 km Airport Runway!
     addRoad(106.5, 14, 14, 36, Math.PI / 2);
     // North-south avenue, split cleanly between z=14 and z=96 junctions.
@@ -324,6 +329,25 @@ export class IndiaWorld {
       addRoad(cx, -113.75, 13, 6.5, 0);
       addRoad(cx, 109.75, 13, 14.5, 0);
     }
+
+    // ---- Outer Ring Expressway / Highway Loop (±180m perimeter) ----------
+    // North Outer Ring (z = -180, width 16)
+    addRoad(-90, -180, 16, 164, Math.PI / 2);
+    addRoad(90, -180, 16, 164, Math.PI / 2);
+    // South Outer Ring (z = +180, width 16, split cleanly around x = 135 Airport Runway)
+    addRoad(-90, 180, 16, 164, Math.PI / 2);
+    addRoad(66, 180, 16, 116, Math.PI / 2);
+    addRoad(159, 180, 16, 26, Math.PI / 2);
+    // West & East Outer Ring (x = ±180, width 16)
+    for (const ox of [-180, 180]) {
+      addRoad(ox, -83, 16, 178, 0);
+      addRoad(ox, 97, 16, 150, 0);
+    }
+    // Radial Connector Avenues joining inner city avenues to the Outer Ring Expressway
+    addRoad(0, -141.25, 14, 61.5, 0); // North Avenue (z = -172..-110.5)
+    addRoad(0, 149.25, 14, 45.5, 0); // South Avenue (z = 126.5..172)
+    addRoad(-146, 14, 14, 52, Math.PI / 2); // West Avenue (x = -172..-120)
+    addRoad(159, 14, 14, 26, Math.PI / 2); // East Avenue (x = 146..172, east of Runway)
 
     // Junction pads with zebra crossings, lifted slightly so they never Z-fight.
     const junctionMat = surfaceMaterial(this.junctionMaps, {
@@ -346,6 +370,15 @@ export class IndiaWorld {
       [82, 96, 13.2, 13.2],
       [-82, -104, 13.2, 13.2],
       [82, -104, 13.2, 13.2],
+      // Outer Ring Expressway junctions (±180m)
+      [-180, -180, 16.2, 16.2],
+      [0, -180, 14.2, 16.2],
+      [180, -180, 16.2, 16.2],
+      [-180, 14, 16.2, 14.2],
+      [180, 14, 16.2, 14.2],
+      [-180, 180, 16.2, 16.2],
+      [0, 180, 14.2, 16.2],
+      [180, 180, 16.2, 16.2],
     ];
     for (const [jx, jz, jw, jd] of junctions) {
       const pad = new THREE.Mesh(new THREE.PlaneGeometry(jw, jd), junctionMat);
@@ -385,6 +418,21 @@ export class IndiaWorld {
     for (let z = 10; z <= 1760; z += 18) {
       centerPositions.push([115, z, 0]);
       edgePositions.push([115 - 8.5, z, 0], [115 + 8.5, z, 0]);
+    }
+    // Outer Ring Expressway cat-eye reflectors (±180m)
+    for (let x = -164; x <= 164; x += 14) {
+      if (Math.abs(x) < 12) continue;
+      centerPositions.push([x, -180, Math.PI / 2]);
+      edgePositions.push([x, -180 - 6.8, Math.PI / 2], [x, -180 + 6.8, Math.PI / 2]);
+      if (x < 118 || x > 152) {
+        centerPositions.push([x, 180, Math.PI / 2]);
+        edgePositions.push([x, 180 - 6.8, Math.PI / 2], [x, 180 + 6.8, Math.PI / 2]);
+      }
+    }
+    for (let z = -164; z <= 164; z += 14) {
+      if (Math.abs(z - 14) < 12) continue;
+      centerPositions.push([-180, z, 0], [180, z, 0]);
+      edgePositions.push([-180 - 6.8, z, 0], [-180 + 6.8, z, 0], [180 - 6.8, z, 0], [180 + 6.8, z, 0]);
     }
 
     const totalStuds = centerPositions.length + edgePositions.length;
@@ -562,52 +610,7 @@ export class IndiaWorld {
     this.group.add(chowk);
     this.physics.addStaticBox(0, 1.5, 52, 5.2, 3.0, 5.2);
 
-    // 6. Real 3D Instanced Grass Tufts (1 draw call for lightweight 3D depth!)
-    const tuftGeo = new THREE.ConeGeometry(0.14, 0.34, 4);
-    tuftGeo.translate(0, 0.2, 0);
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
-    const tuftCount = 2400;
-    const grassInstances = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-    const dummy = new THREE.Object3D();
-    const gColor = new THREE.Color();
-    const grassPalette = [0x3b7a34, 0x4b8f3c, 0x5aa346, 0x3f6e2d];
-    let placed = 0;
-    let attempts = 0;
-    while (placed < tuftCount && attempts < 7500) {
-      attempts++;
-      const gx = (Math.random() - 0.5) * 204;
-      const gz = (Math.random() - 0.5) * 204;
-      if (
-        Math.abs(gz - 14) < 10.5 ||
-        Math.abs(gx) < 10.5 ||
-        Math.abs(gx - 82) < 10 ||
-        Math.abs(gx + 82) < 10 ||
-        Math.abs(gz + 104) < 10 ||
-        Math.abs(gz - 96) < 10
-      ) {
-        continue;
-      }
-      if (gz < -14 && Math.abs(gx) < 32) continue;
-      if (gx >= -22 && gx <= 44 && gz >= 92 && gz <= 136) continue; // India Gate & Parking
-      if (gx <= -86 && Math.abs(gz) < 76) continue; // Flyover
-      if (gx <= -40 && gx >= -72 && gz >= 52 && gz <= 80) continue; // Raj Mandir
-      if (gx >= 40 && gx <= 72 && gz >= 52 && gz <= 80) continue; // Fuel Station
-      dummy.position.set(gx, 0, gz);
-      dummy.rotation.set((Math.random() - 0.5) * 0.16, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.16);
-      const s = 0.75 + Math.random() * 0.95;
-      dummy.scale.set(s, s * (0.85 + Math.random() * 0.45), s);
-      dummy.updateMatrix();
-      grassInstances.setMatrixAt(placed, dummy.matrix);
-      gColor.setHex(grassPalette[placed % grassPalette.length]);
-      grassInstances.setColorAt(placed, gColor);
-      placed++;
-    }
-    grassInstances.count = placed;
-    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
-    grassInstances.instanceMatrix.needsUpdate = true;
-    this.group.add(grassInstances);
-
-    // 7. Indian Highway Overhead Gantry Sign across North-South Avenue at (0, 26)
+    // 6. Indian Highway Overhead Gantry Sign across North-South Avenue at (0, 26)
     const gantry = new THREE.Group();
     gantry.position.set(0, 0, 26);
     for (const gx of [-8.2, 8.2]) {
@@ -745,23 +748,6 @@ export class IndiaWorld {
       this.group.add(cart);
       this.physics.addStaticBox(cx, 0.9, cz, 2.5, 1.8, 1.4);
     }
-
-    // 10. Taj Mahal Reflecting Pool Marble Fountains
-    const waterJetMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x7dd3fc,
-      emissiveIntensity: 0.5,
-      transparent: true,
-      opacity: 0.78,
-    });
-    for (let fz = -24; fz >= -44; fz -= 5) {
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.25, 0.35, 12), curbLightMat);
-      bowl.position.set(0, 0.22, fz);
-      this.group.add(bowl);
-      const jet = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.15, 8), waterJetMat);
-      jet.position.set(0, 0.95, fz);
-      this.group.add(jet);
-    }
   }
 
   public setNightMode(isNight: boolean): void {
@@ -800,28 +786,219 @@ export class IndiaWorld {
       'stone',
     );
 
-    // Red sandstone forecourt
-    const forecourt = new THREE.Mesh(new THREE.BoxGeometry(56, 0.25, 62), sandstoneMat);
-    forecourt.position.set(0, 0.125, tajZ + 8);
+    // Red sandstone forecourt base (z = -17.5 .. -88)
+    const forecourt = new THREE.Mesh(new THREE.BoxGeometry(58, 0.24, 71), sandstoneMat);
+    forecourt.position.set(0, 0.12, tajZ + 11.5);
     forecourt.receiveShadow = true;
     this.group.add(forecourt);
 
-    // Charbagh Reflecting Pool leading to Taj Mahal
-    const poolFrame = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.36, 36), marbleMat);
-    poolFrame.position.set(0, 0.18, tajZ + 38);
+    // ---- Mughal Charbagh Garden (z = -18 .. -46) ----------------------------
+    const charbaghLawnMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0x2f6b2f, roughness: 0.92 }),
+      'grass',
+    );
+    const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x1e4d23, roughness: 0.88 });
+    const cypressMat = new THREE.MeshStandardMaterial({ color: 0x173f1e, roughness: 0.85 });
+    const lanternGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffefc2,
+      emissive: 0xffb84d,
+      emissiveIntensity: 1.4,
+      roughness: 0.3,
+    });
+    const brassLanternMat = new THREE.MeshStandardMaterial({
+      color: 0xb8862d,
+      metalness: 0.8,
+      roughness: 0.3,
+    });
+
+    // 4 Symmetric Charbagh Lawn Quadrants (flanking N-S pool & E-W cross walkway at z = -32)
+    const lawnQuadrants: Array<[number, number, number, number]> = [
+      [-15.5, -25.0, 17.5, 10.5],
+      [15.5, -25.0, 17.5, 10.5],
+      [-15.5, -39.5, 17.5, 11.0],
+      [15.5, -39.5, 17.5, 11.0],
+    ];
+    for (const [lx, lz, lw, ld] of lawnQuadrants) {
+      const lawn = new THREE.Mesh(new THREE.BoxGeometry(lw, 0.06, ld), charbaghLawnMat);
+      lawn.position.set(lx, 0.25, lz);
+      lawn.receiveShadow = true;
+      this.group.add(lawn);
+
+      // Trimmed boxwood hedge border around each lawn quadrant
+      for (const zOff of [-ld / 2 + 0.35, ld / 2 - 0.35]) {
+        const hedgeZ = new THREE.Mesh(new THREE.BoxGeometry(lw - 0.4, 0.46, 0.55), hedgeMat);
+        hedgeZ.position.set(lx, 0.5, lz + zOff);
+        hedgeZ.castShadow = true;
+        this.group.add(hedgeZ);
+      }
+      for (const xOff of [-lw / 2 + 0.35, lw / 2 - 0.35]) {
+        const hedgeX = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.46, ld - 1.2), hedgeMat);
+        hedgeX.position.set(lx + xOff, 0.5, lz);
+        hedgeX.castShadow = true;
+        this.group.add(hedgeX);
+      }
+    }
+
+    // Central Turquoise Reflecting Pool with raised marble stone coping (z = -19 .. -45)
+    const poolFrame = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.38, 27.6), marbleMat);
+    poolFrame.position.set(0, 0.2, -32.2);
     poolFrame.receiveShadow = true;
     this.group.add(poolFrame);
 
     const waterMat = new THREE.MeshPhysicalMaterial({
-      color: 0x165f82,
-      roughness: 0.06,
-      metalness: 0.12,
+      color: 0x0e8aa3,
+      roughness: 0.05,
+      metalness: 0.14,
       clearcoat: 1.0,
     });
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 34.4), waterMat);
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 26.0), waterMat);
     water.rotation.x = -Math.PI / 2;
-    water.position.set(0, 0.37, tajZ + 38);
+    water.position.set(0, 0.4, -32.2);
     this.group.add(water);
+
+    // Central Marble Hauz (raised viewing platform) at Charbagh intersection (0, -32.2)
+    const hauz = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.44, 4.4), marbleMat);
+    hauz.position.set(0, 0.22, -32.2);
+    hauz.receiveShadow = true;
+    this.group.add(hauz);
+
+    // Sculpted Marble Lotus Fountain Bowls & Water Jets along the Reflecting Pool
+    const waterJetMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f7ff,
+      emissive: 0x67e8f9,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.78,
+    });
+    for (const fz of [-21.5, -25.5, -29.0, -35.4, -39.0, -43.0]) {
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.24, 0.34, 12), trimMarbleMat);
+      bowl.position.set(0, 0.46, fz);
+      this.group.add(bowl);
+
+      const jet = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.25, 8), waterJetMat);
+      jet.position.set(0, 1.2, fz);
+      this.group.add(jet);
+    }
+
+    // Manicured Cypress Trees lining the Reflecting Pool
+    for (const side of [-1, 1]) {
+      for (const cz of [-21.5, -26.5, -37.5, -42.5]) {
+        const cx = side * 5.4;
+        const cPot = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.36, 10), trimMarbleMat);
+        cPot.position.set(cx, 0.42, cz);
+        this.group.add(cPot);
+
+        const cTier1 = new THREE.Mesh(new THREE.ConeGeometry(0.75, 2.5, 10), cypressMat);
+        cTier1.position.set(cx, 1.85, cz);
+        cTier1.castShadow = true;
+        this.group.add(cTier1);
+
+        const cTier2 = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.2, 10), cypressMat);
+        cTier2.position.set(cx, 3.05, cz);
+        cTier2.castShadow = true;
+        this.group.add(cTier2);
+
+        const cTip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.4, 8), cypressMat);
+        cTip.position.set(cx, 4.15, cz);
+        this.group.add(cTip);
+      }
+    }
+
+    // Warm Heritage Courtyard Lanterns along Charbagh Pathways
+    const lanternCoords: Array<[number, number]> = [
+      [-5.2, -19.5], [5.2, -19.5],
+      [-14.0, -30.0], [14.0, -30.0],
+      [-14.0, -34.4], [14.0, -34.4],
+      [-5.2, -44.8], [5.2, -44.8],
+    ];
+    for (const [lx, lz] of lanternCoords) {
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.2, 8), sandstoneMat);
+      ped.position.set(lx, 0.84, lz);
+      ped.castShadow = true;
+      this.group.add(ped);
+
+      const capBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.14, 8), brassLanternMat);
+      capBase.position.set(lx, 1.5, lz);
+      this.group.add(capBase);
+
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.42, 8), lanternGlowMat);
+      glass.position.set(lx, 1.78, lz);
+      this.group.add(glass);
+
+      const domeCap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.26, 8), brassLanternMat);
+      domeCap.position.set(lx, 2.12, lz);
+      this.group.add(domeCap);
+    }
+
+    // Grand Mughal Gateway (Darwaza-i-Rauza) framing the South Entrance at z = -17.5
+    const darwazaZ = -17.5;
+    const darwaza = new THREE.Group();
+    this.group.add(darwaza);
+
+    for (const side of [-1, 1]) {
+      const px = side * 6.9;
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(5.2, 8.6, 4.2), sandstoneMat);
+      pier.position.set(px, 4.3, darwazaZ);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      darwaza.add(pier);
+      this.physics.addStaticBox(px, 4.3, darwazaZ, 5.2, 8.6, 4.2);
+
+      // White marble inlay border panels on the gateway piers
+      const inlay = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5.8, 4.32), trimMarbleMat);
+      inlay.position.set(px, 4.1, darwazaZ);
+      darwaza.add(inlay);
+
+      // Octagonal flanking corner turret
+      const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 10.0, 8), sandstoneMat);
+      turret.position.set(px + side * 2.6, 5.0, darwazaZ + 2.0);
+      turret.castShadow = true;
+      darwaza.add(turret);
+
+      const tDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.65, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+        marbleMat,
+      );
+      tDome.position.set(px + side * 2.6, 10.1, darwazaZ + 2.0);
+      darwaza.add(tDome);
+    }
+
+    // Gateway upper Pishtaq arch lintel (leaving 8.6m wide x 6.2m tall open portal!)
+    const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.2, 4.0), sandstoneMat);
+    gateLintel.position.set(0, 7.8, darwazaZ);
+    gateLintel.castShadow = true;
+    darwaza.add(gateLintel);
+    this.physics.addStaticBox(0, 7.8, darwazaZ, 8.6, 3.2, 4.0);
+
+    const gateInlay = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 4.12), marbleMat);
+    gateInlay.position.set(0, 7.9, darwazaZ);
+    darwaza.add(gateInlay);
+
+    // Roofline marble chhatri domes atop the Darwaza
+    for (const cx of [-4.2, 0, 4.2]) {
+      const chBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.3, 8), trimMarbleMat);
+      chBase.position.set(cx, 9.55, darwazaZ);
+      darwaza.add(chBase);
+
+      for (let k = 0; k < 4; k++) {
+        const ang = (k * Math.PI) / 2 + Math.PI / 4;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.4, 8), marbleMat);
+        col.position.set(cx + Math.cos(ang) * 0.65, 10.4, darwazaZ + Math.sin(ang) * 0.65);
+        darwaza.add(col);
+      }
+
+      const chDome = new THREE.Mesh(
+        new THREE.SphereGeometry(1.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+        marbleMat,
+      );
+      chDome.position.set(cx, 11.1, darwazaZ);
+      chDome.castShadow = true;
+      darwaza.add(chDome);
+
+      const chFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.08, 0.75, 8), goldMat);
+      chFinial.position.set(cx, 12.4, darwazaZ);
+      darwaza.add(chFinial);
+    }
 
     // Main White Marble Plinth (36m x 36m x 1.6m)
     const plinth = new THREE.Mesh(new THREE.BoxGeometry(36, 1.6, 36), marbleMat);
@@ -1163,43 +1340,71 @@ export class IndiaWorld {
   }
 
   private buildIndianNeighborhood(): void {
+    type HomeStyle =
+      | 'modern-villa'
+      | 'veranda-bungalow'
+      | 'jaipur-haveli'
+      | 'courtyard-duplex'
+      | 'mumbai-apartment'
+      | 'brick-townhouse'
+      | 'step-terrace'
+      | 'cafe-penthouse';
+
     const specs: Array<{
       x: number;
       z: number;
       w: number;
-      h: number;
       d: number;
+      storeys: 2 | 3;
+      style: HomeStyle;
+      label: string;
       wall: string;
       trim: string;
       accent: number;
       faceDir: 1 | -1;
     }> = [
-      { x: -32, z: 32, w: 15, h: 8.2, d: 12, wall: '#f2e4cf', trim: '#9e472a', accent: 0xd97706, faceDir: -1 },
-      { x: -54, z: 32, w: 14, h: 8.6, d: 12, wall: '#e6ead8', trim: '#2e5746', accent: 0x0f766e, faceDir: -1 },
-      { x: 32, z: 32, w: 15, h: 8.2, d: 12, wall: '#f6ebd4', trim: '#7c4a2d', accent: 0xb45309, faceDir: -1 },
-      { x: 54, z: 32, w: 14, h: 7.8, d: 12, wall: '#e4ecf2', trim: '#2f4b66', accent: 0x2563eb, faceDir: -1 },
-      { x: -34, z: -2, w: 15, h: 8.4, d: 12, wall: '#f4dfd3', trim: '#8c3b2f', accent: 0xdc2626, faceDir: 1 },
-      { x: -56, z: -2, w: 14, h: 7.8, d: 12, wall: '#ede2cd', trim: '#5a432e', accent: 0x0d9488, faceDir: 1 },
-      { x: 34, z: -2, w: 15, h: 8.2, d: 12, wall: '#efe6f4', trim: '#583b6e', accent: 0x7c3aed, faceDir: 1 },
-      { x: 56, z: -2, w: 14, h: 8.6, d: 12, wall: '#e3ece2', trim: '#2e5742', accent: 0x16a34a, faceDir: 1 },
-      { x: -32, z: 68, w: 16, h: 8.2, d: 13, wall: '#f6e2c6', trim: '#9a4d28', accent: 0xea580c, faceDir: 1 },
-      { x: 32, z: 68, w: 16, h: 8.4, d: 13, wall: '#f0e4cc', trim: '#6d4c2f', accent: 0x15803d, faceDir: 1 },
+      {
+        x: -32, z: 35, w: 14.5, d: 12.5, storeys: 2, style: 'modern-villa',
+        label: 'Modern Glass & Concrete Villa', wall: '#e2e8f0', trim: '#334155', accent: 0x0ea5e9, faceDir: -1,
+      },
+      {
+        x: -56, z: 35, w: 14.5, d: 12.5, storeys: 2, style: 'veranda-bungalow',
+        label: 'Classic Indian Veranda Bungalow', wall: '#f4e8d4', trim: '#9e472a', accent: 0xd97706, faceDir: -1,
+      },
+      {
+        x: 34, z: 35, w: 14.5, d: 12.5, storeys: 2, style: 'jaipur-haveli',
+        label: 'Jaipur Pink Sandstone Haveli', wall: '#e8a898', trim: '#8c3528', accent: 0xe11d48, faceDir: -1,
+      },
+      {
+        x: 58, z: 35, w: 14.5, d: 12.5, storeys: 2, style: 'courtyard-duplex',
+        label: 'Contemporary Courtyard Duplex', wall: '#f3efe6', trim: '#5c3c24', accent: 0x16a34a, faceDir: -1,
+      },
+      {
+        x: -36, z: -2, w: 14.5, d: 12.5, storeys: 3, style: 'mumbai-apartment',
+        label: 'Mumbai 3-Storey Apartment Block', wall: '#d8ece6', trim: '#285e54', accent: 0x0d9488, faceDir: 1,
+      },
+      {
+        x: -60, z: -2, w: 14.5, d: 12.5, storeys: 2, style: 'brick-townhouse',
+        label: 'Minimalist Brick & Timber Townhouse', wall: '#b85d43', trim: '#292524', accent: 0xea580c, faceDir: 1,
+      },
+      {
+        x: 38, z: -2, w: 14.5, d: 12.5, storeys: 3, style: 'step-terrace',
+        label: 'Rajasthani Step-Terrace House', wall: '#edd5aa', trim: '#8c5228', accent: 0xd97706, faceDir: 1,
+      },
+      {
+        x: 62, z: -2, w: 14.5, d: 12.5, storeys: 3, style: 'cafe-penthouse',
+        label: 'Modern Corner Cafe & Penthouse', wall: '#f8fafc', trim: '#1e293b', accent: 0x2563eb, faceDir: 1,
+      },
     ];
 
     const terracottaTex = makeTerracottaTileTexture();
     const terracottaMat = wetTag(
-      new THREE.MeshStandardMaterial({
-        map: terracottaTex,
-        roughness: 0.78,
-      }),
+      new THREE.MeshStandardMaterial({ map: terracottaTex, roughness: 0.78 }),
       'stone',
     );
     const floorTex = makeIndianFloorTileTexture();
     const floorMat = wetTag(
-      new THREE.MeshStandardMaterial({
-        map: floorTex,
-        roughness: 0.65,
-      }),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.65 }),
       'stone',
     );
     const jaaliTex = makeJaaliTexture('#c45c38');
@@ -1212,7 +1417,6 @@ export class IndiaWorld {
     });
 
     const teakMat = new THREE.MeshStandardMaterial({ color: 0x5c3419, roughness: 0.68 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a438, metalness: 0.85, roughness: 0.25 });
     const tankMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.6 });
     const stonePlinthMat = new THREE.MeshStandardMaterial({
       color: 0xb99d80,
@@ -1220,10 +1424,23 @@ export class IndiaWorld {
       bumpMap: this.stoneBump,
       bumpScale: 0.03,
     });
-    const windowGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2e3d,
-      roughness: 0.2,
-      metalness: 0.3,
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.1,
+      metalness: 0.25,
+    });
+    const railGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.12,
+    });
+    const steelRailMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      metalness: 0.75,
+      roughness: 0.3,
     });
     const warmInteriorMat = new THREE.MeshStandardMaterial({
       color: 0xfff1d0,
@@ -1231,276 +1448,305 @@ export class IndiaWorld {
       emissiveIntensity: 0.65,
       roughness: 0.4,
     });
-    const cushionMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.85 });
-    const mattressMat = new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.9 });
     const potMat = new THREE.MeshStandardMaterial({ color: 0xb4532a, roughness: 0.85 });
     const plantMat = new THREE.MeshStandardMaterial({ color: 0x2d7a3a, roughness: 0.8 });
 
-    const groundFloorH = 3.8;
-    const plinthH = 0.28;
-    const wallT = 0.34;
+    const plinthH = 0.24;
+    const floorH = 3.5;
+    const slabT = 0.24;
+    const wallT = 0.32;
     const doorW = 2.6;
     const doorH = 2.65;
-    const porchD = 2.6;
 
     for (const [hIdx, b] of specs.entries()) {
       const houseBodies: RAPIER.RigidBody[] = [];
       const tex = makeIndianHouseFacade(b.wall, b.trim);
       const wallMat = new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.86,
+        roughness: 0.84,
         bumpMap: this.stoneBump,
         bumpScale: 0.02,
       });
-      const trimMat = new THREE.MeshStandardMaterial({ color: b.trim, roughness: 0.8 });
-      const interiorWallMat = new THREE.MeshStandardMaterial({ color: 0xfbf5ea, roughness: 0.9 });
+      const trimMat = new THREE.MeshStandardMaterial({ color: b.trim, roughness: 0.75 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: b.accent, roughness: 0.65 });
+      const stairMat = new THREE.MeshStandardMaterial({
+        color: b.style === 'modern-villa' || b.style === 'cafe-penthouse' ? 0x94a3b8 : 0x7c4a2d,
+        roughness: 0.72,
+      });
 
       const houseGroup = new THREE.Group();
       this.group.add(houseGroup);
 
-      // Room footprint sits behind the front verandah porch
-      const roomD = b.d - porchD;
-      const roomCenterZ = b.z - b.faceDir * (porchD / 2);
-      const frontZ = roomCenterZ + b.faceDir * (roomD / 2);
-      const backZ = roomCenterZ - b.faceDir * (roomD / 2);
+      const addBox = (
+        cx: number,
+        cy: number,
+        cz: number,
+        w: number,
+        h: number,
+        d: number,
+        mat: THREE.Material,
+        withCollider = true,
+      ) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(cx, cy, cz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        houseGroup.add(m);
+        if (withCollider) {
+          houseBodies.push(this.physics.addStaticBox(cx, cy, cz, w, h, d));
+        }
+        return m;
+      };
+
+      // Walkable staircase helper: 15 steps rising by `totalRise` along Z
+      const addStairFlight = (
+        sx: number,
+        baseY: number,
+        startZ: number,
+        dirZ: 1 | -1,
+        totalRise: number,
+        stairW = 1.5,
+      ) => {
+        const steps = 15;
+        const stepH = totalRise / steps;
+        const stepD = 0.34;
+        for (let s = 0; s < steps; s++) {
+          const sy = baseY + s * stepH + stepH / 2;
+          const sz = startZ + dirZ * (s * stepD + stepD / 2);
+          addBox(sx, sy, sz, stairW, stepH, stepD + 0.04, stairMat, true);
+        }
+      };
+
       const leftX = b.x - b.w / 2;
       const rightX = b.x + b.w / 2;
+      const frontZ = b.z + b.faceDir * (b.d / 2);
+      const backZ = b.z - b.faceDir * (b.d / 2);
 
-      // 1. Raised Plinth (Otla) covering both room & verandah
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.6, plinthH, b.d + 0.4), stonePlinthMat);
-      plinth.position.set(b.x, plinthH / 2, b.z);
-      plinth.receiveShadow = true;
-      plinth.castShadow = true;
-      houseGroup.add(plinth);
-      houseBodies.push(this.physics.addStaticBox(b.x, plinthH / 2, b.z, b.w + 0.6, plinthH, b.d + 0.4));
+      // 1. Raised Plinth + Front Entry Step
+      addBox(b.x, plinthH / 2, b.z, b.w + 0.6, plinthH, b.d + 0.6, stonePlinthMat, true);
+      const stepZ = frontZ + b.faceDir * 0.55;
+      addBox(b.x, 0.06, stepZ, 3.6, 0.12, 0.7, stonePlinthMat, true);
 
-      // Front entry steps leading up onto the verandah
-      const stepZ = b.z + b.faceDir * (b.d / 2 + 0.55);
-      const step1 = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 0.7), stonePlinthMat);
-      step1.position.set(b.x, 0.07, stepZ);
-      step1.receiveShadow = true;
-      houseGroup.add(step1);
-      houseBodies.push(this.physics.addStaticBox(b.x, 0.07, stepZ, 3.8, 0.14, 0.7));
+      // Ground Floor Interior Tile
+      addBox(b.x, plinthH + 0.02, b.z, b.w - wallT * 2, 0.04, b.d - wallT * 2, floorMat, false);
 
-      // Interior Athangudi-patterned floor
-      const interiorFloor = new THREE.Mesh(
-        new THREE.BoxGeometry(b.w - wallT * 2, 0.04, roomD - wallT * 2),
-        floorMat,
-      );
-      interiorFloor.position.set(b.x, plinthH + 0.02, roomCenterZ);
-      interiorFloor.receiveShadow = true;
-      houseGroup.add(interiorFloor);
+      // Helper to build a walkable floor shell with open front doorway & windows
+      const buildStoreyWalls = (
+        floorBaseY: number,
+        levelH: number,
+        isGround: boolean,
+        dScale = 1,
+        zShift = 0,
+      ) => {
+        const effD = b.d * dScale;
+        const cz = b.z + zShift;
+        const fZ = cz + b.faceDir * (effD / 2);
+        const bZ = cz - b.faceDir * (effD / 2);
+        const wY = floorBaseY + levelH / 2;
 
-      // 2. Hollow Ground-Floor Walls (walkable interior!)
-      const wallY = plinthH + groundFloorH / 2;
+        // Back wall
+        addBox(b.x, wY, bZ + b.faceDir * (wallT / 2), b.w, levelH, wallT, wallMat, true);
 
-      // Back wall
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(b.w, groundFloorH, wallT), wallMat);
-      backWall.position.set(b.x, wallY, backZ);
-      backWall.castShadow = true;
-      backWall.receiveShadow = true;
-      houseGroup.add(backWall);
-      houseBodies.push(this.physics.addStaticBox(b.x, wallY, backZ, b.w, groundFloorH, wallT));
+        // Left & Right side walls (with glass window strips on modern styles)
+        for (const sx of [leftX + wallT / 2, rightX - wallT / 2]) {
+          addBox(sx, wY, cz, wallT, levelH, effD, wallMat, true);
+          if (b.style === 'modern-villa' || b.style === 'cafe-penthouse') {
+            addBox(sx, floorBaseY + 1.75, cz, wallT + 0.06, 1.5, effD * 0.45, glassMat, false);
+          }
+        }
 
-      // Left & Right side walls
-      for (const sx of [leftX + wallT / 2, rightX - wallT / 2]) {
-        const sideWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, groundFloorH, roomD), wallMat);
-        sideWall.position.set(sx, wallY, roomCenterZ);
-        sideWall.castShadow = true;
-        sideWall.receiveShadow = true;
-        houseGroup.add(sideWall);
-        houseBodies.push(this.physics.addStaticBox(sx, wallY, roomCenterZ, wallT, groundFloorH, roomD));
+        // Front wall split around central 2.6m wide open doorway
+        const pierW = (b.w - doorW) / 2;
+        for (const dir of [-1, 1]) {
+          const px = b.x + dir * (doorW / 2 + pierW / 2);
+          addBox(px, wY, fZ - b.faceDir * (wallT / 2), pierW, levelH, wallT, wallMat, true);
+
+          // Front windows
+          const winY = floorBaseY + 1.75;
+          addBox(px, winY, fZ - b.faceDir * (wallT / 2), Math.min(2.2, pierW * 0.55), 1.35, wallT + 0.08, glassMat, false);
+          if (b.style !== 'modern-villa') {
+            addBox(px, winY + 0.78, fZ + b.faceDir * 0.16, Math.min(2.4, pierW * 0.62), 0.1, 0.45, trimMat, false);
+          }
+        }
+
+        // Lintel above open doorway
+        const lintelH = levelH - doorH;
+        const lintelY = floorBaseY + doorH + lintelH / 2;
+        addBox(b.x, lintelY, fZ - b.faceDir * (wallT / 2), doorW, lintelH, wallT, wallMat, true);
+
+        // Teak/steel doorframe
+        addBox(b.x, floorBaseY + doorH + 0.04, fZ - b.faceDir * (wallT / 2), doorW + 0.12, 0.12, wallT + 0.1, teakMat, false);
+
+        // Ceiling lamp inside
+        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.14, 10), warmInteriorMat);
+        lamp.position.set(b.x, floorBaseY + levelH - 0.12, cz);
+        houseGroup.add(lamp);
+
+        if (isGround) {
+          // Ground floor welcoming potted plants flanking doorway
+          for (const dir of [-1, 1]) {
+            const pX = b.x + dir * (doorW / 2 + 0.55);
+            const pZ = fZ + b.faceDir * 0.45;
+            const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.38, 10), potMat);
+            pot.position.set(pX, plinthH + 0.19, pZ);
+            houseGroup.add(pot);
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), plantMat);
+            bush.position.set(pX, plinthH + 0.56, pZ);
+            houseGroup.add(bush);
+          }
+        }
+      };
+
+      // Build Ground Floor (Level 1)
+      buildStoreyWalls(plinthH, floorH, true);
+
+      // Style-specific Ground Floor Details
+      if (b.style === 'veranda-bungalow' || b.style === 'jaipur-haveli') {
+        // Front pillared verandah / arcade
+        const porchZ = frontZ + b.faceDir * 1.4;
+        addBox(b.x, plinthH / 2, porchZ, b.w, plinthH, 2.2, stonePlinthMat, true);
+        for (const cxOff of [-b.w / 2 + 0.6, -2.1, 2.1, b.w / 2 - 0.6]) {
+          addBox(b.x + cxOff, plinthH + floorH / 2, frontZ + b.faceDir * 2.1, 0.34, floorH, 0.34, trimMat, true);
+        }
+      } else if (b.style === 'cafe-penthouse') {
+        // Cafe striped awning + outdoor bistro tables
+        addBox(b.x, plinthH + 2.85, frontZ + b.faceDir * 1.15, b.w - 1.2, 0.14, 2.1, accentMat, false);
+        for (const txOff of [-4.0, 4.0]) {
+          const tZ = frontZ + b.faceDir * 1.5;
+          addBox(b.x + txOff, plinthH + 0.38, tZ, 0.9, 0.76, 0.9, teakMat, true);
+        }
       }
 
-      // Front wall split around central 2.6m wide doorway
-      const sidePierW = (b.w - doorW) / 2;
-      for (const dir of [-1, 1]) {
-        const pierX = b.x + dir * (doorW / 2 + sidePierW / 2);
-        const frontPier = new THREE.Mesh(new THREE.BoxGeometry(sidePierW, groundFloorH, wallT), wallMat);
-        frontPier.position.set(pierX, wallY, frontZ);
-        frontPier.castShadow = true;
-        frontPier.receiveShadow = true;
-        houseGroup.add(frontPier);
-        houseBodies.push(this.physics.addStaticBox(pierX, wallY, frontZ, sidePierW, groundFloorH, wallT));
+      // Stairwell positions:
+      // Flight 1 (Ground -> Floor 2) on RIGHT interior side
+      const stair1X = rightX - wallT - 0.95;
+      const stairStartZ = backZ + b.faceDir * 1.6;
+      addStairFlight(stair1X, plinthH, stairStartZ, b.faceDir, floorH + slabT, 1.5);
 
-        // Front windows with chajja sunshade & grille on each pier
-        const winX = pierX;
-        const winY = plinthH + 1.85;
-        const winFrame = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.35, wallT + 0.08), teakMat);
-        winFrame.position.set(winX, winY, frontZ);
-        houseGroup.add(winFrame);
+      // Build Upper Storeys (Level 2, and Level 3 if 3 storeys)
+      const slabY2 = plinthH + floorH + slabT / 2;
+      const topY2 = plinthH + floorH + slabT;
 
-        const winGlass = new THREE.Mesh(new THREE.BoxGeometry(1.46, 1.12, wallT + 0.1), windowGlassMat);
-        winGlass.position.set(winX, winY, frontZ);
-        houseGroup.add(winGlass);
+      // 2nd Floor Slab with open stairwell cutout on right side (z = stairStartZ .. stairStartZ + b.faceDir * 5.2)
+      const mainSlabW = b.w - 2.2;
+      addBox(leftX + mainSlabW / 2, slabY2, b.z, mainSlabW, slabT, b.d, trimMat, true);
+      // Landing slab at top of Flight 1 (front-right corner)
+      const landingD = 3.2;
+      const landingZ = frontZ - b.faceDir * (landingD / 2);
+      addBox(rightX - 1.1, slabY2, landingZ, 2.2, slabT, landingD, trimMat, true);
 
-        // Chajja (Indian window sunshade)
-        const chajja = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.12, 0.58), trimMat);
-        chajja.position.set(winX, winY + 0.78, frontZ + b.faceDir * 0.28);
-        chajja.castShadow = true;
-        houseGroup.add(chajja);
-      }
-
-      // Front doorway lintel above 2.65m height
-      const lintelH = groundFloorH - doorH;
-      const lintelY = plinthH + doorH + lintelH / 2;
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW, lintelH, wallT), wallMat);
-      lintel.position.set(b.x, lintelY, frontZ);
-      lintel.castShadow = true;
-      houseGroup.add(lintel);
-      houseBodies.push(this.physics.addStaticBox(b.x, lintelY, frontZ, doorW, lintelH, wallT));
-
-      // Carved Teakwood Door Frame + Open Double Doors swung inward
-      const doorTopFrame = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.18, 0.16, wallT + 0.12), teakMat);
-      doorTopFrame.position.set(b.x, plinthH + doorH + 0.04, frontZ);
-      houseGroup.add(doorTopFrame);
-
+      // 2nd Floor Front Balcony (accessible through 2nd floor doorway!)
+      const balD = 1.85;
+      const balZ = frontZ + b.faceDir * (balD / 2);
+      addBox(b.x, slabY2, balZ, b.w - 0.6, slabT, balD, trimMat, true);
+      const railMat = b.style === 'jaipur-haveli' || b.style === 'step-terrace' ? jaaliMat : railGlassMat;
+      addBox(b.x, topY2 + 0.48, frontZ + b.faceDir * (balD - 0.08), b.w - 0.8, 0.92, 0.08, railMat, true);
       for (const side of [-1, 1]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.14, doorH, wallT + 0.12), teakMat);
-        jamb.position.set(b.x + side * (doorW / 2 - 0.05), plinthH + doorH / 2, frontZ);
-        houseGroup.add(jamb);
-
-        // Open door leaf swung inward so path is clear
-        const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.15, doorH - 0.12, 0.08), teakMat);
-        doorLeaf.position.set(
-          b.x + side * (doorW / 2 - 0.15),
-          plinthH + doorH / 2,
-          frontZ - b.faceDir * 0.62,
-        );
-        doorLeaf.rotation.y = side * b.faceDir * 1.15;
-        doorLeaf.castShadow = true;
-        houseGroup.add(doorLeaf);
+        addBox(b.x + side * ((b.w - 0.8) / 2), topY2 + 0.48, balZ, 0.08, 0.92, balD, steelRailMat, true);
       }
 
-      // 3. Shaded Front Verandah (Columns + Terracotta Sloped Chhajja Roof)
-      const porchFrontZ = b.z + b.faceDir * (b.d / 2 - 0.15);
-      const colPositions = [-b.w / 2 + 0.5, -doorW / 2 - 0.4, doorW / 2 + 0.4, b.w / 2 - 0.5];
-      for (const cxOff of colPositions) {
-        const px = b.x + cxOff;
-        const colBase = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.45, 0.44), trimMat);
-        colBase.position.set(px, plinthH + 0.225, porchFrontZ);
-        houseGroup.add(colBase);
+      // Build Level 2 Walls
+      const isStepped = b.style === 'step-terrace';
+      buildStoreyWalls(topY2, floorH, false, isStepped ? 0.82 : 1, isStepped ? -b.faceDir * 0.9 : 0);
 
-        const colShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, groundFloorH - 0.45, 12), interiorWallMat);
-        colShaft.position.set(px, plinthH + 0.45 + (groundFloorH - 0.45) / 2, porchFrontZ);
-        colShaft.castShadow = true;
-        houseGroup.add(colShaft);
-        houseBodies.push(this.physics.addStaticBox(px, plinthH + groundFloorH / 2, porchFrontZ, 0.36, groundFloorH, 0.36));
+      // Flight 2 (Floor 2 -> Floor 3 / Rooftop) on LEFT interior side
+      const stair2X = leftX + wallT + 0.95;
+      const stair2StartZ = backZ + b.faceDir * 1.6;
+      addStairFlight(stair2X, topY2, stair2StartZ, b.faceDir, floorH + slabT, 1.5);
+
+      const slabY3 = topY2 + floorH + slabT / 2;
+      const topY3 = topY2 + floorH + slabT;
+
+      // 3rd Floor / Rooftop Slab with open stairwell cutout on left side
+      const roofMainW = b.w - 2.2;
+      addBox(rightX - roofMainW / 2, slabY3, b.z, roofMainW, slabT, b.d, trimMat, true);
+      addBox(leftX + 1.1, slabY3, landingZ, 2.2, slabT, landingD, trimMat, true);
+
+      if (b.storeys === 3) {
+        // 3rd Floor Front Balcony
+        addBox(b.x, slabY3, balZ, b.w - 0.6, slabT, balD, trimMat, true);
+        addBox(b.x, topY3 + 0.48, frontZ + b.faceDir * (balD - 0.08), b.w - 0.8, 0.92, 0.08, railMat, true);
+
+        // 3rd Storey Enclosed Penthouse / Apartment Level
+        buildStoreyWalls(topY3, floorH, false, isStepped ? 0.68 : 0.86, isStepped ? -b.faceDir * 1.4 : 0);
+
+        // Flight 3 up to the 3rd-floor Rooftop Terrace
+        const stair3X = rightX - wallT - 0.95;
+        addStairFlight(stair3X, topY3, stair2StartZ, b.faceDir, floorH + slabT, 1.45);
+
+        const slabY4 = topY3 + floorH + slabT / 2;
+        const topY4 = topY3 + floorH + slabT;
+        addBox(leftX + roofMainW / 2, slabY4, b.z, roofMainW, slabT, b.d * 0.86, trimMat, true);
+        addBox(rightX - 1.1, slabY4, landingZ - b.faceDir * 0.8, 2.2, slabT, landingD, trimMat, true);
+
+        // Rooftop Parapet Railings (topY4)
+        const rZFront = b.z + b.faceDir * (b.d * 0.43);
+        const rZBack = b.z - b.faceDir * (b.d * 0.43);
+        addBox(b.x, topY4 + 0.48, rZFront, b.w - 0.4, 0.92, 0.16, trimMat, true);
+        addBox(b.x, topY4 + 0.48, rZBack, b.w - 0.4, 0.92, 0.16, trimMat, true);
+        for (const sx of [leftX + 0.25, rightX - 0.25]) {
+          addBox(sx, topY4 + 0.48, b.z, 0.16, 0.92, b.d * 0.86, trimMat, true);
+        }
+        // Rooftop Syntex Water Tank
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.2, 12), tankMat);
+        tank.position.set(b.x - 3.5, topY4 + 0.6, rZBack + b.faceDir * 1.2);
+        tank.castShadow = true;
+        houseGroup.add(tank);
+      } else {
+        // 2-Storey Rooftop Terrace Parapets & Style Crown (topY3)
+        addBox(b.x, topY3 + 0.48, frontZ - 0.12 * b.faceDir, b.w - 0.2, 0.92, 0.18, railMat, true);
+        addBox(b.x, topY3 + 0.48, backZ + 0.12 * b.faceDir, b.w - 0.2, 0.92, 0.18, trimMat, true);
+        for (const sx of [leftX + 0.15, rightX - 0.15]) {
+          addBox(sx, topY3 + 0.48, b.z, 0.18, 0.92, b.d - 0.2, trimMat, true);
+        }
+
+        if (b.style === 'veranda-bungalow') {
+          // Terracotta pitched canopy over rear half of rooftop
+          const roofCanopy = new THREE.Mesh(new THREE.ConeGeometry(4.2, 1.8, 4), terracottaMat);
+          roofCanopy.rotation.y = Math.PI / 4;
+          roofCanopy.position.set(b.x + 1.5, topY3 + 2.8, backZ + b.faceDir * 3.0);
+          roofCanopy.castShadow = true;
+          houseGroup.add(roofCanopy);
+          for (const px of [-1.8, 4.8]) {
+            for (const pz of [1.2, 4.8]) {
+              addBox(b.x + px, topY3 + 1.1, backZ + b.faceDir * pz, 0.24, 2.2, 0.24, teakMat, false);
+            }
+          }
+        } else if (b.style === 'jaipur-haveli') {
+          // Rooftop Jaipur Chhatri Dome Pavilion
+          const cx = b.x + 2.5;
+          const cz = backZ + b.faceDir * 3.0;
+          for (let k = 0; k < 4; k++) {
+            const ang = (k * Math.PI) / 2 + Math.PI / 4;
+            addBox(cx + Math.cos(ang) * 1.1, topY3 + 1.1, cz + Math.sin(ang) * 1.1, 0.2, 2.2, 0.2, trimMat, false);
+          }
+          const cDome = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+            wallMat,
+          );
+          cDome.position.set(cx, topY3 + 2.25, cz);
+          cDome.castShadow = true;
+          houseGroup.add(cDome);
+        } else {
+          // Modern rooftop timber pergola + water tank
+          for (let px = -3; px <= 3; px += 1.5) {
+            addBox(b.x + px, topY3 + 2.3, backZ + b.faceDir * 2.5, 0.14, 0.14, 3.6, teakMat, false);
+          }
+          const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.15, 12), tankMat);
+          tank.position.set(rightX - 1.6, topY3 + 0.58, backZ + b.faceDir * 1.5);
+          tank.castShadow = true;
+          houseGroup.add(tank);
+        }
       }
-
-      // Sloped Mangalore Terracotta Roof over the Verandah
-      const porchRoof = new THREE.Mesh(
-        new THREE.BoxGeometry(b.w + 0.8, 0.18, porchD + 0.8),
-        terracottaMat,
-      );
-      porchRoof.position.set(b.x, plinthH + groundFloorH - 0.15, frontZ + b.faceDir * (porchD / 2 + 0.1));
-      porchRoof.rotation.x = b.faceDir * 0.24;
-      porchRoof.castShadow = true;
-      houseGroup.add(porchRoof);
-
-      // 4. Interior Warm Lamp & Furnishings (kept along side/back walls so center is open)
-      const ceilingLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.18, 12), warmInteriorMat);
-      ceilingLamp.position.set(b.x, plinthH + groundFloorH - 0.18, roomCenterZ);
-      houseGroup.add(ceilingLamp);
-
-      // Diwan / Charpai seating against back-left wall
-      const diwanX = b.x - b.w * 0.24;
-      const diwanZ = backZ + b.faceDir * 1.35;
-      const diwanFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.38, 1.15), teakMat);
-      diwanFrame.position.set(diwanX, plinthH + 0.19, diwanZ);
-      diwanFrame.castShadow = true;
-      houseGroup.add(diwanFrame);
-      houseBodies.push(this.physics.addStaticBox(diwanX, plinthH + 0.25, diwanZ, 2.4, 0.5, 1.15));
-
-      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.14, 1.05), mattressMat);
-      mattress.position.set(diwanX, plinthH + 0.44, diwanZ);
-      houseGroup.add(mattress);
-
-      for (const cOff of [-0.75, 0, 0.75]) {
-        const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.32, 0.22), cushionMat);
-        cushion.position.set(diwanX + cOff, plinthH + 0.64, diwanZ - b.faceDir * 0.36);
-        houseGroup.add(cushion);
-      }
-
-      // Low Chauki coffee table + brass pot
-      const tableZ = diwanZ + b.faceDir * 1.25;
-      const chauki = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.34, 0.7), teakMat);
-      chauki.position.set(diwanX, plinthH + 0.17, tableZ);
-      houseGroup.add(chauki);
-      const brassPot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.22, 10), brassMat);
-      brassPot.position.set(diwanX, plinthH + 0.45, tableZ);
-      houseGroup.add(brassPot);
-
-      // Indoor potted plant in corner
-      const plantX = b.x + b.w * 0.34;
-      const plantZ = backZ + b.faceDir * 0.9;
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.18, 0.42, 10), potMat);
-      pot.position.set(plantX, plinthH + 0.21, plantZ);
-      houseGroup.add(pot);
-      const leaves = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), plantMat);
-      leaves.position.set(plantX, plinthH + 0.68, plantZ);
-      houseGroup.add(leaves);
-
-      // 5. Ceiling Slab + Upper Floor Volume + Jaali Balcony + Terracotta Roof & Water Tank
-      const upperBaseY = plinthH + groundFloorH;
-      const ceilingSlab = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 0.26, roomD + 0.3), trimMat);
-      ceilingSlab.position.set(b.x, upperBaseY + 0.13, roomCenterZ);
-      ceilingSlab.castShadow = true;
-      houseGroup.add(ceilingSlab);
-      houseBodies.push(this.physics.addStaticBox(b.x, upperBaseY + 0.13, roomCenterZ, b.w + 0.3, 0.26, roomD + 0.3));
-
-      const upperH = b.h - upperBaseY;
-      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.6, upperH, roomD - 0.4), wallMat);
-      upperBody.position.set(b.x, upperBaseY + 0.26 + upperH / 2, roomCenterZ);
-      upperBody.castShadow = true;
-      upperBody.receiveShadow = true;
-      houseGroup.add(upperBody);
-      houseBodies.push(this.physics.addStaticBox(b.x, upperBaseY + 0.26 + upperH / 2, roomCenterZ, b.w - 0.6, upperH, roomD - 0.4));
-
-      // Upper floor windows with chajjas
-      for (const wxOff of [-b.w * 0.26, 0, b.w * 0.26]) {
-        const uw = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 0.14), windowGlassMat);
-        uw.position.set(b.x + wxOff, upperBaseY + 2.0, frontZ - b.faceDir * 0.15);
-        houseGroup.add(uw);
-
-        const uChajja = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.12, 0.52), trimMat);
-        uChajja.position.set(b.x + wxOff, upperBaseY + 2.75, frontZ + b.faceDir * 0.12);
-        houseGroup.add(uChajja);
-      }
-
-      // Upper Balcony with Terracotta Jaali Lattice Railing
-      const balFloor = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.68, 0.2, 1.75), trimMat);
-      balFloor.position.set(b.x, upperBaseY + 0.2, frontZ + b.faceDir * 0.85);
-      balFloor.castShadow = true;
-      houseGroup.add(balFloor);
-
-      const jaaliRail = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.68, 0.95, 0.08), jaaliMat);
-      jaaliRail.position.set(b.x, upperBaseY + 0.78, frontZ + b.faceDir * 1.68);
-      houseGroup.add(jaaliRail);
-
-      // Pitched Terracotta Roof + Terrace Parapet + Syntex Water Tank
-      const roofPeak = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.max(b.w, roomD) * 0.68, 2.1, 4),
-        terracottaMat,
-      );
-      roofPeak.rotation.y = Math.PI / 4;
-      roofPeak.position.set(b.x, b.h + 1.25, roomCenterZ);
-      roofPeak.castShadow = true;
-      houseGroup.add(roofPeak);
-
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.25, 14), tankMat);
-      tank.position.set(b.x - b.w * 0.28, b.h + 0.85, backZ + b.faceDir * 1.4);
-      tank.castShadow = true;
-      houseGroup.add(tank);
 
       this.destructibles.push({
         id: `house-${hIdx}`,
-        name: `House #${hIdx + 1}`,
+        name: b.label,
         mesh: houseGroup,
         bodies: houseBodies,
         cx: b.x,
         cz: b.z,
-        radius: Math.max(b.w, b.d) * 0.56,
+        radius: Math.max(b.w, b.d) * 0.58,
         color: new THREE.Color(b.wall).getHex(),
         destroyed: false,
       });
@@ -1508,10 +1754,73 @@ export class IndiaWorld {
   }
 
   private buildTreesAndLamps(): void {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x543723, roughness: 0.94 });
-    const leafDeepMat = new THREE.MeshStandardMaterial({ color: 0x1e5628, roughness: 0.88 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2c6b34, roughness: 0.84 });
-    const leafHiMat = new THREE.MeshStandardMaterial({ color: 0x479445, roughness: 0.8 });
+    // Procedural bark texture for realistic trunks & branching limbs
+    const barkCanvas = document.createElement('canvas');
+    barkCanvas.width = 128;
+    barkCanvas.height = 256;
+    const bctx = barkCanvas.getContext('2d')!;
+    bctx.fillStyle = '#5c3f2b';
+    bctx.fillRect(0, 0, 128, 256);
+    for (let i = 0; i < 160; i++) {
+      bctx.fillStyle = i % 2 === 0 ? 'rgba(32,18,10,0.42)' : 'rgba(130,96,68,0.28)';
+      bctx.fillRect(Math.random() * 128, Math.random() * 256, 2 + Math.random() * 3, 18 + Math.random() * 44);
+    }
+    const barkTex = new THREE.CanvasTexture(barkCanvas);
+    barkTex.wrapS = THREE.RepeatWrapping;
+    barkTex.wrapT = THREE.RepeatWrapping;
+    barkTex.repeat.set(2, 3);
+    barkTex.colorSpace = THREE.SRGBColorSpace;
+
+    const barkDarkMat = new THREE.MeshStandardMaterial({
+      map: barkTex,
+      bumpMap: barkTex,
+      bumpScale: 0.04,
+      color: 0x6b4a33,
+      roughness: 0.94,
+    });
+    const barkPaleMat = new THREE.MeshStandardMaterial({
+      map: barkTex,
+      bumpMap: barkTex,
+      bumpScale: 0.03,
+      color: 0x8f7965,
+      roughness: 0.9,
+    });
+
+    type TreeSpecies = 'neem' | 'peepal' | 'gulmohar' | 'amaltas' | 'khejri';
+    const speciesList: TreeSpecies[] = ['neem', 'peepal', 'gulmohar', 'amaltas', 'khejri'];
+    const speciesMats: Record<TreeSpecies, { base: THREE.Material; mid: THREE.Material; hi: THREE.Material; colorHex: number }> = {
+      neem: {
+        base: new THREE.MeshStandardMaterial({ color: 0x1a4d22, roughness: 0.88 }),
+        mid: new THREE.MeshStandardMaterial({ color: 0x2b6e32, roughness: 0.84 }),
+        hi: new THREE.MeshStandardMaterial({ color: 0x458e42, roughness: 0.8 }),
+        colorHex: 0x2b6e32,
+      },
+      peepal: {
+        base: new THREE.MeshStandardMaterial({ color: 0x245e28, roughness: 0.86 }),
+        mid: new THREE.MeshStandardMaterial({ color: 0x3b8436, roughness: 0.82 }),
+        hi: new THREE.MeshStandardMaterial({ color: 0x63ad45, roughness: 0.78 }),
+        colorHex: 0x3b8436,
+      },
+      gulmohar: {
+        base: new THREE.MeshStandardMaterial({ color: 0x2b6629, roughness: 0.86 }),
+        mid: new THREE.MeshStandardMaterial({ color: 0xd9381e, roughness: 0.78 }),
+        hi: new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.74 }),
+        colorHex: 0xd9381e,
+      },
+      amaltas: {
+        base: new THREE.MeshStandardMaterial({ color: 0x2c6b2d, roughness: 0.86 }),
+        mid: new THREE.MeshStandardMaterial({ color: 0xd99b16, roughness: 0.78 }),
+        hi: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 }),
+        colorHex: 0xeab308,
+      },
+      khejri: {
+        base: new THREE.MeshStandardMaterial({ color: 0x3f5425, roughness: 0.9 }),
+        mid: new THREE.MeshStandardMaterial({ color: 0x5c7334, roughness: 0.86 }),
+        hi: new THREE.MeshStandardMaterial({ color: 0x778f46, roughness: 0.82 }),
+        colorHex: 0x5c7334,
+      },
+    };
+
     const planterMat = new THREE.MeshStandardMaterial({ color: 0x9c8c79, roughness: 0.88 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x434a54, metalness: 0.65, roughness: 0.35 });
 
@@ -1520,78 +1829,80 @@ export class IndiaWorld {
       [-20, 22], [20, 22], [-68, 22], [68, 22],
       [-68, -14], [68, -14], [-14, 52], [14, 52],
       [-14, 78], [14, 78], [-68, 68], [68, 68],
-      [-34, 24], [34, 24], [-34, 4], [34, 4],
+      [-24, 24], [24, 24], [-22, 4], [22, 4],
+      // Outer Ring & expanded zone destructible trees
+      [-164, -100], [-164, -40], [-164, 50], [-164, 100],
+      [-115, -155], [-45, -155], [45, -155], [115, -155],
+      [-115, 155], [-45, 155], [45, 155], [95, 155],
+      [164, -140], [164, -70], [164, 145],
     ];
 
     for (const [tIdx, [x, z]] of treeCoords.entries()) {
+      const species = speciesList[tIdx % speciesList.length];
+      const mats = speciesMats[species];
+      const trunkMat = species === 'peepal' ? barkPaleMat : barkDarkMat;
       const treeGroup = new THREE.Group();
       this.group.add(treeGroup);
 
-      const planter = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.28, 10), planterMat);
-      planter.position.set(x, 0.14, z);
+      const planter = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.26, 10), planterMat);
+      planter.position.set(x, 0.13, z);
       planter.receiveShadow = true;
       treeGroup.add(planter);
 
-      // Flared root collar + main trunk + angled limbs
-      const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.66, 0.7, 10), trunkMat);
-      rootFlare.position.set(x, 0.35, z);
+      // Flared root collar + main trunk
+      const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 0.75, 10), trunkMat);
+      rootFlare.position.set(x, 0.38, z);
       treeGroup.add(rootFlare);
 
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 3.6, 10), trunkMat);
-      trunk.position.set(x, 1.8, z);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, 3.7, 10), trunkMat);
+      trunk.position.set(x, 1.85, z);
       trunk.castShadow = true;
       treeGroup.add(trunk);
 
-      const branchL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 1.7, 8), trunkMat);
-      branchL.position.set(x - 0.52, 3.35, z + 0.25);
-      branchL.rotation.z = 0.58;
-      branchL.rotation.x = 0.22;
-      treeGroup.add(branchL);
+      // 4 angled branching limbs
+      const limbs: Array<[number, number, number, number, number]> = [
+        [-0.58, 3.35, 0.24, 0.58, 0.22],
+        [0.58, 3.45, -0.24, -0.54, -0.2],
+        [0.18, 3.55, 0.55, -0.18, 0.52],
+        [-0.22, 3.4, -0.55, 0.2, -0.5],
+      ];
+      for (const [ox, ly, oz, rz, rx] of limbs) {
+        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.19, 1.75, 8), trunkMat);
+        limb.position.set(x + ox, ly, z + oz);
+        limb.rotation.z = rz;
+        limb.rotation.x = rx;
+        limb.castShadow = true;
+        treeGroup.add(limb);
+      }
 
-      const branchR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 1.6, 8), trunkMat);
-      branchR.position.set(x + 0.55, 3.45, z - 0.25);
-      branchR.rotation.z = -0.54;
-      branchR.rotation.x = -0.2;
-      treeGroup.add(branchR);
-
-      // 5-cluster layered organic canopy (shaded base + mid + sunlit tips)
-      const crownBase = new THREE.Mesh(new THREE.DodecahedronGeometry(2.05, 1), leafDeepMat);
-      crownBase.position.set(x, 4.05, z);
-      crownBase.scale.set(1.22, 0.72, 1.22);
-      crownBase.castShadow = true;
-      treeGroup.add(crownBase);
-
-      const crownMain = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), leafMat);
-      crownMain.position.set(x + 0.4, 4.75, z + 0.25);
-      crownMain.scale.set(1.12, 0.85, 1.12);
-      crownMain.castShadow = true;
-      treeGroup.add(crownMain);
-
-      const crownTop = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafHiMat);
-      crownTop.position.set(x + 0.15, 5.65, z - 0.15);
-      crownTop.castShadow = true;
-      treeGroup.add(crownTop);
-
-      const crownSideL = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafMat);
-      crownSideL.position.set(x - 1.05, 4.15, z + 0.55);
-      crownSideL.castShadow = true;
-      treeGroup.add(crownSideL);
-
-      const crownSideR = new THREE.Mesh(new THREE.DodecahedronGeometry(1.25, 1), leafHiMat);
-      crownSideR.position.set(x + 1.05, 4.35, z - 0.55);
-      crownSideR.castShadow = true;
-      treeGroup.add(crownSideR);
+      // 5–6 layered volumetric foliage clusters tailored to species silhouette
+      const isUmbrella = species === 'gulmohar' || species === 'khejri';
+      const clusters: Array<[number, number, number, number, number, number, number, THREE.Material]> = [
+        [0, 4.15, 0, isUmbrella ? 2.35 : 2.0, isUmbrella ? 0.58 : 0.78, isUmbrella ? 2.35 : 2.0, 1.0, mats.base],
+        [0.45, 4.8, 0.25, 1.8, 0.85, 1.75, 1.0, mats.mid],
+        [-0.95, 4.35, 0.55, 1.45, 0.78, 1.45, 1.0, mats.mid],
+        [0.95, 4.45, -0.55, 1.4, 0.78, 1.4, 1.0, mats.hi],
+        [-0.35, 5.25, -0.45, 1.35, 0.82, 1.35, 1.0, mats.hi],
+        [0.15, isUmbrella ? 5.35 : 5.85, 0.1, 1.25, 0.85, 1.25, 1.0, mats.hi],
+      ];
+      for (const [ox, cy, oz, sx, sy, sz, rad, cMat] of clusters) {
+        const blob = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), cMat);
+        blob.position.set(x + ox, cy, z + oz);
+        blob.scale.set(sx, sy, sz);
+        blob.castShadow = true;
+        treeGroup.add(blob);
+      }
 
       const treeBody = this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
       this.destructibles.push({
         id: `tree-${tIdx}`,
-        name: `Tree #${tIdx + 1}`,
+        name: `${species.charAt(0).toUpperCase() + species.slice(1)} Tree #${tIdx + 1}`,
         mesh: treeGroup,
         bodies: [treeBody],
         cx: x,
         cz: z,
         radius: 1.8,
-        color: 0x2c6b34,
+        color: mats.colorHex,
         destroyed: false,
       });
     }
@@ -1658,6 +1969,466 @@ export class IndiaWorld {
     this.group.add(pad);
   }
 
+  /**
+   * Expanded outer-ring skyscrapers & 2nd Rooftop Helipad on the NW Skyscraper (-140, -140).
+   */
+  private buildExpandedCityAndRooftopHelipad(): void {
+    const towerConcreteMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78, metalness: 0.12 }),
+      'stone',
+    );
+    const towerGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0f2942,
+      roughness: 0.14,
+      metalness: 0.65,
+      clearcoat: 0.9,
+    });
+    const trimGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      roughness: 0.35,
+      metalness: 0.6,
+    });
+
+    // 1. Tall NW Skyscraper with 2nd Rooftop Helipad at (-140, -140), height 36m
+    const hx = -140;
+    const hz = -140;
+    const towerH = 36;
+    const towerW = 22;
+    const towerD = 22;
+
+    const towerGroup = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.BoxGeometry(towerW, towerH, towerD), towerConcreteMat);
+    core.position.set(hx, towerH / 2, hz);
+    core.castShadow = true;
+    core.receiveShadow = true;
+    towerGroup.add(core);
+    this.physics.addStaticBox(hx, towerH / 2, hz, towerW, towerH, towerD);
+
+    // Curtain-wall glass bands
+    for (let fy = 5; fy < towerH - 2; fy += 5) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.3, 2.8, towerD + 0.3), towerGlassMat);
+      band.position.set(hx, fy, hz);
+      towerGroup.add(band);
+    }
+
+    // Roof parapet trim
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.6, 0.7, towerD + 0.6), trimGoldMat);
+    parapet.position.set(hx, towerH + 0.35, hz);
+    towerGroup.add(parapet);
+
+    // 2nd Rooftop Helipad at (-140, 36.06, -140)
+    const roofPad = new THREE.Group();
+    roofPad.position.set(hx, towerH + 0.06, hz);
+
+    const padSlab = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 7.5, 0.14, 32),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 }),
+    );
+    padSlab.receiveShadow = true;
+    roofPad.add(padSlab);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(5.3, 5.8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    roofPad.add(ring);
+
+    const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    for (const sx of [-1.25, 1.25]) {
+      const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 4.2), hMat);
+      bar.rotation.x = -Math.PI / 2;
+      bar.position.set(sx, 0.085, 0);
+      roofPad.add(bar);
+    }
+    const cross = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.65), hMat);
+    cross.rotation.x = -Math.PI / 2;
+    cross.position.y = 0.085;
+    roofPad.add(cross);
+
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    for (const [bx, bz] of [[-7.2, -7.2], [7.2, -7.2], [-7.2, 7.2], [7.2, 7.2]]) {
+      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), beaconMat);
+      beacon.position.set(bx, 0.16, bz);
+      roofPad.add(beacon);
+    }
+
+    towerGroup.add(roofPad);
+    this.group.add(towerGroup);
+
+    // 2. Additional outer-district skyscrapers (safely inside outer quadrants, clear of roads)
+    const outerTowers: Array<[number, number, number, number, number, number]> = [
+      [-140, 140, 20, 26, 20, 0x1e3a5f],
+      [42, -142, 22, 22, 18, 0x334155],
+      [-42, 142, 22, 24, 18, 0x1e293b],
+      [140, -142, 20, 28, 20, 0x0f3b4c],
+    ];
+    for (const [tx, tz, tw, th, td, glassColor] of outerTowers) {
+      const bldg = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), towerConcreteMat);
+      bldg.position.set(tx, th / 2, tz);
+      bldg.castShadow = true;
+      bldg.receiveShadow = true;
+      this.group.add(bldg);
+      this.physics.addStaticBox(tx, th / 2, tz, tw, th, td);
+
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: glassColor,
+        roughness: 0.18,
+        metalness: 0.6,
+        clearcoat: 0.85,
+      });
+      for (let fy = 4; fy < th - 1.5; fy += 4.5) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.25, 2.3, td + 0.25), glassMat);
+        band.position.set(tx, fy, tz);
+        this.group.add(band);
+      }
+    }
+  }
+
+  private buildRajasthanTharDesert(): void {
+    const desertGroup = new THREE.Group();
+    this.group.add(desertGroup);
+
+    // 1. Golden Thar Desert sand ground planes (outside the ±200m city & waterfront)
+    const addSandPatch = (cx: number, cz: number, w: number, d: number) => {
+      const mat = surfaceMaterial(this.sandMaps, {
+        repeatX: Math.max(1, w / 15),
+        repeatY: Math.max(1, d / 15),
+        roughness: 1,
+        envMapIntensity: 0.55,
+        normalScale: 1.25,
+      });
+      const patch = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(cx, 0.015, cz);
+      patch.receiveShadow = true;
+      desertGroup.add(patch);
+    };
+
+    // North Thar Desert (z = -330..-202)
+    addSandPatch(0, -266, 660, 128);
+    // West Thar Desert (west of Marine Drive Sea x = -246)
+    addSandPatch(-289, 8, 82, 420);
+    // South-West & South-Central Desert (clear of Airport Runway at x = 135)
+    addSandPatch(-104, 267.5, 452, 125);
+    // East Outer Desert (x = 202..330)
+    addSandPatch(266, 64, 128, 532);
+
+    // 2. Sculpted Golden Sand Dunes
+    const duneMat = surfaceMaterial(this.sandMaps, {
+      repeatX: 4,
+      repeatY: 3,
+      roughness: 0.96,
+      envMapIntensity: 0.5,
+      normalScale: 1.35,
+    });
+    const duneGeo = new THREE.SphereGeometry(1, 20, 12);
+    const dunes: Array<[number, number, number, number, number, number]> = [
+      // [x, z, sx, sy, sz, rotY]
+      [-260, -255, 38, 4.4, 24, 0.3],
+      [-185, -275, 44, 5.0, 26, -0.25],
+      [-30, -285, 42, 4.8, 25, 0.15],
+      [45, -265, 34, 3.8, 22, -0.4],
+      [185, -280, 40, 4.6, 26, 0.35],
+      [270, -245, 36, 4.2, 24, -0.2],
+      [-288, -120, 28, 3.5, 38, 0.1],
+      [-286, 95, 26, 3.2, 34, -0.15],
+      [-275, 235, 36, 4.2, 24, 0.45],
+      [-160, 278, 42, 4.8, 26, -0.2],
+      [-45, 270, 38, 4.0, 24, 0.25],
+      [55, 282, 34, 3.8, 22, -0.35],
+      [265, -90, 32, 3.8, 28, 0.2],
+      [275, 130, 36, 4.4, 28, -0.25],
+      [255, 265, 38, 4.5, 24, 0.3],
+    ];
+    for (const [dx, dz, sx, sy, sz, rotY] of dunes) {
+      const dune = new THREE.Mesh(duneGeo, duneMat);
+      dune.scale.set(sx, sy, sz);
+      dune.rotation.y = rotY;
+      dune.position.set(dx, -sy * 0.44, dz);
+      dune.receiveShadow = true;
+      dune.castShadow = true;
+      desertGroup.add(dune);
+    }
+
+    // 3. Rajasthan Sandstone Fort Gates (Pol) & Haveli
+    const sandstoneMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        color: 0xd69a5c,
+        roughness: 0.86,
+        bumpMap: this.stoneBump,
+        bumpScale: 0.04,
+      }),
+      'stone',
+    );
+    const terracottaTrimMat = wetTag(
+      new THREE.MeshStandardMaterial({
+        color: 0xb4532a,
+        roughness: 0.82,
+        bumpMap: this.stoneBump,
+        bumpScale: 0.03,
+      }),
+      'stone',
+    );
+    const domeMat = new THREE.MeshStandardMaterial({ color: 0xedd3a6, roughness: 0.65 });
+
+    const addChhatri = (parent: THREE.Group, x: number, y: number, z: number) => {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.45, 0.4, 8), terracottaTrimMat);
+      base.position.set(x, y + 0.2, z);
+      parent.add(base);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2 + Math.PI / 4;
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8), sandstoneMat);
+        pillar.position.set(x + Math.cos(ang) * 0.95, y + 1.35, z + Math.sin(ang) * 0.95);
+        parent.add(pillar);
+      }
+      const eaves = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.22, 8), terracottaTrimMat);
+      eaves.position.set(x, y + 2.35, z);
+      parent.add(eaves);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1.1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        domeMat,
+      );
+      dome.position.set(x, y + 2.42, z);
+      dome.castShadow = true;
+      parent.add(dome);
+    };
+
+    const addFortGate = (cx: number, cz: number) => {
+      const gate = new THREE.Group();
+      desertGroup.add(gate);
+
+      // Twin bastions flanking an 8.5m wide drivable archway
+      for (const side of [-1, 1]) {
+        const bx = cx + side * 6.4;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(4.2, 8.6, 4.4), sandstoneMat);
+        tower.position.set(bx, 4.3, cz);
+        tower.castShadow = true;
+        tower.receiveShadow = true;
+        gate.add(tower);
+        this.physics.addStaticBox(bx, 4.3, cz, 4.2, 8.6, 4.4);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.45, 4.65), terracottaTrimMat);
+        trim.position.set(bx, 8.5, cz);
+        gate.add(trim);
+
+        addChhatri(gate, bx, 8.7, cz);
+      }
+
+      // Upper Jharokha gallery bridge above the open carriageway (y = 6.2..8.6)
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.4, 3.6), sandstoneMat);
+      bridge.position.set(cx, 7.4, cz);
+      bridge.castShadow = true;
+      bridge.receiveShadow = true;
+      gate.add(bridge);
+      this.physics.addStaticBox(cx, 7.4, cz, 8.6, 2.4, 3.6);
+
+      // Crenellated kangura battlements across the top
+      for (let kx = -7.5; kx <= 7.5; kx += 1.5) {
+        const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.75, 0.6), terracottaTrimMat);
+        merlon.position.set(cx + kx, 8.95, cz + 1.5);
+        gate.add(merlon);
+        const merlonBack = merlon.clone();
+        merlonBack.position.z = cz - 1.5;
+        gate.add(merlonBack);
+      }
+    };
+
+    addFortGate(-90, -246);
+    addFortGate(95, -246);
+
+    // Rajasthan Sandstone Haveli in South-West Desert (-255, 262)
+    const hx = -255;
+    const hz = 262;
+    const haveli = new THREE.Group();
+    desertGroup.add(haveli);
+    const haveliWings: Array<[number, number, number, number, number]> = [
+      [0, -9, 20, 7.5, 4.2],  // Main rear wing
+      [-8, 0, 4.2, 6.8, 14],  // West wing
+      [8, 0, 4.2, 6.8, 14],   // East wing
+    ];
+    for (const [ox, oz, w, h, d] of haveliWings) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), sandstoneMat);
+      wall.position.set(hx + ox, h / 2, hz + oz);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      haveli.add(wall);
+      this.physics.addStaticBox(hx + ox, h / 2, hz + oz, w, h, d);
+
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.4, d + 0.4), terracottaTrimMat);
+      cornice.position.set(hx + ox, h + 0.15, hz + oz);
+      haveli.add(cornice);
+    }
+    addChhatri(haveli, hx - 8, 7.2, hz - 9);
+    addChhatri(haveli, hx + 8, 7.2, hz - 9);
+    addChhatri(haveli, hx - 8, 7.0, hz + 5);
+    addChhatri(haveli, hx + 8, 7.0, hz + 5);
+
+    // 4. Desert Khejri / Acacia Trees (destructible)
+    const desertTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.95 });
+    const khejriLeafMat = new THREE.MeshStandardMaterial({ color: 0x5f7332, roughness: 0.88 });
+    const khejriCoords: Array<[number, number]> = [
+      [-235, -230], [-145, -238], [-55, -235], [35, -235], [140, -238], [235, -230],
+      [-295, -175], [-285, -45], [-290, 45], [-292, 165],
+      [-225, 225], [-135, 232], [-65, 235], [25, 232],
+      [230, -140], [235, -30], [230, 85], [235, 210],
+    ];
+    for (const [idx, [tx, tz]] of khejriCoords.entries()) {
+      const kGroup = new THREE.Group();
+      desertGroup.add(kGroup);
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 3.2, 8), desertTrunkMat);
+      trunk.position.set(tx, 1.6, tz);
+      trunk.castShadow = true;
+      kGroup.add(trunk);
+
+      // Flat-topped umbrella Khejri acacia crown
+      const crown1 = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.4, 0.95, 10), khejriLeafMat);
+      crown1.position.set(tx, 3.45, tz);
+      crown1.castShadow = true;
+      kGroup.add(crown1);
+
+      const crown2 = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.1, 0.7, 9), khejriLeafMat);
+      crown2.position.set(tx + 0.5, 4.05, tz - 0.3);
+      crown2.castShadow = true;
+      kGroup.add(crown2);
+
+      const body = this.physics.addStaticBox(tx, 1.8, tz, 0.75, 3.6, 0.75);
+      this.destructibles.push({
+        id: `desert-tree-${idx}`,
+        name: `Desert Khejri #${idx + 1}`,
+        mesh: kGroup,
+        bodies: [body],
+        cx: tx,
+        cz: tz,
+        radius: 1.8,
+        color: 0x5f7332,
+        destroyed: false,
+      });
+    }
+  }
+
+  private build3DGrassTufts(): void {
+    // Build a crossed angled grass-blade cluster BufferGeometry (5 splayed tapered blades)
+    const blades = 5;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const indices: number[] = [];
+
+    for (let b = 0; b < blades; b++) {
+      const yaw = (b * Math.PI * 2) / blades + (b % 2) * 0.25;
+      const tilt = 0.28 + (b % 3) * 0.1;
+      const h = 0.34 + (b % 2) * 0.08;
+      const baseW = 0.036;
+      const tipW = 0.005;
+
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const lean = Math.sin(tilt) * h;
+      const topY = Math.cos(tilt) * h;
+
+      // Local blade: bottom-left, bottom-right, top-right, top-left
+      const pts: Array<[number, number, number]> = [
+        [-baseW * cosY, 0, -baseW * sinY],
+        [baseW * cosY, 0, baseW * sinY],
+        [tipW * cosY - sinY * lean, topY, tipW * sinY + cosY * lean],
+        [-tipW * cosY - sinY * lean, topY, -tipW * sinY + cosY * lean],
+      ];
+
+      const vOffset = b * 4;
+      const nx = -sinY;
+      const nz = cosY;
+      for (const [px, py, pz] of pts) {
+        positions.push(px, py, pz);
+        normals.push(nx * 0.5, 0.86, nz * 0.5);
+      }
+      indices.push(vOffset, vOffset + 1, vOffset + 2, vOffset, vOffset + 2, vOffset + 3);
+    }
+
+    const tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    tuftGeo.setIndex(indices);
+
+    const tuftMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    const tuftCount = 1600;
+    const grassInstances = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+    grassInstances.castShadow = false;
+    grassInstances.receiveShadow = false;
+
+    const dummy = new THREE.Object3D();
+    const gColor = new THREE.Color();
+    const grassPalette = [0x3b7a34, 0x4b8f3c, 0x62a844, 0x3f6e2d, 0x73b04c];
+    let placed = 0;
+    let attempts = 0;
+
+    while (placed < tuftCount && attempts < 9000) {
+      attempts++;
+      const gx = (Math.random() - 0.5) * 340;
+      const gz = (Math.random() - 0.5) * 340;
+
+      // Skip desert sand zones
+      if (Math.abs(gx) > 190 || Math.abs(gz) > 190) continue;
+
+      // Skip all roads, avenues & junctions
+      if (
+        Math.abs(gz - 14) < 10.5 ||
+        Math.abs(gx) < 10.5 ||
+        Math.abs(gx - 82) < 9.5 ||
+        Math.abs(gx + 82) < 9.5 ||
+        Math.abs(gz + 104) < 9.5 ||
+        Math.abs(gz - 96) < 9.5 ||
+        Math.abs(gx - 180) < 12 ||
+        Math.abs(gx + 180) < 12 ||
+        Math.abs(gz - 180) < 12 ||
+        Math.abs(gz + 180) < 12
+      ) {
+        continue;
+      }
+
+      // Skip Taj Mahal & Charbagh forecourt
+      if (Math.abs(gx) < 32 && gz < -14 && gz > -92) continue;
+      // Skip Ram Mandir
+      if (Math.hypot(gx - this.ramMandirBounds.cx, gz - this.ramMandirBounds.cz) < this.ramMandirBounds.radius + 3) continue;
+      // Skip India Gate & Parking
+      if (gx >= -24 && gx <= 46 && gz >= 88 && gz <= 140) continue;
+      // Skip Flyover, Raj Mandir, Fuel Station, Helipad, Airport Runway
+      if (gx <= -86 && Math.abs(gz) < 76) continue;
+      if (gx <= -40 && gx >= -72 && gz >= 52 && gz <= 80) continue;
+      if (gx >= 38 && gx <= 74 && gz >= 50 && gz <= 82) continue;
+      if (Math.hypot(gx - 58, gz - 110) < 10) continue;
+      if (gx >= 102 && gx <= 165) continue;
+      // Skip outer skyscrapers
+      if (Math.abs(gx) > 120 && Math.abs(gz) > 120) continue;
+      if (Math.abs(gx - 42) < 14 && Math.abs(gz + 142) < 12) continue;
+      if (Math.abs(gx + 42) < 14 && Math.abs(gz - 142) < 12) continue;
+      // Skip the 8 neighborhood home plots
+      if (Math.abs(gx) >= 22 && Math.abs(gx) <= 72 && ((gz >= 26 && gz <= 44) || (gz >= -11 && gz <= 7))) continue;
+
+      dummy.position.set(gx, 0, gz);
+      dummy.rotation.set((Math.random() - 0.5) * 0.14, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.14);
+      const s = 0.8 + Math.random() * 0.85;
+      dummy.scale.set(s, s * (0.85 + Math.random() * 0.45), s);
+      dummy.updateMatrix();
+      grassInstances.setMatrixAt(placed, dummy.matrix);
+      gColor.setHex(grassPalette[placed % grassPalette.length]);
+      grassInstances.setColorAt(placed, gColor);
+      placed++;
+    }
+
+    grassInstances.count = placed;
+    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
+    grassInstances.instanceMatrix.needsUpdate = true;
+    this.group.add(grassInstances);
+  }
+
   private buildBoundaryWalls(): void {
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xb59c80,
@@ -1667,13 +2438,16 @@ export class IndiaWorld {
     });
     const len = WORLD_HALF_SIZE * 2;
     const walls: Array<[number, number, number, number]> = [
+      // North wall (z = -320)
       [0, -WORLD_HALF_SIZE, len, 1.5],
-      [0, WORLD_HALF_SIZE, len, 1.5],
+      // South wall (z = +320), split cleanly around x = 120..150 for the 2 km Airport Runway at x = 135
+      [-100, WORLD_HALF_SIZE, 440, 1.5],
+      [235, WORLD_HALF_SIZE, 170, 1.5],
+      // West wall (x = -320)
       [-WORLD_HALF_SIZE, 0, 1.5, len],
-      // East wall split at z = 14 (z = 2..26) and z = 54 (z = 46..62) for Airport & Flyover access!
-      [WORLD_HALF_SIZE, -59, 1.5, 122],
-      [WORLD_HALF_SIZE, 36, 1.5, 20],
-      [WORLD_HALF_SIZE, 91, 1.5, 58],
+      // East wall (x = +320), with gateway opening at z = 14 (z = 2..26)
+      [WORLD_HALF_SIZE, -159, 1.5, 322],
+      [WORLD_HALF_SIZE, 173, 1.5, 294],
     ];
 
     for (const [x, z, w, d] of walls) {

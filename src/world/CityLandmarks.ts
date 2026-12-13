@@ -1,3 +1,4 @@
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { makeAsphaltMaps, surfaceMaterial } from './RoadTextures';
@@ -31,10 +32,29 @@ function makeCanvasTexture(
 export class CityLandmarks {
   public readonly group = new THREE.Group();
 
+  private physics: PhysicsWorld;
   private metroTrain!: THREE.Group;
   private metroTime = 0;
 
+  // NHAI FASTag Toll Plaza state
+  private tollLanes: Array<{
+    z: number;
+    pivot: THREE.Group;
+    angle: number;
+  }> = [];
+  private tollBeacons: THREE.Mesh[] = [];
+
+  // Indian Railway Fatak & Express Train state
+  private expressTrain!: THREE.Group;
+  private fatakBarriers: THREE.Group[] = [];
+  private fatakBarrierBodies: Array<{ body: RAPIER.RigidBody; x: number; z: number }> = [];
+  private fatakLights: THREE.Mesh[] = [];
+  private fatakBarrierAngle = Math.PI * 0.45; // starts open
+  private fatakTime = 0;
+  private expressTrainSpeedZ = 0;
+
   constructor(physics: PhysicsWorld) {
+    this.physics = physics;
     this.buildMetroViaduct(physics);
     this.buildRajMandirTalkies(physics);
     this.buildBharatFuelStation(physics);
@@ -43,12 +63,16 @@ export class CityLandmarks {
     this.buildHighwayFlyover(physics);
     this.buildMarineDriveWaterfront(physics);
     this.buildAirportSpeedTrack(physics);
+    this.buildAirportComplex(physics);
+    this.buildTollPlaza(physics);
+    this.buildRailwayFatak(physics);
+    this.buildNhaiGantries(physics);
   }
 
   /**
-   * Advances animated landmark elements (gliding 3-coach Metro train).
+   * Advances animated landmark elements (Metro train, Toll Plaza barriers, Railway Fatak & Express train).
    */
-  public update(dt: number): void {
+  public update(dt: number, focusPos?: THREE.Vector3): void {
     this.metroTime += dt;
     // Smooth back-and-forth glide between z = -88 and z = +88 with gentle station dwell at ends
     const cycle = this.metroTime * 0.24;
@@ -56,6 +80,9 @@ export class CityLandmarks {
     // Soft-clamp near +/-1 so the train slows smoothly at each end like a station stop
     const eased = Math.tanh(raw * 1.65) / Math.tanh(1.65);
     this.metroTrain.position.z = eased * 88;
+
+    this.updateTollPlaza(dt, focusPos);
+    this.updateRailwayFatak(dt);
   }
 
   // ---------------------------------------------------------------------------
@@ -558,10 +585,10 @@ export class CityLandmarks {
       ctx.fillStyle = '#f36c13';
       ctx.fillRect(0, 0, w, 28);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 78px sans-serif';
+      ctx.font = 'bold 82px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('BHARAT FUEL STATION', w / 2, h * 0.58);
+      ctx.fillText('BHARAT PETROLEUM', w / 2, h * 0.58);
     });
     const brandSign = new THREE.Mesh(
       new THREE.PlaneGeometry(14, 1.35),
@@ -593,6 +620,10 @@ export class CityLandmarks {
     const pumpTopGeo = new THREE.BoxGeometry(0.82, 0.35, 0.62);
     const screenMat = new THREE.MeshBasicMaterial({ color: 0x7eff9e });
     const screenGeo = new THREE.PlaneGeometry(0.46, 0.28);
+    const statusGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    const statusAmberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const statusLedGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.14, 10);
+    const statusStripGeo = new THREE.BoxGeometry(0.54, 0.07, 0.58);
 
     const islandCoords: Array<[number, number]> = [
       [sx - 3.6, sz - 3.2],
@@ -618,6 +649,22 @@ export class CityLandmarks {
         const cap = new THREE.Mesh(pumpTopGeo, orangeMat);
         cap.position.set(ix + offset, 2.05, iz);
         station.add(cap);
+
+        // Glowing green/amber pump status indicator lights
+        const greenBeacon = new THREE.Mesh(statusLedGeo, statusGreenMat);
+        greenBeacon.position.set(ix + offset - 0.18, 2.29, iz);
+        station.add(greenBeacon);
+
+        const amberBeacon = new THREE.Mesh(statusLedGeo, statusAmberMat);
+        amberBeacon.position.set(ix + offset + 0.18, 2.29, iz);
+        station.add(amberBeacon);
+
+        const statusStrip = new THREE.Mesh(
+          statusStripGeo,
+          offset < 0 ? statusGreenMat : statusAmberMat,
+        );
+        statusStrip.position.set(ix + offset, 1.82, iz);
+        station.add(statusStrip);
 
         const screen = new THREE.Mesh(screenGeo, screenMat);
         screen.position.set(ix + offset, 1.45, iz - 0.285);
@@ -661,10 +708,10 @@ export class CityLandmarks {
       ctx.fillStyle = '#f36c13';
       ctx.fillRect(0, 0, w, 68);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 34px sans-serif';
+      ctx.font = 'bold 30px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('BHARAT FUEL', w / 2, 35);
+      ctx.fillText('BHARAT PETROLEUM', w / 2, 35);
 
       ctx.strokeStyle = '#1e4b8f';
       ctx.lineWidth = 6;
@@ -871,8 +918,8 @@ export class CityLandmarks {
       physics.addStaticBox(bx, deckY + 0.45, 0, 0.45, 0.9, deckLen);
     }
 
-    // Support pillars under the flyover
-    for (const pz of [-34, -12, 12, 34]) {
+    // Support pillars under the flyover (straddling Kartavya Path West z = 7..21 cleanly)
+    for (const pz of [-34, 3, 25, 36]) {
       const col = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, deckY - 0.5, 12), concreteMat);
       col.position.set(fx, (deckY - 0.5) / 2, pz);
       col.castShadow = true;
@@ -895,7 +942,7 @@ export class CityLandmarks {
   }
 
   // ---------------------------------------------------------------------------
-  // 6. Marine Drive Waterfront & Tetrapods (west edge, x = -112..-148)
+  // 6. Marine Drive / Yamuna Waterfront, Bridge Causeway, Palms & Lamps (x = -194..-246)
   // ---------------------------------------------------------------------------
   private buildMarineDriveWaterfront(physics: PhysicsWorld): void {
     const seaMat = new THREE.MeshPhysicalMaterial({
@@ -904,32 +951,105 @@ export class CityLandmarks {
       metalness: 0.15,
       clearcoat: 0.85,
     });
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(46, 260), seaMat);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(48, 436), seaMat);
     sea.rotation.x = -Math.PI / 2;
-    sea.position.set(-132, 0.04, 0);
+    sea.position.set(-222, 0.04, 0);
     sea.receiveShadow = true;
     this.group.add(sea);
 
-    // Coastal promenade seawall along x = -109
+    // Coastal promenade walkway along x = -195.5 (just west of West Outer Ring at x = -180)
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xc2b8a3, roughness: 0.88 });
-    const promenade = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.45, 250), wallMat);
-    promenade.position.set(-108.5, 0.225, 0);
+    const promenade = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.45, 436), wallMat);
+    promenade.position.set(-195.5, 0.225, 0);
     promenade.receiveShadow = true;
     this.group.add(promenade);
 
-    const seawall = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.05, 250), wallMat);
-    seawall.position.set(-110.5, 0.525, 0);
-    seawall.castShadow = true;
-    this.group.add(seawall);
-    physics.addStaticBox(-110.5, 0.525, 0, 0.65, 1.05, 250);
+    // Seawall split cleanly at z = 10..18 for the Waterfront Bridge / Causeway at z = 14
+    const seawallSegments: Array<[number, number]> = [
+      [-104, 228], // z = -218 .. 10
+      [118, 200],  // z = 18 .. 218
+    ];
+    for (const [sz, slen] of seawallSegments) {
+      const seawall = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.05, slen), wallMat);
+      seawall.position.set(-198.2, 0.525, sz);
+      seawall.castShadow = true;
+      this.group.add(seawall);
+      physics.addStaticBox(-198.2, 0.525, sz, 0.65, 1.05, slen);
+    }
+
+    // Waterfront Bridge / Causeway & Viewing Deck at z = 14 (x = -198 .. -218)
+    const deckAsphalt = surfaceMaterial(makeAsphaltMaps(), { repeatX: 1, repeatY: 2 });
+    const causeway = new THREE.Mesh(new THREE.BoxGeometry(22, 0.5, 7.6), deckAsphalt);
+    causeway.position.set(-208, 0.35, 14);
+    causeway.castShadow = true;
+    causeway.receiveShadow = true;
+    this.group.add(causeway);
+    physics.addStaticBox(-208, 0.35, 14, 22, 0.5, 7.6);
+
+    // Causeway side railings & end barrier
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(22, 0.85, 0.35), wallMat);
+      rail.position.set(-208, 0.95, 14 + side * 3.65);
+      rail.castShadow = true;
+      this.group.add(rail);
+      physics.addStaticBox(-208, 0.95, 14 + side * 3.65, 22, 0.85, 0.35);
+    }
+    const endRail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.85, 7.6), wallMat);
+    endRail.position.set(-218.8, 0.95, 14);
+    endRail.castShadow = true;
+    this.group.add(endRail);
+    physics.addStaticBox(-218.8, 0.95, 14, 0.4, 0.85, 7.6);
 
     // Coastal concrete tetrapods along the water's edge
     const tetraGeo = new THREE.OctahedronGeometry(0.85, 0);
-    for (let z = -110; z <= 110; z += 5.5) {
+    for (let z = -205; z <= 205; z += 6.5) {
+      if (z > 6 && z < 22) continue;
       const pod = new THREE.Mesh(tetraGeo, wallMat);
-      pod.position.set(-112.2 + Math.sin(z) * 0.4, 0.45, z);
+      pod.position.set(-200.5 + Math.sin(z) * 0.4, 0.45, z);
       pod.rotation.set(z * 0.3, z * 0.7, 0);
       this.group.add(pod);
+    }
+
+    // Waterfront Palm Trees & Street Lamps along the promenade (x = -194)
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.9 });
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x2d6a3e, roughness: 0.78 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
+
+    for (let z = -180; z <= 180; z += 30) {
+      if (z > -4 && z < 32) continue;
+      // Palm tree
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 5.2, 8), trunkMat);
+      trunk.position.set(-194, 2.6, z);
+      trunk.castShadow = true;
+      this.group.add(trunk);
+      physics.addStaticBox(-194, 2.6, z, 0.55, 5.2, 0.55);
+
+      for (let f = 0; f < 5; f++) {
+        const ang = (f * Math.PI * 2) / 5;
+        const frond = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 2.4), palmLeafMat);
+        frond.position.set(-194 + Math.sin(ang) * 1.1, 5.25, z + Math.cos(ang) * 1.1);
+        frond.rotation.y = ang;
+        frond.rotation.x = 0.28;
+        frond.castShadow = true;
+        this.group.add(frond);
+      }
+
+      // Waterfront street lamp offset by +14m
+      const lz = z + 14;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 5.4, 8), poleMat);
+      pole.position.set(-194.2, 2.7, lz);
+      pole.castShadow = true;
+      this.group.add(pole);
+      physics.addStaticBox(-194.2, 2.7, lz, 0.32, 5.4, 0.32);
+
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 0.14), poleMat);
+      arm.position.set(-193.55, 5.35, lz);
+      this.group.add(arm);
+
+      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.26), bulbMat);
+      bulb.position.set(-193.0, 5.25, lz);
+      this.group.add(bulb);
     }
   }
 
@@ -998,10 +1118,10 @@ export class CityLandmarks {
       ctx.lineWidth = 6;
       ctx.strokeRect(4, 4, w - 8, h - 8);
       ctx.fillStyle = '#facc15';
-      ctx.font = 'bold 34px sans-serif';
+      ctx.font = 'bold 30px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('INDIA GATE PARKING', w / 2, h * 0.42);
+      ctx.fillText('INDIA GATE • KARTAVYA PATH', w / 2, h * 0.42);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 20px sans-serif';
       ctx.fillText('P • ALL VEHICLES AVAILABLE HERE', w / 2, h * 0.76);
@@ -1137,19 +1257,34 @@ export class CityLandmarks {
       track.add(board);
     }
 
-    // Concrete safety walls along Runway sides & both ends so cars never fall off into the void
+    // Low 0.45m runway side curbs placed 5.5m outside runway edges (x = 118.5 & 151.5)
+    // so airplane wingtips never clip during takeoff/landing, plus clean North/South end stops.
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 });
-    const sideWalls: Array<[number, number, number, number]> = [
-      // West side wall split around the z = 2..26 connector road
-      [rx - rw / 2 - 2.0, -2, 1.2, 8],
-      [rx - rw / 2 - 2.0, 1022, 1.2, 1992],
-      // East side wall continuous
-      [rx + rw / 2 + 2.0, 1006, 1.2, 2024],
-      // North start wall & South 2km end wall
-      [rx, -6, rw + 5, 1.5],
-      [rx, 2018, rw + 5, 1.8],
+    const sideCurbs: Array<[number, number, number, number]> = [
+      // West side curb (x = 118.5) split around z = 2..26 connector & z = 171..189 South Outer Ring crossing
+      [rx - rw / 2 - 5.5, -2, 1.2, 8],
+      [rx - rw / 2 - 5.5, 98.5, 1.2, 145],
+      [rx - rw / 2 - 5.5, 1103.5, 1.2, 1829],
+      // East side curb (x = 151.5) split around z = 2..26 East Ave, z = 44..76 taxiway & z = 171..189 South Outer Ring
+      [rx + rw / 2 + 5.5, -2, 1.2, 8],
+      [rx + rw / 2 + 5.5, 35, 1.2, 18],
+      [rx + rw / 2 + 5.5, 123.5, 1.2, 95],
+      [rx + rw / 2 + 5.5, 1103.5, 1.2, 1829],
     ];
-    for (const [wx, wz, ww, wd] of sideWalls) {
+    for (const [wx, wz, ww, wd] of sideCurbs) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(ww, 0.45, wd), wallMat);
+      curb.position.set(wx, 0.225, wz);
+      curb.receiveShadow = true;
+      track.add(curb);
+      physics.addStaticBox(wx, 0.225, wz, ww, 0.45, wd);
+    }
+
+    // North start wall & South 2km end wall
+    const endStops: Array<[number, number, number, number]> = [
+      [rx, -6, rw + 11, 1.5],
+      [rx, 2018, rw + 11, 1.8],
+    ];
+    for (const [wx, wz, ww, wd] of endStops) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.2, wd), wallMat);
       wall.position.set(wx, 1.1, wz);
       wall.receiveShadow = true;
@@ -1158,5 +1293,706 @@ export class CityLandmarks {
     }
 
     this.group.add(track);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. Airport Terminal, ATC Tower & Aircraft Hangar (x = 156..172, z = 22..108)
+  // ---------------------------------------------------------------------------
+  private buildAirportComplex(physics: PhysicsWorld): void {
+    const complex = new THREE.Group();
+
+    const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 6 });
+    const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.85 }), 'stone');
+    const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.35 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0ea5e9,
+      roughness: 0.12,
+      metalness: 0.5,
+      clearcoat: 0.9,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const hangarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.48 });
+
+    // Apron & Taxiway connecting to the x = 135 Runway
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(24, 88), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(160, 0.04, 64);
+    apron.receiveShadow = true;
+    complex.add(apron);
+
+    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(12, 24), apronMat);
+    taxiway.rotation.x = -Math.PI / 2;
+    taxiway.position.set(150, 0.042, 60);
+    taxiway.receiveShadow = true;
+    complex.add(taxiway);
+
+    // 1. Airport Terminal Building at (166, z = 54)
+    const tx = 166;
+    const tz = 54;
+    const termBody = new THREE.Mesh(new THREE.BoxGeometry(11, 8.5, 32), concreteMat);
+    termBody.position.set(tx, 4.25, tz);
+    termBody.castShadow = true;
+    termBody.receiveShadow = true;
+    complex.add(termBody);
+    physics.addStaticBox(tx, 4.25, tz, 11, 8.5, 32);
+
+    const termGlass = new THREE.Mesh(new THREE.BoxGeometry(11.3, 5.2, 28), glassMat);
+    termGlass.position.set(tx, 4.6, tz);
+    complex.add(termGlass);
+
+    const termRoof = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.7, 35), darkSteelMat);
+    termRoof.position.set(tx - 0.8, 8.85, tz);
+    termRoof.castShadow = true;
+    complex.add(termRoof);
+
+    const signTex = makeCanvasTexture(512, 96, (ctx, w, h) => {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 28px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('AIRPORT 2KM & TEJAS JET', w / 2, h * 0.36);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 19px sans-serif';
+      ctx.fillText('INDIRA GANDHI INTL TERMINAL', w / 2, h * 0.74);
+    });
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 1.5, 14),
+      new THREE.MeshBasicMaterial({ map: signTex }),
+    );
+    signBoard.position.set(tx - 5.65, 7.6, tz);
+    complex.add(signBoard);
+
+    // 2. Air Traffic Control (ATC) Tower at (166, z = 28)
+    const ax = 166;
+    const az = 28;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.6, 22, 3.6), concreteMat);
+    shaft.position.set(ax, 11, az);
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    complex.add(shaft);
+    physics.addStaticBox(ax, 11, az, 3.6, 22, 3.6);
+
+    const cabBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.8, 6.8), darkSteelMat);
+    cabBase.position.set(ax, 22.4, az);
+    cabBase.castShadow = true;
+    complex.add(cabBase);
+
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.2, 6.2), glassMat);
+    cabGlass.position.set(ax, 24.4, az);
+    complex.add(cabGlass);
+
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.6, 7.2), darkSteelMat);
+    cabRoof.position.set(ax, 26.3, az);
+    cabRoof.castShadow = true;
+    complex.add(cabRoof);
+
+    const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 4.2, 8), darkSteelMat);
+    radarMast.position.set(ax, 28.7, az);
+    complex.add(radarMast);
+
+    // 3. Aircraft Hangar at (166, z = 92) — open bay facing -X toward the runway
+    const hx = 166;
+    const hz = 92;
+    const hangarBack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 8.2, 22), hangarMat);
+    hangarBack.position.set(hx + 5.6, 4.1, hz);
+    hangarBack.castShadow = true;
+    hangarBack.receiveShadow = true;
+    complex.add(hangarBack);
+    physics.addStaticBox(hx + 5.6, 4.1, hz, 0.8, 8.2, 22);
+
+    for (const side of [-1, 1]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(12, 8.2, 0.8), hangarMat);
+      sideWall.position.set(hx, 4.1, hz + side * 10.6);
+      sideWall.castShadow = true;
+      sideWall.receiveShadow = true;
+      complex.add(sideWall);
+      physics.addStaticBox(hx, 4.1, hz + side * 10.6, 12, 8.2, 0.8);
+    }
+
+    const hangarRoof = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.7, 22.8), darkSteelMat);
+    hangarRoof.position.set(hx, 8.55, hz);
+    hangarRoof.castShadow = true;
+    hangarRoof.receiveShadow = true;
+    complex.add(hangarRoof);
+    physics.addStaticBox(hx, 8.55, hz, 12.8, 0.7, 22.8);
+
+    this.group.add(complex);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 10. NHAI FASTag Toll Plaza (x = -90, z = -180 on North Outer Expressway)
+  // ---------------------------------------------------------------------------
+  private buildTollPlaza(physics: PhysicsWorld): void {
+    const tollX = -90;
+    const tollZ = -180;
+    const plaza = new THREE.Group();
+    this.group.add(plaza);
+
+    // Widened asphalt apron covering 4 toll lanes cleanly at ROAD_Y
+    const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 2 });
+    apronMat.polygonOffset = true;
+    apronMat.polygonOffsetFactor = -1;
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(34, 24), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(tollX, 0.047, tollZ);
+    apron.receiveShadow = true;
+    plaza.add(apron);
+
+    const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 }), 'stone');
+    const nhaiBlueMat = new THREE.MeshStandardMaterial({ color: 0x0f3b82, roughness: 0.42, metalness: 0.15 });
+    const nhaiOrangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+    const boothGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      roughness: 0.15,
+      metalness: 0.3,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const boomRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+    const boomWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+
+    // 5 Toll Islands separating 4 wide lanes (z = -187.5, -182.5, -177.5, -172.5)
+    const islandZs = [-190, -185, -180, -175, -170];
+    for (const [idx, iz] of islandZs.entries()) {
+      const island = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.36, 0.82), concreteMat);
+      island.position.set(tollX, 0.18, iz);
+      island.castShadow = true;
+      island.receiveShadow = true;
+      plaza.add(island);
+      physics.addStaticBox(tollX, 0.18, iz, 7.6, 0.36, 0.82);
+
+      // Canopy support pillar on every island
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
+      col.position.set(tollX - 2.6, 2.75, iz);
+      col.castShadow = true;
+      plaza.add(col);
+      physics.addStaticBox(tollX - 2.6, 2.75, iz, 0.45, 5.2, 0.45);
+
+      const col2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
+      col2.position.set(tollX + 2.6, 2.75, iz);
+      col2.castShadow = true;
+      plaza.add(col2);
+      physics.addStaticBox(tollX + 2.6, 2.75, iz, 0.45, 5.2, 0.45);
+
+      // Toll Booth cabin on the 3 inner islands + outer islands
+      if (idx > 0 && idx < islandZs.length - 1) {
+        const booth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.5, 0.78), concreteMat);
+        booth.position.set(tollX, 1.55, iz);
+        booth.castShadow = true;
+        plaza.add(booth);
+        physics.addStaticBox(tollX, 1.55, iz, 2.8, 2.5, 0.78);
+
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.1, 0.82), boothGlassMat);
+        win.position.set(tollX, 1.85, iz);
+        plaza.add(win);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.28, 0.84), nhaiOrangeMat);
+        trim.position.set(tollX, 2.85, iz);
+        plaza.add(trim);
+      }
+    }
+
+    // Overhead NHAI FASTag Canopy
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.75, 22.8), nhaiBlueMat);
+    canopy.position.set(tollX, 5.6, tollZ);
+    canopy.castShadow = true;
+    canopy.receiveShadow = true;
+    plaza.add(canopy);
+
+    const canopyStripe = new THREE.Mesh(new THREE.BoxGeometry(9.75, 0.22, 22.9), nhaiOrangeMat);
+    canopyStripe.position.set(tollX, 5.28, tollZ);
+    plaza.add(canopyStripe);
+
+    const signTex = makeCanvasTexture(1024, 160, (ctx, w, h) => {
+      ctx.fillStyle = '#0f3b82';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(0, 0, w, 14);
+      ctx.fillRect(0, h - 14, w, 14);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 62px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NHAI TOLL PLAZA • FASTAG', w / 2, h / 2);
+    });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    for (const side of [-1, 1]) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 19.5), signMat);
+      board.position.set(tollX + side * 4.85, 5.85, tollZ);
+      plaza.add(board);
+    }
+
+    // Amber warning beacons on top of canopy
+    for (const bz of [-189, -183, -177, -171]) {
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.26, 0.45, 10),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
+      );
+      beacon.position.set(tollX, 6.2, bz);
+      plaza.add(beacon);
+      this.tollBeacons.push(beacon);
+    }
+
+    // 4 Animated Boom Barriers (no blocking collider on arm so cars pass freely when open)
+    const laneZs = [-187.5, -182.5, -177.5, -172.5];
+    for (const lz of laneZs) {
+      const pivotZ = lz - 2.05;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), nhaiOrangeMat);
+      post.position.set(tollX + 2.1, 0.72, pivotZ);
+      plaza.add(post);
+
+      const pivot = new THREE.Group();
+      pivot.position.set(tollX + 2.1, 1.12, pivotZ);
+      plaza.add(pivot);
+
+      const armLen = 3.9;
+      const segs = 6;
+      const segLen = armLen / segs;
+      for (let s = 0; s < segs; s++) {
+        const seg = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.1, segLen),
+          s % 2 === 0 ? boomRedMat : boomWhiteMat,
+        );
+        seg.position.set(0, 0, segLen * (s + 0.5));
+        pivot.add(seg);
+      }
+
+      this.tollLanes.push({ z: lz, pivot, angle: 0 });
+    }
+  }
+
+  private updateTollPlaza(dt: number, focusPos?: THREE.Vector3): void {
+    const tollX = -90;
+    const triggerDistSq = 14 * 14;
+
+    // Gather nearby dynamic/kinematic body positions once per frame
+    const nearby: Array<{ x: number; z: number }> = [];
+    if (focusPos && Math.abs(focusPos.x - tollX) <= 16 && Math.abs(focusPos.z - -180) <= 24) {
+      nearby.push({ x: focusPos.x, z: focusPos.z });
+    }
+    this.physics.world.forEachRigidBody((body) => {
+      if (!body.isDynamic() && !body.isKinematic()) return;
+      const t = body.translation();
+      if (t.y < -0.5 || t.y > 6.5) return;
+      if (Math.abs(t.x - tollX) <= 16 && Math.abs(t.z - -180) <= 24) {
+        nearby.push({ x: t.x, z: t.z });
+      }
+    });
+
+    const openAngle = Math.PI * 0.46;
+    const speed = 3.8;
+    for (const lane of this.tollLanes) {
+      let approached = false;
+      for (const p of nearby) {
+        const dx = p.x - tollX;
+        const dz = p.z - lane.z;
+        if (dx * dx + dz * dz <= triggerDistSq) {
+          approached = true;
+          break;
+        }
+      }
+      const target = approached ? openAngle : 0;
+      const diff = target - lane.angle;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
+      lane.angle += step;
+      lane.pivot.rotation.x = -lane.angle;
+    }
+
+    // Pulse amber beacons
+    const pulse = 0.5 + 0.5 * Math.sin(this.metroTime * 6.0);
+    for (const b of this.tollBeacons) {
+      (b.material as THREE.MeshBasicMaterial).color.setRGB(1.0, 0.55 + pulse * 0.35, 0.05);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 11. Working Indian Railway Fatak / Level Crossing (x = -128 across z = 14)
+  // ---------------------------------------------------------------------------
+  private buildRailwayFatak(physics: PhysicsWorld): void {
+    const trackX = -128;
+    const crossZ = 14;
+    const trackLen = 340; // z = -156..184 (cleanly inside ±180 Outer Ring)
+    const fatak = new THREE.Group();
+    this.group.add(fatak);
+
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.3 });
+    const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.92 });
+    const ballastMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.95 });
+
+    // Ballast bed outside the z = 14 road (split so road stays clean at ROAD_Y)
+    for (const [bz, blen] of [[-78, 170], [103, 162]] as Array<[number, number]>) {
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.03, blen), ballastMat);
+      bed.position.set(trackX, 0.015, bz);
+      bed.receiveShadow = true;
+      fatak.add(bed);
+    }
+
+    // Flush concrete sleepers (InstancedMesh, zero tall colliders)
+    const sleeperGeo = new THREE.BoxGeometry(2.5, 0.036, 0.24);
+    const sleeperZs: number[] = [];
+    for (let z = -160; z <= 180; z += 1.1) {
+      sleeperZs.push(z);
+    }
+    const sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperZs.length);
+    const dummy = new THREE.Object3D();
+    sleeperZs.forEach((sz, i) => {
+      dummy.position.set(trackX, 0.028, sz);
+      dummy.updateMatrix();
+      sleepers.setMatrixAt(i, dummy.matrix);
+    });
+    sleepers.receiveShadow = true;
+    fatak.add(sleepers);
+
+    // Flush Indian Broad Gauge Steel Rails (1.68m gauge) at ROAD_Y — NO collider
+    const railGeo = new THREE.BoxGeometry(0.11, 0.035, trackLen);
+    for (const offset of [-0.84, 0.84]) {
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(trackX + offset, 0.048, 12);
+      fatak.add(rail);
+    }
+
+    // Fatak Gateman Cabin at (-134, z = 4)
+    const cabinYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.78 });
+    const cabinRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.78 });
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.0, 3.2), cabinYellow);
+    cabin.position.set(trackX - 5.8, 1.5, crossZ - 9.8);
+    cabin.castShadow = true;
+    cabin.receiveShadow = true;
+    fatak.add(cabin);
+    physics.addStaticBox(trackX - 5.8, 1.5, crossZ - 9.8, 3.6, 3.0, 3.2);
+
+    const cabinRoof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 3.8), cabinRed);
+    cabinRoof.position.set(trackX - 5.8, 3.15, crossZ - 9.8);
+    cabinRoof.castShadow = true;
+    fatak.add(cabinRoof);
+
+    // Railway Fatak warning signboard
+    const fatakSignTex = makeCanvasTexture(512, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('RAILWAY FATAK', w / 2, h * 0.38);
+      ctx.fillStyle = '#b91c1c';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText('STOP WHEN BARRIER CLOSED', w / 2, h * 0.76);
+    });
+    const fatakSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 0.9, 0.14),
+      new THREE.MeshBasicMaterial({ map: fatakSignTex }),
+    );
+    fatakSign.position.set(trackX - 5.8, 3.85, crossZ - 7.8);
+    fatak.add(fatakSign);
+
+    // 2 Red/White Striped Fatak Boom Barriers + Flashing Red Lights on both sides
+    const postMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.55 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+
+    for (const sideX of [-4.4, 4.4]) {
+      const bx = trackX + sideX;
+      const bz = crossZ - 7.4; // z = 6.6 (road edge)
+
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.4, 0.38), postMat);
+      post.position.set(bx, 0.7, bz);
+      post.castShadow = true;
+      fatak.add(post);
+      physics.addStaticBox(bx, 0.7, bz, 0.4, 1.4, 0.4);
+
+      // Flashing red warning signal lamp on post
+      const signalPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.8, 8), postMat);
+      signalPole.position.set(bx, 1.4, bz);
+      fatak.add(signalPole);
+
+      const lightMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0x450a0a }),
+      );
+      lightMesh.position.set(bx, 2.9, bz);
+      fatak.add(lightMesh);
+      this.fatakLights.push(lightMesh);
+
+      // Animated boom arm spanning the 14m road (z = 6.6 .. 21.2)
+      const pivot = new THREE.Group();
+      pivot.position.set(bx, 1.15, bz);
+      fatak.add(pivot);
+
+      const armLen = 14.4;
+      const segs = 12;
+      const segLen = armLen / segs;
+      for (let s = 0; s < segs; s++) {
+        const seg = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.12, segLen),
+          s % 2 === 0 ? redMat : whiteMat,
+        );
+        seg.position.set(0, 0, segLen * (s + 0.5));
+        pivot.add(seg);
+      }
+      this.fatakBarriers.push(pivot);
+
+      // Kinematic collider spanning the 14.4m road when Fatak is closed (parked at y = -20 when open)
+      const bBody = physics.addKinematicBox(bx, -20, crossZ, 0.45, 2.4, 14.4);
+      this.fatakBarrierBodies.push({ body: bBody, x: bx, z: crossZ });
+    }
+
+    // Animated Indian Express Train (WAP-7 Locomotive + 3 LHB Coaches, total length ~54m)
+    this.expressTrain = this.buildExpressTrain();
+    this.expressTrain.position.set(trackX, 0.06, -155);
+    this.group.add(this.expressTrain);
+  }
+
+  private buildExpressTrain(): THREE.Group {
+    const train = new THREE.Group();
+    const locoWhite = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 });
+    const locoRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+    const lhbBlue = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.45 });
+    const lhbRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.4 });
+    const winMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.6 });
+
+    // 1. Indian Railways WAP-7 Locomotive (z = +20)
+    const locoZ = 20;
+    const locoBody = new THREE.Mesh(new THREE.BoxGeometry(2.9, 3.2, 13.5), locoWhite);
+    locoBody.position.set(0, 2.0, locoZ);
+    locoBody.castShadow = true;
+    train.add(locoBody);
+
+    const locoStripe = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.65, 13.55), locoRed);
+    locoStripe.position.set(0, 1.5, locoZ);
+    train.add(locoStripe);
+
+    const locoBogie = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.55, 12.6), darkMetal);
+    locoBogie.position.set(0, 0.35, locoZ);
+    train.add(locoBogie);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.95, 13.62), winMat);
+    windshield.position.set(0, 2.65, locoZ);
+    train.add(windshield);
+
+    const headlight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.35, 13.68),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+    );
+    headlight.position.set(0, 1.8, locoZ);
+    train.add(headlight);
+
+    // 2. Three Express Coaches behind locomotive
+    const coachZs = [5.5, -8.5, -22.5];
+    for (const [idx, cz] of coachZs.entries()) {
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(2.85, 3.05, 12.8),
+        idx % 2 === 0 ? lhbRed : lhbBlue,
+      );
+      body.position.set(0, 1.95, cz);
+      body.castShadow = true;
+      train.add(body);
+
+      const windowBand = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.85, 11.4), winMat);
+      windowBand.position.set(0, 2.25, cz);
+      train.add(windowBand);
+
+      const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 11.8), darkMetal);
+      bogie.position.set(0, 0.32, cz);
+      train.add(bogie);
+    }
+
+    return train;
+  }
+
+  private updateRailwayFatak(dt: number): void {
+    this.fatakTime += dt;
+    // 40-second symmetric loop: 0..20s Southbound (-155 -> +155), 20..40s Northbound (+155 -> -155)
+    const loopT = this.fatakTime % 40;
+    const goingSouth = loopT < 20;
+    const u = goingSouth ? loopT : loopT - 20;
+
+    // 14s travel + 6s station dwell at each end
+    const progress = Math.min(1, u / 14);
+    const zPos = goingSouth ? -155 + progress * 310 : 155 - progress * 310;
+    this.expressTrain.position.z = zPos;
+    this.expressTrainSpeedZ = u < 14 ? (goingSouth ? 310 / 14 : -310 / 14) : 0;
+
+    // Crossing is at z = 14. Close barriers ~4s before train arrives, open right after it clears.
+    const shouldClose = goingSouth ? u >= 2.0 && u <= 9.6 : u >= 0.8 && u <= 8.4;
+    const targetAngle = shouldClose ? 0 : Math.PI * 0.45;
+    const diff = targetAngle - this.fatakBarrierAngle;
+    this.fatakBarrierAngle += Math.sign(diff) * Math.min(Math.abs(diff), 2.4 * dt);
+
+    for (const barrier of this.fatakBarriers) {
+      barrier.rotation.x = -this.fatakBarrierAngle;
+    }
+
+    // Physically block road when barrier is lowered (< 0.28 rad), drop underground when open
+    const barrierY = this.fatakBarrierAngle < 0.28 ? 1.2 : -20;
+    for (const item of this.fatakBarrierBodies) {
+      item.body.setNextKinematicTranslation({ x: item.x, y: barrierY, z: item.z });
+    }
+
+    // Alternate flashing red warning lights when closing or closed
+    const flash = shouldClose ? Math.sin(this.fatakTime * 10) > 0 : false;
+    this.fatakLights.forEach((light, i) => {
+      const on = shouldClose && (i % 2 === 0 ? flash : !flash);
+      (light.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff1e1e : 0x3b0a0a);
+    });
+  }
+
+  public getExpressTrainPose(): { x: number; z: number; halfW: number; halfL: number; speedZ: number } {
+    return {
+      x: -128,
+      z: this.expressTrain.position.z,
+      halfW: 1.75,
+      halfL: 28,
+      speedZ: this.expressTrainSpeedZ,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 12. NHAI Green/Blue Directional Highway Gantries at Key Intersections
+  // ---------------------------------------------------------------------------
+  private buildNhaiGantries(physics: PhysicsWorld): void {
+    const gantries = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.72, roughness: 0.35 });
+
+    const makeBoardTex = (
+      header: string,
+      headerBg: string,
+      boardBg: string,
+      lines: string[],
+    ): THREE.CanvasTexture =>
+      makeCanvasTexture(1024, 320, (ctx, w, h) => {
+        ctx.fillStyle = boardBg;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = headerBg;
+        ctx.fillRect(0, 0, w, 64);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(6, 6, w - 12, h - 12);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(header, w / 2, 34);
+
+        ctx.font = 'bold 42px sans-serif';
+        lines.forEach((line, idx) => {
+          ctx.fillStyle = idx === 0 ? '#fde047' : '#ffffff';
+          ctx.fillText(line, w / 2, 118 + idx * 68);
+        });
+      });
+
+    const addGantry = (
+      gx: number,
+      gz: number,
+      spanAxis: 'x' | 'z',
+      frontTex: THREE.CanvasTexture,
+      backTex: THREE.CanvasTexture,
+    ) => {
+      const g = new THREE.Group();
+      const halfSpan = 8.4; // Clear of 14m road width (±7m)
+      const height = 6.2;
+
+      for (const side of [-1, 1]) {
+        const px = spanAxis === 'x' ? gx + side * halfSpan : gx;
+        const pz = spanAxis === 'z' ? gz + side * halfSpan : gz;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, height + 0.6, 10), steelMat);
+        pole.position.set(px, (height + 0.6) / 2, pz);
+        pole.castShadow = true;
+        g.add(pole);
+        physics.addStaticBox(px, (height + 0.6) / 2, pz, 0.5, height + 0.6, 0.5);
+      }
+
+      const beamLen = halfSpan * 2 + 0.8;
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          spanAxis === 'x' ? beamLen : 0.32,
+          0.35,
+          spanAxis === 'z' ? beamLen : 0.32,
+        ),
+        steelMat,
+      );
+      beam.position.set(gx, height + 0.1, gz);
+      g.add(beam);
+
+      const boardW = 12.6;
+      const boardH = 3.2;
+      const boardGeo = new THREE.PlaneGeometry(boardW, boardH);
+
+      const frontFace = new THREE.Mesh(boardGeo, new THREE.MeshBasicMaterial({ map: frontTex }));
+      const backFace = new THREE.Mesh(boardGeo, new THREE.MeshBasicMaterial({ map: backTex }));
+      if (spanAxis === 'z') {
+        frontFace.position.set(gx - 0.19, height + 0.15, gz);
+        frontFace.rotation.y = -Math.PI / 2;
+        backFace.position.set(gx + 0.19, height + 0.15, gz);
+        backFace.rotation.y = Math.PI / 2;
+      } else {
+        frontFace.position.set(gx, height + 0.15, gz + 0.19);
+        backFace.position.set(gx, height + 0.15, gz - 0.19);
+        backFace.rotation.y = Math.PI;
+      }
+      g.add(frontFace, backFace);
+      gantries.add(g);
+    };
+
+    // 1. Kartavya Path East (x = 38, z = 14) — Airport, Bharat Petroleum & India Gate
+    addGantry(
+      38,
+      14,
+      'z',
+      makeBoardTex('NHAI EXPRESSWAY • EASTBOUND', '#0f3b82', '#0b6b3a', [
+        '↑ AIRPORT 2KM & TEJAS JET',
+        '→ BHARAT PETROLEUM (50m)',
+        '← TAJ MAHAL CHARBAGH',
+      ]),
+      makeBoardTex('NHAI CITY CORRIDOR • WESTBOUND', '#0f3b82', '#0b6b3a', [
+        '↑ INDIA GATE • KARTAVYA PATH',
+        '↗ SHRI RAM MANDIR',
+        '↑ MARINE DRIVE & RAILWAY FATAK',
+      ]),
+    );
+
+    // 2. North Avenue (x = 0, z = -126) — Thar Desert, NHAI Toll Plaza & Taj Mahal
+    addGantry(
+      0,
+      -126,
+      'x',
+      makeBoardTex('NHAI HIGHWAY • NORTHBOUND', '#166534', '#0f3b82', [
+        '↑ RAJASTHAN THAR DESERT',
+        '↖ NHAI TOLL PLAZA (90m)',
+        '↓ TAJ MAHAL CHARBAGH',
+      ]),
+      makeBoardTex('NEW DELHI • SOUTHBOUND', '#166534', '#0f3b82', [
+        '↑ INDIA GATE • KARTAVYA PATH',
+        '↘ SHRI RAM MANDIR',
+        '↙ BHARAT PETROLEUM',
+      ]),
+    );
+
+    // 3. Kartavya Path West (x = -112, z = 14) — Railway Fatak & Marine Drive
+    addGantry(
+      -112,
+      14,
+      'z',
+      makeBoardTex('WEST CORRIDOR • WATERFRONT', '#0f3b82', '#0b6b3a', [
+        '↑ INDIA GATE • KARTAVYA PATH',
+        '↑ AIRPORT 2KM & TEJAS JET',
+        '↘ BHARAT PETROLEUM',
+      ]),
+      makeBoardTex('CAUTION • LEVEL CROSSING AHEAD', '#b91c1c', '#0f3b82', [
+        '↑ RAILWAY FATAK (16m)',
+        '↑ MARINE DRIVE WATERFRONT',
+        '↗ SHRI RAM MANDIR',
+      ]),
+    );
+
+    this.group.add(gantries);
   }
 }

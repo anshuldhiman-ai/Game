@@ -91,8 +91,9 @@ export class YouTubePlayer {
     if (this.player && this.ready) {
       this.player.loadVideoById(id);
       this.player.setVolume(this.volumePct);
-      this.player.setPlaybackQuality?.('hd720');
+      this.player.setPlaybackQuality?.('small');
       this.player.playVideo();
+      this.pendingId = null;
     }
     return true;
   }
@@ -150,20 +151,28 @@ export class YouTubePlayer {
         playsinline: 1,
         modestbranding: 1,
         rel: 0,
+        iv_load_policy: 3,
+        fs: 0,
+        disablekb: 1,
+        vq: 'small',
       },
       events: {
         onReady: () => {
           this.ready = true;
           this.player?.setVolume(this.volumePct);
-          this.player?.setPlaybackQuality?.('hd720');
+          this.player?.setPlaybackQuality?.('small');
           if (this.pendingId) {
-            this.player?.loadVideoById(this.pendingId);
+            const id = this.pendingId;
+            this.pendingId = null;
+            this.player?.loadVideoById(id);
             this.player?.playVideo();
           }
         },
         onStateChange: (e) => {
-          if (e.data === 1) this.onStatus('Playing HQ');
-          else if (e.data === 2) this.onStatus('Paused');
+          if (e.data === 1) {
+            this.player?.setPlaybackQuality?.('small');
+            this.onStatus('Playing Audio');
+          } else if (e.data === 2) this.onStatus('Paused');
           else if (e.data === 0) this.onStatus('Ended');
           else if (e.data === 3) this.onStatus('Buffering...');
         },

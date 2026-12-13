@@ -480,6 +480,8 @@ export class PedestrianCrowd {
 
       for (const v of vehicles) {
         if (Math.abs(v.speed) < 3.0) continue;
+        // Skip airborne aircraft flying above pedestrians
+        if (Math.abs(v.pos.y - agent.root.position.y) > 2.6) continue;
 
         const dx = agent.root.position.x - v.pos.x;
         const dz = agent.root.position.z - v.pos.z;

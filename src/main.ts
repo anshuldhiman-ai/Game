@@ -1,6 +1,7 @@
 import './style.css';
 import { injectSpeedInsights } from '@vercel/speed-insights';
 import { GameApp } from './game/GameApp';
+import type { PostQuality } from './game/PostFX';
 import { isSupabaseConfigured } from './net/MultiplayerClient';
 
 declare const __APP_BUILD_ID__: string;
@@ -22,6 +23,66 @@ const hudRoomEl = document.getElementById('hud-room')!;
 const leaveBtn = document.getElementById('leave-btn')!;
 const installLobbyBtn = document.getElementById('btn-install-app') as HTMLButtonElement | null;
 const installHudBtn = document.getElementById('hud-install-btn') as HTMLButtonElement | null;
+const lobbyFxSelect = document.getElementById('lobby-fx-select') as HTMLSelectElement | null;
+const lobbyProgressEl = document.getElementById('lobby-progress');
+const lobbyProgressFill = document.getElementById('lobby-progress-fill');
+const lobbyProgressLabel = document.getElementById('lobby-progress-label');
+const lobbyProgressPct = document.getElementById('lobby-progress-pct');
+
+const controlsModal = document.getElementById('controls-modal');
+const lobbyControlsBtn = document.getElementById('lobby-controls-btn');
+const hudControlsBtn = document.getElementById('hud-controls-btn');
+const controlsCloseBtn = document.getElementById('controls-close-btn');
+
+const isMobileDevice =
+  'ontouchstart' in window ||
+  navigator.maxTouchPoints > 0 ||
+  window.matchMedia('(pointer: coarse)').matches;
+const savedQuality = localStorage.getItem('mi_fx_quality') as Exclude<PostQuality, 'off'> | null;
+const defaultQuality: Exclude<PostQuality, 'off'> =
+  savedQuality && ['performance', 'balanced', 'high', 'quality'].includes(savedQuality)
+    ? savedQuality
+    : isMobileDevice
+      ? 'performance'
+      : 'balanced';
+if (lobbyFxSelect) {
+  lobbyFxSelect.value = defaultQuality;
+  lobbyFxSelect.addEventListener('change', () => {
+    localStorage.setItem('mi_fx_quality', lobbyFxSelect.value);
+  });
+}
+
+function toggleControlsModal(force?: boolean): void {
+  if (!controlsModal) return;
+  const nextHidden = force !== undefined ? !force : !controlsModal.hidden;
+  controlsModal.hidden = nextHidden;
+}
+
+lobbyControlsBtn?.addEventListener('click', () => toggleControlsModal(true));
+hudControlsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  (hudControlsBtn as HTMLButtonElement).blur();
+  toggleControlsModal();
+});
+controlsCloseBtn?.addEventListener('click', () => toggleControlsModal(false));
+controlsModal?.addEventListener('click', (e) => {
+  if (e.target === controlsModal) toggleControlsModal(false);
+});
+
+window.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement | null;
+  const isTyping =
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.tagName === 'SELECT' ||
+    target?.isContentEditable;
+  if (isTyping) return;
+  if (e.code === 'KeyH' && !e.repeat) {
+    toggleControlsModal();
+  } else if (e.code === 'Escape' && controlsModal && !controlsModal.hidden) {
+    toggleControlsModal(false);
+  }
+});
 
 let activeGame: GameApp | null = null;
 let deferredInstallPrompt: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null = null;
@@ -64,23 +125,34 @@ joinForm.addEventListener('submit', async (e) => {
 
   lobbyError.hidden = true;
   joinBtn.disabled = true;
-  joinBtn.textContent = 'Connecting...';
+  joinBtn.textContent = 'Loading...';
+  if (lobbyProgressEl) lobbyProgressEl.hidden = false;
+  const updateProgress = (pct: number, label: string) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if (lobbyProgressFill) lobbyProgressFill.style.width = `${clamped}%`;
+    if (lobbyProgressPct) lobbyProgressPct.textContent = `${clamped}%`;
+    if (lobbyProgressLabel) lobbyProgressLabel.textContent = label;
+  };
+  updateProgress(5, 'Initializing engine...');
 
-  const game = new GameApp(appEl, playerName);
-  const res = await game.start(roomCode);
+  const selectedQuality = (lobbyFxSelect?.value || defaultQuality) as Exclude<PostQuality, 'off'>;
+  const game = new GameApp(appEl, playerName, selectedQuality);
+  const res = await game.start(roomCode, updateProgress);
 
   if (!res.ok) {
     await game.dispose();
+    if (lobbyProgressEl) lobbyProgressEl.hidden = true;
     lobbyError.textContent = res.error || 'Could not join room.';
     lobbyError.hidden = false;
     joinBtn.disabled = false;
-    joinBtn.textContent = 'Join World';
+    joinBtn.textContent = 'Enter World';
     return;
   }
 
   activeGame = game;
   hudRoomEl.textContent = roomCode;
   lobbyOverlay.hidden = true;
+  if (lobbyProgressEl) lobbyProgressEl.hidden = true;
   hudEl.hidden = false;
 
   // On mobile phones, auto-enter fullscreen landscape for seamless play
@@ -92,7 +164,7 @@ joinForm.addEventListener('submit', async (e) => {
   }
 
   joinBtn.disabled = false;
-  joinBtn.textContent = 'Join World';
+  joinBtn.textContent = 'Enter World';
 });
 
 leaveBtn.addEventListener('click', async () => {

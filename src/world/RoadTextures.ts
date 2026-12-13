@@ -25,12 +25,19 @@ function canvas(size: number): { c: HTMLCanvasElement; ctx: CanvasRenderingConte
   return { c, ctx: c.getContext('2d')! };
 }
 
-function finishAlbedo(c: HTMLCanvasElement, repeat: number, srgb = true): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(c);
+function configureSampling(tex: THREE.CanvasTexture, repeat: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
   tex.anisotropy = 16;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function finishAlbedo(c: HTMLCanvasElement, repeat: number, srgb = true): THREE.CanvasTexture {
+  const tex = configureSampling(new THREE.CanvasTexture(c), repeat);
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -77,52 +84,45 @@ function heightToNormal(
 
   const { c, ctx } = canvas(w);
   ctx.putImageData(out, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 16;
+  const tex = configureSampling(new THREE.CanvasTexture(c), repeat);
   tex.colorSpace = THREE.NoColorSpace; // normal data is linear
   return tex;
 }
 
 function finishData(c: HTMLCanvasElement, repeat: number): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 8;
+  const tex = configureSampling(new THREE.CanvasTexture(c), repeat);
   tex.colorSpace = THREE.NoColorSpace; // roughness is linear
   return tex;
 }
 
-/** Value noise, used to make the aggregate look non-randomly-random. */
+/** Seamless periodic value noise, used to make aggregate and turf tile cleanly. */
 function fbm(width: number, height: number, base: number): Float32Array {
   const grid = new Float32Array(width * height);
   const octaves = 4;
   for (let o = 0; o < octaves; o++) {
     const freq = base * Math.pow(2, o);
     const amp = 1 / Math.pow(2, o);
-    const cell = Math.max(1, Math.floor(width / freq));
-    const coarse: number[] = [];
-    const gw = Math.ceil(width / cell) + 2;
-    const gh = Math.ceil(height / cell) + 2;
-    for (let i = 0; i < gw * gh; i++) coarse.push(Math.random());
+    const gw = Math.max(2, Math.round(freq));
+    const gh = Math.max(2, Math.round(freq));
+    const coarse = new Float32Array(gw * gh);
+    for (let i = 0; i < gw * gh; i++) coarse[i] = Math.random();
 
     for (let y = 0; y < height; y++) {
-      const gy = y / cell;
-      const y0 = Math.floor(gy);
-      const ty = gy - y0;
+      const gy = (y / height) * gh;
+      const y0 = Math.floor(gy) % gh;
+      const y1 = (y0 + 1) % gh;
+      const ty = gy - Math.floor(gy);
       const sy = ty * ty * (3 - 2 * ty);
       for (let x = 0; x < width; x++) {
-        const gx = x / cell;
-        const x0 = Math.floor(gx);
-        const tx = gx - x0;
+        const gx = (x / width) * gw;
+        const x0 = Math.floor(gx) % gw;
+        const x1 = (x0 + 1) % gw;
+        const tx = gx - Math.floor(gx);
         const sx = tx * tx * (3 - 2 * tx);
         const a = coarse[y0 * gw + x0];
-        const b = coarse[y0 * gw + x0 + 1];
-        const c = coarse[(y0 + 1) * gw + x0];
-        const d = coarse[(y0 + 1) * gw + x0 + 1];
+        const b = coarse[y0 * gw + x1];
+        const c = coarse[y1 * gw + x0];
+        const d = coarse[y1 * gw + x1];
         const top = a + (b - a) * sx;
         const bot = c + (d - c) * sx;
         grid[y * width + x] += (top + (bot - top) * sy) * amp;
@@ -153,8 +153,9 @@ export function makeAsphaltMaps(): SurfaceMaps {
   const heights = fbm(S, S, 24);
   const himg = hgt.ctx.createImageData(S, S);
   for (let i = 0; i < S * S; i++) {
-    // Fine aggregate on top of broad undulation.
-    const v = 90 + heights[i] * 90 + (Math.random() - 0.5) * 70;
+    // Crisp mineral aggregate grain on top of broad bitumen undulation.
+    const grain = (Math.random() - 0.5) * 86;
+    const v = 92 + heights[i] * 84 + grain;
     const px = Math.max(0, Math.min(255, v));
     himg.data[i * 4] = px;
     himg.data[i * 4 + 1] = px;
@@ -163,12 +164,20 @@ export function makeAsphaltMaps(): SurfaceMaps {
   }
   hgt.ctx.putImageData(himg, 0, 0);
 
+  // Slightly raised paint thickness for lane markings in height map
+  hgt.ctx.fillStyle = 'rgba(215, 215, 215, 0.35)';
+  for (let y = 4; y < S; y += 160) {
+    hgt.ctx.fillRect(S / 2 - 5, y, 10, 74);
+  }
+  hgt.ctx.fillRect(32, 0, 5, S);
+  hgt.ctx.fillRect(S - 37, 0, 5, S);
+
   // --- albedo ---------------------------------------------------------------
   const alb = canvas(S);
   const ctx = alb.ctx;
 
   // Shoulder/curb strips down each edge of the tile.
-  ctx.fillStyle = '#5f5c55';
+  ctx.fillStyle = '#5c5952';
   ctx.fillRect(0, 0, 24, S);
   ctx.fillRect(S - 24, 0, 24, S);
 
@@ -177,61 +186,95 @@ export function makeAsphaltMaps(): SurfaceMaps {
   ctx.fillRect(24, 0, S - 48, S);
 
   // Subtle twin lane tire-wear tracks for photorealistic highway depth.
-  const leftTrack = ctx.createLinearGradient(70, 0, 210, 0);
-  leftTrack.addColorStop(0, 'rgba(12,14,17,0)');
-  leftTrack.addColorStop(0.5, 'rgba(10,12,15,0.34)');
-  leftTrack.addColorStop(1, 'rgba(12,14,17,0)');
-  ctx.fillStyle = leftTrack;
-  ctx.fillRect(70, 0, 140, S);
+  const drawTrack = (x0: number, x1: number, alpha: number): void => {
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, 'rgba(10,12,15,0)');
+    g.addColorStop(0.5, `rgba(9,11,14,${alpha})`);
+    g.addColorStop(1, 'rgba(10,12,15,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x0, 0, x1 - x0, S);
+  };
+  drawTrack(68, 212, 0.36);
+  drawTrack(S - 212, S - 68, 0.36);
 
-  const rightTrack = ctx.createLinearGradient(S - 210, 0, S - 70, 0);
-  rightTrack.addColorStop(0, 'rgba(12,14,17,0)');
-  rightTrack.addColorStop(0.5, 'rgba(10,12,15,0.34)');
-  rightTrack.addColorStop(1, 'rgba(12,14,17,0)');
-  ctx.fillStyle = rightTrack;
-  ctx.fillRect(S - 210, 0, 140, S);
-
-  // Crisp fine mineral aggregate micro-grain (Forza-style tarmac detail).
-  for (let i = 0; i < 36000; i++) {
-    const v = 22 + Math.floor(Math.random() * 44);
+  // Crisp fine mineral aggregate micro-grain (basalt + quartz flecks).
+  for (let i = 0; i < 40000; i++) {
+    const isLightFleck = Math.random() > 0.92;
+    const v = isLightFleck ? 58 + Math.floor(Math.random() * 34) : 20 + Math.floor(Math.random() * 40);
     ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
     const sz = Math.random() > 0.88 ? 2 : 1;
     ctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, sz, sz);
   }
 
+  // Subtle bitumen tar-sealant cracks for street realism.
+  ctx.strokeStyle = 'rgba(10, 11, 14, 0.55)';
+  ctx.lineWidth = 1.4;
+  for (let c = 0; c < 4; c++) {
+    let cx = 56 + Math.random() * (S - 112);
+    let cy = Math.random() * S;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 10; s++) {
+      cx += (Math.random() - 0.5) * 18;
+      cy += 10 + Math.random() * 14;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
+
   // Centre line: crisp Indian highway dashed amber markings.
-  ctx.fillStyle = 'rgba(245,198,66,0.95)';
+  ctx.fillStyle = 'rgba(246,198,64,0.96)';
   for (let y = 4; y < S; y += 160) {
     ctx.fillRect(S / 2 - 5, y, 10, 74);
   }
   // Crisp white shoulder edge lines.
-  ctx.fillStyle = 'rgba(244,246,250,0.9)';
+  ctx.fillStyle = 'rgba(244,246,250,0.92)';
   ctx.fillRect(32, 0, 5, S);
   ctx.fillRect(S - 37, 0, 5, S);
 
   // Light weathering speckles on road markings.
-  ctx.globalAlpha = 0.25;
+  ctx.globalAlpha = 0.24;
   for (let i = 0; i < 1800; i++) {
     ctx.fillStyle = 'rgba(24,27,32,0.75)';
     ctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, 2, 2);
   }
   ctx.globalAlpha = 1;
 
-  // --- roughness (balanced matte-satin asphalt so headlights & sun catch grain cleanly) ---
+  // --- roughness (polished wheel tracks + gritty aggregate + semi-gloss paint) ---
   const rough = canvas(S);
   const rctx = rough.ctx;
-  rctx.fillStyle = '#d4d4d4';
+  rctx.fillStyle = '#d8d8d8';
   rctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 8000; i++) {
-    const rv = 185 + Math.floor(Math.random() * 45);
+
+  // Polished tire tracks catch low-angle sun & headlights realistically
+  const drawRoughTrack = (x0: number, x1: number): void => {
+    const g = rctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, 'rgba(138,138,138,0)');
+    g.addColorStop(0.5, 'rgba(138,138,138,0.52)');
+    g.addColorStop(1, 'rgba(138,138,138,0)');
+    rctx.fillStyle = g;
+    rctx.fillRect(x0, 0, x1 - x0, S);
+  };
+  drawRoughTrack(68, 212);
+  drawRoughTrack(S - 212, S - 68);
+
+  for (let i = 0; i < 10000; i++) {
+    const rv = 175 + Math.floor(Math.random() * 58);
     rctx.fillStyle = `rgb(${rv},${rv},${rv})`;
     rctx.fillRect(24 + Math.random() * (S - 48), Math.random() * S, 2, 2);
   }
-  void heights;
+
+  // Painted lines are slightly smoother than raw bitumen
+  rctx.fillStyle = '#a6a6a6';
+  for (let y = 4; y < S; y += 160) {
+    rctx.fillRect(S / 2 - 5, y, 10, 74);
+  }
+  rctx.fillRect(32, 0, 5, S);
+  rctx.fillRect(S - 37, 0, 5, S);
 
   return {
     albedo: finishAlbedo(alb.c, repeat),
-    normal: heightToNormal(hgt.c, 3.1, repeat),
+    normal: heightToNormal(hgt.c, 3.4, repeat),
     roughness: finishData(rough.c, repeat),
   };
 }
@@ -243,24 +286,31 @@ export function makeJunctionMaps(): SurfaceMaps {
   const { c, ctx } = canvas(S);
 
   // Paint the base asphalt (without the roadway lines) then zebra bars.
-  ctx.fillStyle = '#23262b';
+  ctx.fillStyle = '#1b1e24';
   ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 16000; i++) {
-    const v = 26 + Math.floor(Math.random() * 52);
+  for (let i = 0; i < 22000; i++) {
+    const isLightFleck = Math.random() > 0.92;
+    const v = isLightFleck ? 58 + Math.floor(Math.random() * 34) : 20 + Math.floor(Math.random() * 44);
     ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
     ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
   }
-  ctx.fillStyle = 'rgba(240,242,246,0.8)';
+  ctx.fillStyle = 'rgba(242,244,248,0.88)';
   for (let i = 46; i < S - 46; i += 34) {
     ctx.fillRect(i, 16, 18, 40);
     ctx.fillRect(i, S - 56, 18, 40);
     ctx.fillRect(16, i, 40, 18);
     ctx.fillRect(S - 56, i, 40, 18);
   }
+  // Light tyre scuffing across zebra crossings
+  ctx.globalAlpha = 0.18;
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = '#181b20';
+    ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  }
+  ctx.globalAlpha = 1;
 
-  const tex = new THREE.CanvasTexture(c);
+  const tex = configureSampling(new THREE.CanvasTexture(c), 1);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
 
   return {
     albedo: tex,
@@ -269,16 +319,16 @@ export function makeJunctionMaps(): SurfaceMaps {
   };
 }
 
-/** Turf: organic patches, individual blades and faint dry earth. */
+/** Turf: rich organic patches, high-contrast grass blades, clover & dry earth. */
 export function makeGrassMaps(): SurfaceMaps {
   const S = 512;
   const repeat = 40;
 
   const hgt = canvas(S);
-  const heights = fbm(S, S, 40);
+  const heights = fbm(S, S, 32);
   const himg = hgt.ctx.createImageData(S, S);
   for (let i = 0; i < S * S; i++) {
-    const v = 60 + heights[i] * 140 + (Math.random() - 0.5) * 40;
+    const v = 42 + heights[i] * 172 + (Math.random() - 0.5) * 64;
     const px = Math.max(0, Math.min(255, v));
     himg.data[i * 4] = px;
     himg.data[i * 4 + 1] = px;
@@ -289,56 +339,153 @@ export function makeGrassMaps(): SurfaceMaps {
 
   const alb = canvas(S);
   const ctx = alb.ctx;
-  ctx.fillStyle = '#4a6733';
+  // Deep lush turf base
+  ctx.fillStyle = '#3b5c26';
   ctx.fillRect(0, 0, S, S);
 
-  for (let i = 0; i < 420; i++) {
+  // Broad soil, moss, and sunlit meadow variation patches
+  for (let i = 0; i < 520; i++) {
     const x = Math.random() * S;
     const y = Math.random() * S;
-    const r = 6 + Math.random() * 20;
-    ctx.fillStyle = Math.random() > 0.45 ? 'rgba(60,92,40,0.3)' : 'rgba(104,126,62,0.22)';
+    const r = 6 + Math.random() * 24;
+    const pick = Math.random();
+    ctx.fillStyle =
+      pick < 0.38
+        ? 'rgba(42,76,26,0.38)'
+        : pick < 0.76
+          ? 'rgba(104,136,52,0.30)'
+          : 'rgba(116,92,56,0.26)'; // warm earth/loam patch
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  for (let i = 0; i < 16000; i++) {
+  // High-contrast layered grass blades (also etched into height map for crisp normals)
+  for (let i = 0; i < 24000; i++) {
     const x = Math.random() * S;
     const y = Math.random() * S;
-    const len = 4 + Math.random() * 7;
-    const lean = (Math.random() - 0.5) * 3;
+    const len = 5 + Math.random() * 9;
+    const lean = (Math.random() - 0.5) * 4.2;
     const shade = Math.random();
     ctx.strokeStyle =
-      shade < 0.33
-        ? 'rgba(48,76,30,0.72)'
-        : shade < 0.66
-          ? 'rgba(88,124,50,0.66)'
-          : 'rgba(124,148,70,0.5)';
-    ctx.lineWidth = 1.2;
+      shade < 0.30
+        ? 'rgba(30,62,20,0.85)'
+        : shade < 0.65
+          ? 'rgba(78,128,42,0.78)'
+          : shade < 0.90
+            ? 'rgba(136,168,68,0.68)'
+            : 'rgba(168,186,86,0.58)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + lean, y - len);
     ctx.stroke();
+
+    if (i % 3 === 0) {
+      hgt.ctx.strokeStyle = shade < 0.4 ? 'rgba(155,155,155,0.45)' : 'rgba(235,235,235,0.55)';
+      hgt.ctx.lineWidth = 1.2;
+      hgt.ctx.beginPath();
+      hgt.ctx.moveTo(x, y);
+      hgt.ctx.lineTo(x + lean, y - len);
+      hgt.ctx.stroke();
+    }
   }
 
-  for (let i = 0; i < 700; i++) {
-    ctx.fillStyle = Math.random() > 0.7 ? 'rgba(132,110,72,0.35)' : 'rgba(150,178,86,0.35)';
-    ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  // Clover clusters & fine dry earth / pebble flecks
+  for (let i = 0; i < 1200; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    if (Math.random() > 0.62) {
+      ctx.fillStyle = 'rgba(128,98,60,0.46)';
+      ctx.fillRect(x, y, 2, 2);
+    } else {
+      ctx.fillStyle = 'rgba(144,188,76,0.52)';
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   const rough = canvas(S);
   rough.ctx.fillStyle = '#e0e0e0';
   rough.ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 300; i++) {
-    rough.ctx.fillStyle = 'rgba(180,180,180,0.4)';
+  for (let i = 0; i < 400; i++) {
+    rough.ctx.fillStyle = 'rgba(176,176,176,0.46)';
     rough.ctx.beginPath();
-    rough.ctx.arc(Math.random() * S, Math.random() * S, 8 + Math.random() * 30, 0, Math.PI * 2);
+    rough.ctx.arc(Math.random() * S, Math.random() * S, 8 + Math.random() * 28, 0, Math.PI * 2);
     rough.ctx.fill();
   }
 
   return {
     albedo: finishAlbedo(alb.c, repeat),
-    normal: heightToNormal(hgt.c, 1.5, repeat),
+    normal: heightToNormal(hgt.c, 2.75, repeat),
+    roughness: finishData(rough.c, repeat),
+  };
+}
+
+/**
+ * Golden Thar Desert sand: wind-rippled dunes, warm ochre mineral tones,
+ * and fine quartz grain that tiles seamlessly across the Rajasthan desert.
+ */
+export function makeSandMaps(repeat = 8): SurfaceMaps {
+  const S = 512;
+
+  const hgt = canvas(S);
+  const heights = fbm(S, S, 10);
+  const himg = hgt.ctx.createImageData(S, S);
+
+  const alb = canvas(S);
+  const aimg = alb.ctx.createImageData(S, S);
+
+  const rough = canvas(S);
+  const rimg = rough.ctx.createImageData(S, S);
+
+  for (let y = 0; y < S; y++) {
+    const vNorm = y / S;
+    for (let x = 0; x < S; x++) {
+      const uNorm = x / S;
+      const idx = y * S + x;
+      const f = heights[idx];
+
+      // Periodic wind ripples (integer cycles so edges tile seamlessly)
+      const ripplePhase = (uNorm * 18 + vNorm * 6) * Math.PI * 2 + f * 4.2;
+      const ripple = Math.sin(ripplePhase) * 0.5 + 0.5;
+      const grain = (Math.random() - 0.5) * 0.14;
+
+      const hVal = Math.max(0, Math.min(1, f * 0.45 + ripple * 0.45 + 0.05 + grain));
+      const hPx = Math.round(hVal * 255);
+      const i4 = idx * 4;
+      himg.data[i4] = hPx;
+      himg.data[i4 + 1] = hPx;
+      himg.data[i4 + 2] = hPx;
+      himg.data[i4 + 3] = 255;
+
+      // Golden Thar sand palette: warm ochre troughs -> sunlit golden crests
+      const shade = f * 0.55 + ripple * 0.35 + (Math.random() - 0.5) * 0.1;
+      const r = Math.max(0, Math.min(255, Math.round(196 + shade * 46)));
+      const g = Math.max(0, Math.min(255, Math.round(150 + shade * 44)));
+      const b = Math.max(0, Math.min(255, Math.round(86 + shade * 36)));
+      aimg.data[i4] = r;
+      aimg.data[i4 + 1] = g;
+      aimg.data[i4 + 2] = b;
+      aimg.data[i4 + 3] = 255;
+
+      // Matte sand with slightly smoother wind-swept crests
+      const rPx = Math.max(195, Math.min(248, Math.round(238 - ripple * 24 + (Math.random() - 0.5) * 14)));
+      rimg.data[i4] = rPx;
+      rimg.data[i4 + 1] = rPx;
+      rimg.data[i4 + 2] = rPx;
+      rimg.data[i4 + 3] = 255;
+    }
+  }
+
+  hgt.ctx.putImageData(himg, 0, 0);
+  alb.ctx.putImageData(aimg, 0, 0);
+  rough.ctx.putImageData(rimg, 0, 0);
+
+  return {
+    albedo: finishAlbedo(alb.c, repeat),
+    normal: heightToNormal(hgt.c, 1.45, repeat),
     roughness: finishData(rough.c, repeat),
   };
 }

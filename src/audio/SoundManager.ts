@@ -14,6 +14,8 @@ export interface EngineAudioInput {
   /** Sideways speed of the tyres' contact patch, for the squeal. */
   lateralSpeed: number;
   grounded: boolean;
+  /** Pitch multiplier (e.g. 0.72 for heavy bulldozer diesel). */
+  pitchScale?: number;
 }
 
 /** Band centres of the rendered engine beds; mirrors BAND_CENTRES in the renderer. */
@@ -80,6 +82,17 @@ export class SoundManager {
   private airSubOsc: OscillatorNode | null = null;
   private airFilter: BiquadFilterNode | null = null;
   private airGain: GainNode | null = null;
+  private heliRealSource: AudioBufferSourceNode | null = null;
+  private heliRealFilter: BiquadFilterNode | null = null;
+  private heliRealGain: GainNode | null = null;
+  private heliRealLoading = false;
+  private heliRealLoaded = false;
+
+  private jetRealSource: AudioBufferSourceNode | null = null;
+  private jetRealFilter: BiquadFilterNode | null = null;
+  private jetRealGain: GainNode | null = null;
+  private jetRealLoading = false;
+  private jetRealLoaded = false;
 
   private lastHornAt = -1;
   private lastCrashAt = -1;
@@ -172,7 +185,7 @@ export class SoundManager {
     if (!ctx) return;
     void this.assets.load(ctx);
 
-    const { profile, dt, speedMps, throttle, boosting, lateralSpeed, grounded } = input;
+    const { profile, dt, speedMps, throttle, boosting, lateralSpeed, grounded, pitchScale = 1 } = input;
     this.model.update(dt, profile, speedMps, throttle, boosting);
     const { rpm, rpmNorm } = this.model;
 
@@ -181,10 +194,10 @@ export class SoundManager {
     const now = ctx.currentTime;
 
     if (this.buildEngineLayers(ctx, profile)) {
-      this.applyEngineLayers(now, rpm, rpmNorm, boosting);
+      this.applyEngineLayers(now, rpm * pitchScale, rpmNorm, boosting);
       this.silenceSynthEngine(now);
     } else {
-      this.updateSynthEngine(ctx, profile, now, rpm, rpmNorm, throttle, boosting, speedMps);
+      this.updateSynthEngine(ctx, profile, now, rpm * pitchScale, rpmNorm, throttle, boosting, speedMps);
     }
 
     if (this.engineBus && this.engineTone) {
@@ -773,6 +786,66 @@ export class SoundManager {
   }
 
   /** Diagnostics for the debug hook and for verifying a build in a browser. */
+  private ensureRealHelicopterAudio(ctx: AudioContext): void {
+    if (this.heliRealLoaded || this.heliRealLoading) return;
+    this.heliRealLoading = true;
+    fetch('/audio/real-helicopter.mp3')
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('heli audio missing'))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        if (!this.ctx || this.ctx !== ctx) return;
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.loop = true;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 320;
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxBus as GainNode);
+        src.start();
+        this.heliRealSource = src;
+        this.heliRealFilter = filter;
+        this.heliRealGain = gain;
+        this.heliRealLoaded = true;
+      })
+      .catch(() => {
+        this.heliRealLoading = false;
+      });
+  }
+
+  private ensureRealJetAudio(ctx: AudioContext): void {
+    if (this.jetRealLoaded || this.jetRealLoading) return;
+    this.jetRealLoading = true;
+    fetch('/audio/real-jet.mp3')
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('jet audio missing'))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        if (!this.ctx || this.ctx !== ctx) return;
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.loop = true;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 450;
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxBus as GainNode);
+        src.start();
+        this.jetRealSource = src;
+        this.jetRealFilter = filter;
+        this.jetRealGain = gain;
+        this.jetRealLoaded = true;
+      })
+      .catch(() => {
+        this.jetRealLoading = false;
+      });
+  }
+
   public updateAircraftSound(
     kind: 'plane' | 'helicopter' | null,
     speedMps: number,
@@ -784,10 +857,52 @@ export class SoundManager {
       if (this.airGain && this.ctx) {
         this.airGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       }
+      if (this.heliRealGain && this.ctx) {
+        this.heliRealGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      if (this.jetRealGain && this.ctx) {
+        this.jetRealGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
       return;
     }
     const ctx = this.ensureContext();
     if (!ctx) return;
+
+    if (kind === 'helicopter') {
+      if (this.jetRealGain) this.jetRealGain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+      this.ensureRealHelicopterAudio(ctx);
+      if (this.heliRealLoaded && this.heliRealGain && this.heliRealSource) {
+        const t = ctx.currentTime;
+        const speedNorm = Math.min(1, Math.abs(speedMps) / 65);
+        const rate = 0.42 + rotorSpeed * 0.62 + speedNorm * 0.18 + throttle * 0.08 + (boosting ? 0.12 : 0);
+        const cutoff = 260 + rotorSpeed * 1650 + speedNorm * 1200 + throttle * 550 + (boosting ? 900 : 0);
+        const targetGain = rotorSpeed < 0.02 ? 0 : 0.04 + rotorSpeed * 0.48 + speedNorm * 0.14 + throttle * 0.12;
+        this.heliRealSource.playbackRate.setTargetAtTime(rate, t, 0.07);
+        this.heliRealFilter?.frequency.setTargetAtTime(cutoff, t, 0.08);
+        this.heliRealGain.gain.setTargetAtTime(targetGain, t, 0.07);
+        if (this.airGain) {
+          this.airGain.gain.setTargetAtTime(0, t, 0.04);
+        }
+        return;
+      }
+    } else if (kind === 'plane') {
+      if (this.heliRealGain) this.heliRealGain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+      this.ensureRealJetAudio(ctx);
+      if (this.jetRealLoaded && this.jetRealGain && this.jetRealSource) {
+        const t = ctx.currentTime;
+        const speedNorm = Math.min(1, Math.abs(speedMps) / 110);
+        const rate = 0.55 + rotorSpeed * 0.52 + speedNorm * 0.35 + throttle * 0.1 + (boosting ? 0.18 : 0);
+        const cutoff = 380 + rotorSpeed * 1800 + speedNorm * 2200 + throttle * 750 + (boosting ? 1400 : 0);
+        const targetGain = rotorSpeed < 0.02 ? 0 : 0.05 + rotorSpeed * 0.38 + speedNorm * 0.22 + throttle * 0.14;
+        this.jetRealSource.playbackRate.setTargetAtTime(rate, t, 0.07);
+        this.jetRealFilter?.frequency.setTargetAtTime(cutoff, t, 0.08);
+        this.jetRealGain.gain.setTargetAtTime(targetGain, t, 0.07);
+        if (this.airGain) {
+          this.airGain.gain.setTargetAtTime(0, t, 0.04);
+        }
+        return;
+      }
+    }
 
     if (!this.airGain) {
       this.airGain = ctx.createGain();
@@ -866,6 +981,8 @@ export class SoundManager {
       this.rainSource?.stop();
       this.airOsc?.stop();
       this.airSubOsc?.stop();
+      this.heliRealSource?.stop();
+      this.jetRealSource?.stop();
       void this.ctx?.close();
     } catch {
       // Ignore cleanup errors.

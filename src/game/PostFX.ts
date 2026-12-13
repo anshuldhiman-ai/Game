@@ -45,6 +45,8 @@ interface Preset {
   msaa: number;
   bloom: { strength: number; radius: number; threshold: number };
   ao: { radius: number; blend: number } | null;
+  /** Subtle contrast-adaptive sharpening strength (0 disables). */
+  sharpness: number;
 }
 
 const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
@@ -53,31 +55,35 @@ const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
     msaa: 0,
     bloom: { strength: 0, radius: 0, threshold: 2.0 },
     ao: null,
+    sharpness: 0,
   },
   balanced: {
     renderScale: 1.0,
     msaa: 0,
     bloom: { strength: 0, radius: 0, threshold: 2.0 },
     ao: null,
+    sharpness: 0,
   },
   high: {
     renderScale: 0.96,
     msaa: 2,
-    bloom: { strength: 0.62, radius: 0.6, threshold: 0.90 },
+    bloom: { strength: 0.44, radius: 0.54, threshold: 0.94 },
     ao: null,
+    sharpness: 0.18,
   },
   quality: {
     renderScale: 1.0,
-    msaa: 2,
-    bloom: { strength: 0.65, radius: 0.62, threshold: 0.88 },
-    ao: null,
+    msaa: 4,
+    bloom: { strength: 0.50, radius: 0.60, threshold: 0.90 },
+    ao: { radius: 0.45, blend: 0.52 },
+    sharpness: 0.26,
   },
 };
 
 /**
- * Radial smear plus vignette. Both live in one fullscreen pass; the smear is
- * behind a uniform branch so a stationary frame skips all five extra taps
- * (the branch is uniform, so every warp takes the same path).
+ * Filmic finishing pass: contrast-adaptive sharpening, speed smear with subtle
+ * edge chromatic aberration, gentle vibrance/split-toning, and lens vignette.
+ * Stationary frames skip the speed taps via a uniform branch.
  */
 const SpeedFXShader = {
   name: 'SpeedFXShader',
@@ -85,6 +91,9 @@ const SpeedFXShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uIntensity: { value: 0 },
     uVignette: { value: 0.2 },
+    uSharpness: { value: 0.18 },
+    uGlow: { value: 0.25 },
+    uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -97,6 +106,9 @@ const SpeedFXShader = {
     uniform sampler2D tDiffuse;
     uniform float uIntensity;
     uniform float uVignette;
+    uniform float uSharpness;
+    uniform float uGlow;
+    uniform vec2 uTexelSize;
     varying vec2 vUv;
 
     void main() {
@@ -105,20 +117,43 @@ const SpeedFXShader = {
 
       vec3 col = texture2D( tDiffuse, vUv ).rgb;
 
+      if ( uSharpness > 0.001 ) {
+        vec3 n = texture2D( tDiffuse, vUv + vec2( 0.0, uTexelSize.y ) ).rgb;
+        vec3 s = texture2D( tDiffuse, vUv - vec2( 0.0, uTexelSize.y ) ).rgb;
+        vec3 e = texture2D( tDiffuse, vUv + vec2( uTexelSize.x, 0.0 ) ).rgb;
+        vec3 w = texture2D( tDiffuse, vUv - vec2( uTexelSize.x, 0.0 ) ).rgb;
+        vec3 blur = ( n + s + e + w ) * 0.25;
+        col = max( vec3( 0.0 ), col + ( col - blur ) * uSharpness );
+      }
+
       if ( uIntensity > 0.002 ) {
         vec3 sum = col;
         float total = 1.0;
         for ( int i = 1; i <= 5; i ++ ) {
           float t = float( i ) / 5.0;
           float w = 1.0 - t * 0.55;
-          vec2 offset = dir * dist2 * uIntensity * 0.34 * t;
+          vec2 offset = dir * dist2 * uIntensity * 0.32 * t;
           sum += texture2D( tDiffuse, vUv - offset ).rgb * w;
           total += w;
         }
         col = sum / total;
+
+        // Subtle peripheral chromatic aberration at high speed
+        vec2 ca = dir * dist2 * uIntensity * 0.0055;
+        col.r = mix( col.r, texture2D( tDiffuse, vUv + ca ).r, 0.5 );
+        col.b = mix( col.b, texture2D( tDiffuse, vUv - ca ).b, 0.5 );
       }
 
-      col *= 1.0 - uVignette * dist2 * 1.15;
+      // Filmic vibrance + subtle day/night split-toning in linear HDR
+      float luma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+      float sat = mix( 1.08, 1.04, uGlow );
+      col = max( vec3( 0.0 ), mix( vec3( luma ), col, sat ) );
+
+      // Gentle shadow coolness at night, warm highlight lift in daylight
+      float shadowMask = 1.0 - smoothstep( 0.0, 0.35, luma );
+      col *= mix( vec3( 1.0, 0.995, 0.985 ), vec3( 0.96, 0.99, 1.04 ), shadowMask * ( 0.35 + uGlow * 0.65 ) );
+
+      col *= 1.0 - uVignette * dist2 * 1.05;
       gl_FragColor = vec4( col, 1.0 );
     }
   `,
@@ -224,8 +259,14 @@ export class PostFX {
       }
     }
 
-    this.composer.setPixelRatio(this.basePixelRatio * preset.renderScale);
+    const scale = this.basePixelRatio * preset.renderScale;
+    this.composer.setPixelRatio(scale);
     this.composer.setSize(this.cssWidth, this.cssHeight);
+    (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
+      1 / Math.max(1, this.cssWidth * scale),
+      1 / Math.max(1, this.cssHeight * scale),
+    );
+    this.speedPass.uniforms.uSharpness.value = preset.sharpness;
 
     const ao = preset.ao;
     this.gtaoPass.enabled = ao !== null;
@@ -260,9 +301,14 @@ export class PostFX {
     // 1.0 in linear HDR, so a low threshold made the whole upper half of the
     // frame haze over. At night the threshold drops back so lamps and lamps'
     // reflections glow, which is where the effect earns its cost.
-    this.bloomPass.strength = preset.bloom.strength * THREE.MathUtils.lerp(0.4, 1.45, g);
+    this.bloomPass.strength = preset.bloom.strength * THREE.MathUtils.lerp(0.45, 1.38, g);
     this.bloomPass.radius = preset.bloom.radius;
-    this.bloomPass.threshold = THREE.MathUtils.lerp(preset.bloom.threshold + 1.8, preset.bloom.threshold, g);
+    this.bloomPass.threshold = THREE.MathUtils.lerp(
+      preset.bloom.threshold + 1.65,
+      preset.bloom.threshold,
+      Math.pow(g, 0.85),
+    );
+    this.speedPass.uniforms.uGlow.value = g;
   }
 
   /** `speed01` is 0 when parked and 1 at top speed. */
@@ -295,6 +341,10 @@ export class PostFX {
     const scale = this.basePixelRatio * this.preset.renderScale;
     this.composer.setPixelRatio(scale);
     this.composer.setSize(this.cssWidth, this.cssHeight);
+    (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
+      1 / Math.max(1, this.cssWidth * scale),
+      1 / Math.max(1, this.cssHeight * scale),
+    );
     this.gtaoPass.setSize(
       this.aoWidth(Math.round(this.cssWidth * scale)),
       this.aoHeight(Math.round(this.cssHeight * scale)),

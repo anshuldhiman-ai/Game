@@ -72,6 +72,7 @@ function loadNormalizedGlb(
   url: string,
   targetLength: number,
   rotateY = Math.PI,
+  forceRotateY = false,
 ): Promise<THREE.Group | null> {
   const existing = glbCache.get(url);
   if (existing) return existing;
@@ -88,7 +89,9 @@ function loadNormalizedGlb(
       const raw = new THREE.Box3().setFromObject(root);
       const rawSize = new THREE.Vector3();
       raw.getSize(rawSize);
-      if (rawSize.x > rawSize.z) {
+      if (forceRotateY) {
+        root.rotation.y = rotateY;
+      } else if (rawSize.x > rawSize.z) {
         root.rotation.y = -Math.PI / 2;
       } else if (rotateY !== 0) {
         root.rotation.y = rotateY;
@@ -1630,6 +1633,9 @@ function buildGlbVehicle(
 
 function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   const root = new THREE.Group();
+  const placeholder = new THREE.Group();
+  root.add(placeholder);
+
   const paint = makePaint(color);
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.45, roughness: 0.35 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.4 });
@@ -1647,20 +1653,20 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   fuselage.rotation.x = Math.PI / 2;
   fuselage.position.set(0, 0.82, 0.1);
   fuselage.castShadow = true;
-  root.add(fuselage);
+  placeholder.add(fuselage);
 
   // Nose cone
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.2, 18), accentMat);
   nose.rotation.x = Math.PI / 2;
   nose.position.set(0, 0.82, 4.6);
   nose.castShadow = true;
-  root.add(nose);
+  placeholder.add(nose);
 
   // Cockpit glass canopy
   const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.52, 16, 12), canopyMat);
   canopy.scale.set(0.95, 0.85, 2.5);
   canopy.position.set(0, 1.32, 1.65);
-  root.add(canopy);
+  placeholder.add(canopy);
 
   // Swept delta main wings
   for (const side of [-1, 1] as const) {
@@ -1668,20 +1674,20 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
     wing.position.set(side * 2.35, 0.72, -0.35);
     wing.rotation.y = side * -0.38;
     wing.castShadow = true;
-    root.add(wing);
+    placeholder.add(wing);
 
-    // Wingtip accent + nav light (green port/left +X? wait: +X is left, -X is right)
+    // Wingtip accent + nav light
     const navMat = new THREE.MeshBasicMaterial({ color: side > 0 ? 0xef4444 : 0x22c55e });
     const nav = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), navMat);
     nav.position.set(side * 4.15, 0.75, -1.05);
-    root.add(nav);
+    placeholder.add(nav);
 
     // Horizontal tail stabilizer
     const hStab = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 0.9), accentMat);
     hStab.position.set(side * 0.95, 0.9, -3.15);
     hStab.rotation.y = side * -0.32;
     hStab.castShadow = true;
-    root.add(hStab);
+    placeholder.add(hStab);
   }
 
   // Vertical tail fin
@@ -1689,15 +1695,15 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   vTail.position.set(0, 1.72, -2.95);
   vTail.rotation.x = -0.28;
   vTail.castShadow = true;
-  root.add(vTail);
+  placeholder.add(vTail);
 
-  // Twin jet exhaust nozzles + afterburner cones
+  // Twin jet exhaust nozzles + afterburner cones (kept on root so they animate with GLB too)
   const burnerMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.7 });
   for (const sx of [-0.34, 0.34]) {
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.65, 14), darkMat);
     nozzle.rotation.x = Math.PI / 2;
     nozzle.position.set(sx, 0.78, -3.45);
-    root.add(nozzle);
+    placeholder.add(nozzle);
 
     const burner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.1, 12), burnerMat);
     burner.rotation.x = -Math.PI / 2;
@@ -1710,7 +1716,7 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   for (const w of spec.wheels) {
     const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.65, 8), darkMat);
     strut.position.set(w.mount[0], 0.35, w.mount[2]);
-    root.add(strut);
+    placeholder.add(strut);
   }
 
   // Landing headlight on nose gear
@@ -1721,7 +1727,7 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   });
   const headlight = makeLamp(0.24, 0.14, 0.08, lensMat, darkMat);
   headlight.position.set(0, 0.62, 3.6);
-  root.add(headlight);
+  placeholder.add(headlight);
 
   const brakeLightMat = new THREE.MeshStandardMaterial({
     color: 0xef4444,
@@ -1735,6 +1741,17 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
   seatAnchor.position.set(0, 0.88, 1.45);
   root.add(seatAnchor);
 
+  // Stream in high-quality jet GLB (nose at -X -> +Math.PI/2 rotates nose to +Z)
+  void loadNormalizedGlb('/models/jet.glb', 8.8, Math.PI / 2, true).then((loaded) => {
+    if (!loaded) return;
+    const model = loaded.clone(true);
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    seatAnchor.position.set(0, THREE.MathUtils.lerp(box.min.y, box.max.y, 0.42), box.max.z * 0.45);
+    root.remove(placeholder);
+    root.add(model);
+  });
+
   return {
     root,
     wheels,
@@ -1747,6 +1764,9 @@ function buildPlane(spec: VehicleSpec, color = 0xf8fafc): VehicleVisual {
 
 function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
   const root = new THREE.Group();
+  const placeholder = new THREE.Group();
+  root.add(placeholder);
+
   const paint = makePaint(color);
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.32 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.38 });
@@ -1763,39 +1783,39 @@ function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
   const cabin = roundedBox(1.85, 1.35, 3.1, paint, 0.28);
   cabin.position.set(0, 1.05, 0.35);
   cabin.castShadow = true;
-  root.add(cabin);
+  placeholder.add(cabin);
 
   // Panoramic front glass canopy
   const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.92, 16, 12), canopyMat);
   canopy.scale.set(0.96, 0.78, 1.25);
   canopy.position.set(0, 1.02, 1.45);
-  root.add(canopy);
+  placeholder.add(canopy);
 
   // Top turbine cowling
   const turbine = roundedBox(1.1, 0.55, 2.2, accentMat, 0.18);
   turbine.position.set(0, 1.88, 0.1);
   turbine.castShadow = true;
-  root.add(turbine);
+  placeholder.add(turbine);
 
   // Tail boom
   const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 3.6, 12), paint);
   tailBoom.rotation.x = Math.PI / 2;
   tailBoom.position.set(0, 1.25, -2.85);
   tailBoom.castShadow = true;
-  root.add(tailBoom);
+  placeholder.add(tailBoom);
 
   // Tail fin
   const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.05, 0.65), accentMat);
   tailFin.position.set(0, 1.72, -4.45);
   tailFin.rotation.x = -0.3;
-  root.add(tailFin);
+  placeholder.add(tailFin);
 
   // Horizontal stabilizer on tail
   const hTail = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.07, 0.42), accentMat);
   hTail.position.set(0, 1.25, -3.95);
-  root.add(hTail);
+  placeholder.add(hTail);
 
-  // Tail rotor (spins around X)
+  // Tail rotor (spins around X, kept on root so it animates with GLB too)
   const tailRotor = new THREE.Group();
   tailRotor.name = 'heli-tail-rotor';
   tailRotor.position.set(0.14, 1.72, -4.45);
@@ -1804,10 +1824,10 @@ function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
   tailRotor.add(trBlade, trBlade2);
   root.add(tailRotor);
 
-  // Main 4-blade rotor assembly (spins around Y)
+  // Main 4-blade rotor assembly (spins around Y, kept on root so it animates with GLB too)
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.48, 10), darkMat);
   mast.position.set(0, 2.32, 0.2);
-  root.add(mast);
+  placeholder.add(mast);
 
   const mainRotor = new THREE.Group();
   mainRotor.name = 'heli-main-rotor';
@@ -1828,13 +1848,13 @@ function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
     const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.5, 10), darkMat);
     skid.rotation.x = Math.PI / 2;
     skid.position.set(side * 0.96, 0.06, 0.2);
-    root.add(skid);
+    placeholder.add(skid);
 
     for (const sz of [-0.75, 1.1]) {
       const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.62, 8), darkMat);
       strut.position.set(side * 0.86, 0.34, sz);
       strut.rotation.z = side * 0.24;
-      root.add(strut);
+      placeholder.add(strut);
     }
   }
 
@@ -1846,7 +1866,7 @@ function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
   });
   const headlight = makeLamp(0.32, 0.18, 0.08, heliLensMat, darkMat);
   headlight.position.set(0, 0.62, 2.15);
-  root.add(headlight);
+  placeholder.add(headlight);
 
   const brakeLightMat = new THREE.MeshStandardMaterial({
     color: 0xef4444,
@@ -1863,6 +1883,42 @@ function buildHelicopter(spec: VehicleSpec, color = 0x1e293b): VehicleVisual {
 
   const seatAnchor = new THREE.Object3D();
   seatAnchor.position.set(-0.34, 0.72, 0.88);
+
+  // Stream in high-quality Bell 206 GLB (nose at -X -> +Math.PI/2 rotates nose to +Z)
+  void loadNormalizedGlb('/models/bell206.glb', 7.6, Math.PI / 2, true).then((loaded) => {
+    if (!loaded) return;
+    const model = loaded.clone(true);
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+
+    // If the GLB includes named rotor meshes, tag them; otherwise keep our spinning rotor overlay aligned
+    let hasMainRotor = false;
+    let hasTailRotor = false;
+    model.traverse((obj) => {
+      if (/main.*rotor|rotor.*main/i.test(obj.name)) {
+        obj.name = 'heli-main-rotor';
+        hasMainRotor = true;
+      } else if (/tail.*rotor|rotor.*tail/i.test(obj.name)) {
+        obj.name = 'heli-tail-rotor';
+        hasTailRotor = true;
+      }
+    });
+
+    if (hasMainRotor) {
+      root.remove(mainRotor);
+    } else {
+      mainRotor.position.set(0, box.max.y + 0.04, 0.15);
+    }
+    if (hasTailRotor) {
+      root.remove(tailRotor);
+    } else {
+      tailRotor.position.set(0.14, box.max.y * 0.72, box.min.z + 0.35);
+    }
+
+    seatAnchor.position.set(-0.28, box.min.y + 0.78, 0.85);
+    root.remove(placeholder);
+    root.add(model);
+  });
   root.add(seatAnchor);
 
   return {
