@@ -404,6 +404,43 @@ export class MultiplayerClient {
     return { id: bestId, name: this.remotes.get(bestId)!.target.name, hitPos };
   }
 
+  /** Strict crosshair ray-to-body intersection with zero auto-aim snapping. */
+  public findRemotePlayerAlongRay(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 140,
+  ): { id: string; name: string; hitPos: THREE.Vector3; headshot: boolean } | null {
+    let bestId: string | null = null;
+    let bestDist = maxDist;
+    let bestHead = false;
+    const hitPos = new THREE.Vector3();
+    const toTarget = new THREE.Vector3();
+    const closest = new THREE.Vector3();
+
+    for (const [id, remote] of this.remotes.entries()) {
+      if (remote.target.mode !== 'foot') continue;
+      const rx = remote.character.group.position.x;
+      const ry = remote.character.group.position.y;
+      const rz = remote.character.group.position.z;
+      toTarget.set(rx - origin.x, ry + 1.0 - origin.y, rz - origin.z);
+      const proj = toTarget.dot(dir);
+      if (proj <= 0 || proj > bestDist) continue;
+
+      closest.copy(origin).addScaledVector(dir, proj);
+      const horizDist = Math.hypot(closest.x - rx, closest.z - rz);
+      const dy = closest.y - ry;
+      if (horizDist < 0.42 && dy >= 0 && dy <= 1.95) {
+        bestDist = proj;
+        bestId = id;
+        bestHead = dy >= 1.45;
+        hitPos.copy(closest);
+      }
+    }
+
+    if (!bestId) return null;
+    return { id: bestId, name: this.remotes.get(bestId)!.target.name, hitPos, headshot: bestHead };
+  }
+
   public findNearestRemoteBus(pos: THREE.Vector3): { id: string; name: string; dist: number } | null {
     let best: { id: string; name: string; dist: number } | null = null;
     for (const [id, remote] of this.remotes.entries()) {

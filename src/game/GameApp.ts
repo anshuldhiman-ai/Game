@@ -169,7 +169,6 @@ export class GameApp {
 
   private giantTimer = 0;
   private currentGiantScale = 1;
-  private giantOrbs: Array<{ mesh: THREE.Mesh; basePos: THREE.Vector3; cooldown: number }> = [];
 
   // Flip recovery
   private flipTimer = 0;
@@ -609,27 +608,6 @@ export class GameApp {
     this.spawnVehicles();
     this.spawnAITraffic();
 
-    // Spawn Giant Titan Power-Up Orbs
-    const orbGeo = new THREE.OctahedronGeometry(0.65, 1);
-    const orbMat = new THREE.MeshStandardMaterial({
-      color: 0xff9933,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.8,
-      metalness: 0.4,
-      roughness: 0.2,
-    });
-    for (const [ox, oz] of [
-      [0, -14],
-      [-22, 14],
-      [6, 52],
-      [26, 14],
-    ]) {
-      const mesh = new THREE.Mesh(orbGeo, orbMat);
-      mesh.position.set(ox, 1.35, oz);
-      this.scene.add(mesh);
-      this.giantOrbs.push({ mesh, basePos: new THREE.Vector3(ox, 1.35, oz), cooldown: 0 });
-    }
-
     onProgress?.(88, 'Connecting to multiplayer room...');
     await yieldFrame();
     const res = await this.mp.connect(roomCode, this.playerName);
@@ -807,9 +785,6 @@ export class GameApp {
           }
         }
       }
-    }
-    if (sampled.giantTogglePressed) {
-      this.giantTimer = this.giantTimer > 0 ? 0 : 25;
     }
     if (sampled.postQualityPressed) {
       this.postfx.cycleQuality();
@@ -1506,14 +1481,34 @@ export class GameApp {
     this.sound.playGunshot();
     this.player.triggerFire();
 
-    const direction = new THREE.Vector3();
-    this.camera.getWorldDirection(direction);
-    const yaw = Math.atan2(direction.x, direction.z);
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    const yaw = Math.atan2(camDir.x, camDir.z);
     this.player.yaw = yaw;
+    this.player.setAimPitch(camDir.y);
 
     const muzzlePos = this.player.group.position
       .clone()
       .add(new THREE.Vector3(Math.sin(yaw) * 0.65, this.player.isCrouching ? 0.92 : 1.38, Math.cos(yaw) * 0.65));
+
+    const brSpec = this.br.phase === 'playing' ? this.br.getWeaponSpec() : null;
+    const shotRange = brSpec ? brSpec.range : 95;
+
+    // Pure manual crosshair aim: trace from camera crosshair to find exact world target, then fire from muzzle
+    const camHitDist = this.physics.castCameraRay(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      camDir.x,
+      camDir.y,
+      camDir.z,
+      shotRange,
+      this.player.collider ?? undefined,
+    );
+    const crosshairPoint = this.camera.position
+      .clone()
+      .addScaledVector(camDir, camHitDist ?? shotRange);
+    const direction = crosshairPoint.clone().sub(muzzlePos).normalize();
 
     // Check Ram Mandir protection
     const rm = this.world.ramMandirBounds;
@@ -1527,24 +1522,22 @@ export class GameApp {
       }
     }
 
-    const brSpec = this.br.phase === 'playing' ? this.br.getWeaponSpec() : null;
-    const shotRange = brSpec ? brSpec.range : 75;
-
     // Check vehicle hit along ray
     let hitPos: THREE.Vector3 | null = null;
-    let bestDist = shotRange;
+    let bestDist = camHitDist ?? shotRange;
 
-    // Check BR Bot hit along ray
+    // Check BR Bot hit along exact crosshair ray (zero auto-aim)
     if (this.br.phase === 'playing' && brSpec) {
       const botRes = this.br.tryHitBotAlongRay(
         muzzlePos,
         direction,
-        shotRange,
+        bestDist,
         brSpec.bodyDamage,
         brSpec.headDamage,
       );
       if (botRes.hit) {
         hitPos = botRes.hitPos;
+        bestDist = muzzlePos.distanceTo(botRes.hitPos);
         this.spawnSlapEffect(botRes.hitPos);
         if (botRes.killed) {
           this.gta.triggerBloodFlash(botRes.headshot ? '🎯 HEADSHOT ELIMINATION!' : '💀 ELIMINATED RIVAL!');
@@ -1558,7 +1551,7 @@ export class GameApp {
       const proj = toV.dot(direction);
       if (proj > 0 && proj < bestDist) {
         const pt = muzzlePos.clone().addScaledVector(direction, proj);
-        if (pt.distanceTo(v.group.position) < Math.max(v.definition.spec.half[0], v.definition.spec.half[2]) + 0.6) {
+        if (pt.distanceTo(v.group.position) < Math.max(v.definition.spec.half[0], v.definition.spec.half[2]) * 0.9) {
           bestDist = proj;
           hitPos = pt;
           this.sound.playCrash(0.42, 'metal');
@@ -1572,26 +1565,27 @@ export class GameApp {
       }
     }
 
-    // Check pedestrian hit along ray
+    // Tight ray check for pedestrians (no wide auto-aim cone)
     const pedProbe = new THREE.Vector3();
-    for (let step = 4; step <= 48; step += 4) {
+    for (let step = 2; step <= Math.min(48, bestDist); step += 2) {
       const samplePt = muzzlePos.clone().addScaledVector(direction, step);
-      if (this.crowd.slapNearest(samplePt, direction, pedProbe, 2.2)) {
+      if (this.crowd.slapNearest(samplePt, direction, pedProbe, 0.48)) {
         hitPos = pedProbe;
+        bestDist = step;
         this.spawnSlapEffect(pedProbe);
         break;
       }
     }
 
-    // Check remote player hit
-    const target = this.mp.findNearestRemotePlayer(muzzlePos, direction, 70);
+    // Strict crosshair ray check for remote players (zero aimbot)
+    const target = this.mp.findRemotePlayerAlongRay(muzzlePos, direction, bestDist);
     if (target) {
       hitPos = target.hitPos;
       this.mp.sendSlap(target.id, this.playerName, direction.x, direction.z);
       this.spawnSlapEffect(target.hitPos);
     }
 
-    const end = hitPos ?? muzzlePos.clone().addScaledVector(direction, 75);
+    const end = hitPos ?? crosshairPoint;
     const tracer = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([muzzlePos, end]),
       new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.95 }),
@@ -2146,44 +2140,10 @@ export class GameApp {
     }
   }
 
-  private updateGiantPower(dt: number, focusPos: THREE.Vector3): void {
-    const tNow = performance.now() * 0.002;
-    for (const orb of this.giantOrbs) {
-      if (orb.cooldown > 0) {
-        orb.cooldown = Math.max(0, orb.cooldown - dt);
-        orb.mesh.visible = orb.cooldown === 0;
-        continue;
-      }
-      orb.mesh.rotation.y += dt * 2.2;
-      orb.mesh.position.y = orb.basePos.y + Math.sin(tNow + orb.basePos.x) * 0.28;
-      if (focusPos.distanceTo(orb.mesh.position) < 2.5 * Math.max(1, this.currentGiantScale * 0.25)) {
-        orb.cooldown = 15;
-        orb.mesh.visible = false;
-        this.giantTimer = 25;
-      }
-    }
-
-    if (this.giantTimer > 0) {
-      this.giantTimer = Math.max(0, this.giantTimer - dt);
-    }
-    const isGiant = this.giantTimer > 0;
-    this.gta.setGiantActive(isGiant, this.giantTimer);
-
-    const targetFootScale = isGiant ? 24.0 : 1.0;
-    const targetVehScale = isGiant ? 6.5 : 1.0;
-    this.currentGiantScale = THREE.MathUtils.lerp(
-      this.currentGiantScale,
-      this.mode === 'driving' ? targetVehScale : targetFootScale,
-      1 - Math.exp(-5 * dt),
-    );
-
-    if (this.mode === 'foot' && this.player.transitionMode === 'none') {
-      this.player.group.scale.setScalar(this.currentGiantScale);
-    }
-    for (let i = 0; i < this.vehicles.length; i++) {
-      const isActive = this.mode === 'driving' && i === this.activeIndex;
-      this.vehicles[i].setGiantScale(isActive ? this.currentGiantScale : 1);
-    }
+  private updateGiantPower(_dt: number, _focusPos: THREE.Vector3): void {
+    this.giantTimer = 0;
+    this.currentGiantScale = 1;
+    this.gta.setGiantActive(false, 0);
   }
 
   private updateCrosshair(dt: number): void {

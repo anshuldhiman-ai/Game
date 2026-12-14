@@ -72,6 +72,7 @@ export class MaleCharacter {
   private slapTimer = 0;
   private throwTimer = 0;
   private fireRecoilTimer = 0;
+  private aimPitch = 0;
   public battleMode = false;
   public isCookingGrenade = false;
   private muzzleFlash!: THREE.Mesh;
@@ -430,7 +431,11 @@ export class MaleCharacter {
   }
 
   public triggerFire(): void {
-    this.fireRecoilTimer = 0.12;
+    this.fireRecoilTimer = 0.14;
+  }
+
+  public setAimPitch(pitch: number): void {
+    this.aimPitch = THREE.MathUtils.clamp(pitch, -0.65, 0.65);
   }
 
   public setBattleMode(enabled: boolean): void {
@@ -697,13 +702,18 @@ export class MaleCharacter {
       this.leftShoulder.rotation.x = -0.65;
       this.torsoGroup.rotation.y += 0.28;
     } else if (this.battleMode && !this.isSeated) {
-      const kick = this.fireRecoilTimer > 0 ? Math.sin((this.fireRecoilTimer / 0.12) * Math.PI) * 0.22 : 0;
-      this.rightShoulder.rotation.x = -1.38 - kick;
+      const recoilT = this.fireRecoilTimer > 0 ? this.fireRecoilTimer / 0.14 : 0;
+      const kick = Math.sin(recoilT * Math.PI) * 0.28;
+      this.torsoGroup.rotation.x -= kick * 0.25;
+      this.torsoGroup.rotation.y -= 0.12;
+      this.headGroup.rotation.x = -this.aimPitch * 0.55 - kick * 0.18;
+      this.rightShoulder.rotation.x = -1.38 - this.aimPitch - kick;
       this.rightShoulder.rotation.z = -0.14;
-      this.rightElbow.rotation.x = -0.35 - kick * 0.6;
-      this.leftShoulder.rotation.x = -1.18 - kick * 0.5;
+      this.rightElbow.rotation.x = -0.35 - kick * 0.75;
+      this.leftShoulder.rotation.x = -1.18 - this.aimPitch * 0.85 - kick * 0.55;
       this.leftShoulder.rotation.z = 0.44;
       this.leftElbow.rotation.x = -0.95;
+      this.battleWeapon.position.z = 0.12 - kick * 0.18;
     } else if (this.slapTimer > 0) {
       const p = 1 - this.slapTimer / 0.34;
       const swing = Math.sin(p * Math.PI);

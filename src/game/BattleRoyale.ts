@@ -253,7 +253,7 @@ export class BattleRoyaleManager {
       const closest = origin.clone().addScaledVector(dir, proj);
       const horizDist = Math.hypot(closest.x - bot.pos.x, closest.z - bot.pos.z);
       const dy = closest.y - bot.pos.y;
-      if (horizDist < 0.58 && dy >= 0 && dy <= 1.95) {
+      if (horizDist < 0.38 && dy >= 0 && dy <= 1.95) {
         bestDist = proj;
         bestBot = bot;
         bestHead = dy >= 1.45;
