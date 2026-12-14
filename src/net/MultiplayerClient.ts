@@ -341,7 +341,13 @@ export class MultiplayerClient {
   }
 
   public getPeerIds(): string[] {
-    return Array.from(this.remotes.keys());
+    const ids = new Set<string>(this.remotes.keys());
+    if (this.channel) {
+      for (const id of Object.keys(this.channel.presenceState())) {
+        if (id !== this.localId) ids.add(id);
+      }
+    }
+    return Array.from(ids);
   }
 
   public getRemoteMapPositions(): Array<{ name: string; x: number; z: number; driving: boolean }> {

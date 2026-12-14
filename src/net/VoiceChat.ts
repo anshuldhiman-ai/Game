@@ -14,7 +14,24 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
+  iceCandidatePoolSize: 4,
 };
 
 /**
@@ -228,8 +245,11 @@ export class VoiceChat {
       this.micCtx = null;
       this.micGainNode = null;
     }
-    for (const peerId of Array.from(this.peers.keys())) {
-      this.removePeer(peerId);
+    for (const entry of this.peers.values()) {
+      const sender = entry.pc.getSenders().find((s) => s.track?.kind === 'audio');
+      if (sender) {
+        void sender.replaceTrack(null).catch(() => {});
+      }
     }
     this.onStateChange(false, 'Mic OFF (V)');
   }
@@ -303,7 +323,6 @@ export class VoiceChat {
       e.track.onended = () => {
         audio.pause();
         audio.srcObject = null;
-        this.removePeer(peerId);
       };
       void audio.play().catch(() => {
         this.autoplayBlocked = true;
@@ -313,9 +332,17 @@ export class VoiceChat {
 
     pc.onconnectionstatechange = () => {
       const entry = this.peers.get(peerId);
-      if (pc.connectionState === 'connected' && entry?.disconnectTimer !== undefined) {
-        window.clearTimeout(entry.disconnectTimer);
-        entry.disconnectTimer = undefined;
+      if (pc.connectionState === 'connected') {
+        if (entry?.disconnectTimer !== undefined) {
+          window.clearTimeout(entry.disconnectTimer);
+          entry.disconnectTimer = undefined;
+        }
+        if (audio.srcObject && audio.paused) {
+          void audio.play().catch(() => {
+            this.autoplayBlocked = true;
+            this.ensureAutoplayRetry();
+          });
+        }
       } else if (pc.connectionState === 'disconnected' && entry && entry.disconnectTimer === undefined) {
         entry.disconnectTimer = window.setTimeout(() => {
           if (pc.connectionState !== 'connected') {
@@ -390,7 +417,9 @@ export class VoiceChat {
 
     const { from, signal } = env;
     if (signal.type === 'ready') {
-      if (this.enabled && this.localId < from) {
+      const existing = this.peers.get(from);
+      const alreadyConnected = existing?.pc.connectionState === 'connected';
+      if (this.enabled && (!alreadyConnected || this.localId < from)) {
         await this.attachLocalStreamAndOffer(from);
       }
       return;
@@ -402,8 +431,8 @@ export class VoiceChat {
       }
       const pc = this.getOrCreatePeer(from);
       if (pc.signalingState !== 'stable') {
-        if (this.localId > from) return; // Impolite peer ignores glare offer
-        await pc.setLocalDescription({ type: 'rollback' });
+        if (this.localId > from && pc.connectionState === 'connected') return;
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
       }
       if (this.enabled && this.localStream) {
         const senders = pc.getSenders();
@@ -467,6 +496,9 @@ export class VoiceChat {
 
   public dispose(): void {
     this.disable();
+    for (const peerId of Array.from(this.peers.keys())) {
+      this.removePeer(peerId);
+    }
     if (this.retryAutoplayHandler) {
       window.removeEventListener('pointerdown', this.retryAutoplayHandler);
       window.removeEventListener('keydown', this.retryAutoplayHandler);
