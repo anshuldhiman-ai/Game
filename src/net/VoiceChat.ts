@@ -60,6 +60,7 @@ export class VoiceChat {
   private micGainValue = 1.0;
   private remoteVolume = 1.0;
   private peers = new Map<string, PeerEntry>();
+  private earlyIce = new Map<string, RTCIceCandidateInit[]>();
   private autoplayBlocked = false;
   private retryAutoplayHandler: (() => void) | null = null;
   private enabled = false;
@@ -378,6 +379,11 @@ export class VoiceChat {
           void audio.play().catch(() => {
             this.autoplayBlocked = true;
           });
+        } else if (!audio.srcObject) {
+          const recvTrack = pc.getReceivers().find((r) => r.track?.kind === 'audio')?.track;
+          if (recvTrack) {
+            playRemoteStream(new MediaStream([recvTrack]));
+          }
         }
       } else if (pc.connectionState === 'disconnected' && entry.disconnectTimer === undefined) {
         entry.disconnectTimer = window.setTimeout(() => {
@@ -485,6 +491,7 @@ export class VoiceChat {
         if (existingTransceiver) {
           existingTransceiver.direction = 'sendrecv';
           await existingTransceiver.sender.replaceTrack(track);
+          existingTransceiver.sender.setStreams?.(this.localStream);
         } else {
           pc.addTrack(track, this.localStream);
         }
@@ -545,12 +552,18 @@ export class VoiceChat {
             if (existingTransceiver) {
               existingTransceiver.direction = 'sendrecv';
               await existingTransceiver.sender.replaceTrack(track);
+              existingTransceiver.sender.setStreams?.(this.localStream);
             } else {
               pc.addTrack(track, this.localStream);
             }
           }
         }
 
+        const early = this.earlyIce.get(from);
+        if (early && early.length > 0) {
+          entry.pendingIce.push(...early);
+          this.earlyIce.delete(from);
+        }
         await this.flushPendingIce(from);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
