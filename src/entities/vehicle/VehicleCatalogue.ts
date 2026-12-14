@@ -1,8 +1,12 @@
 import type { VehicleDefinition } from '../Vehicle';
 import {
+  ATTACK_CHOPPER,
   AUTO_RICKSHAW,
+  B2_BOMBER,
   BOXY_SUV,
   BULLDOZER,
+  BUSINESS_JET,
+  CESSNA_PLANE,
   CITY_BUS,
   CITY_BUS_V2,
   HATCHBACK,
@@ -10,8 +14,10 @@ import {
   JET_PLANE,
   OFFROADER,
   PREMIUM_SUV,
+  RAFALE_JET,
   SEDAN,
   SUPERCAR,
+  VIP_CHOPPER,
 } from './VehicleSpecs';
 
 /**
@@ -107,10 +113,52 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     drivable: true,
   },
   {
+    id: 'rafale',
+    name: 'IAF Rafale',
+    prompt: 'IAF Rafale',
+    spec: RAFALE_JET,
+    drivable: true,
+  },
+  {
+    id: 'b2-bomber',
+    name: 'B-2 Stealth Bomber',
+    prompt: 'B-2 Stealth Bomber',
+    spec: B2_BOMBER,
+    drivable: true,
+  },
+  {
     id: 'helicopter',
     name: 'Chetak',
     prompt: 'Chetak Helicopter',
     spec: HELICOPTER,
+    drivable: true,
+  },
+  {
+    id: 'c172',
+    name: 'Cessna 172',
+    prompt: 'Cessna 172 Skyhawk',
+    spec: CESSNA_PLANE,
+    drivable: true,
+  },
+  {
+    id: 'citation',
+    name: 'Citation II',
+    prompt: 'Citation II Business Jet',
+    spec: BUSINESS_JET,
+    drivable: true,
+  },
+  {
+    id: 'chopper-rudra',
+    name: 'Rudra',
+    prompt: 'Rudra Attack Helicopter',
+    spec: ATTACK_CHOPPER,
+    drivable: true,
+  },
+  {
+    id: 'chopper-vip',
+    name: 'Bell 206 VIP',
+    prompt: 'Bell 206 VIP Helicopter',
+    spec: VIP_CHOPPER,
     drivable: true,
   },
 ];
@@ -127,7 +175,7 @@ export function findVehicle(id: string): VehicleDefinition {
  * Positions keep them on the road network, on the correct side of the
  * carriageway (India drives on the left) and clear of the static geometry.
  */
-export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: number; color?: number }> = [
+export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: number; yaw: number; color?: number }> = [
   // Ordered India Gate Parking bays (all safely inside z <= 116 < 120 world wall).
   { id: 'supercar', x: 22, z: 94, yaw: -Math.PI / 2 },
   { id: 'supercar', x: 22, z: 100, yaw: -Math.PI / 2, color: 0x0ea5e9 },
@@ -137,7 +185,13 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; z: number; yaw: numb
   { id: 'bulldozer', x: 39, z: 100, yaw: -Math.PI / 2, color: 0xf59e0b },
   { id: 'bus', x: 39, z: 107, yaw: -Math.PI / 2 },
   { id: 'bus-v2', x: 39, z: 114, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  // Helipad near India Gate Parking & Tejas Jet on 2km Airport Runway
+  // Helipads (H1 India Gate, H2 NW Rooftop, H3 Airport) & 5 Airport Parking Bays
   { id: 'helicopter', x: 58, z: 110, yaw: -Math.PI / 2, color: 0x1e293b },
-  { id: 'plane', x: 135, z: 45, yaw: 0, color: 0xf8fafc },
+  { id: 'chopper-rudra', x: -140, y: 36.4, z: -140, yaw: 0, color: 0x334155 },
+  { id: 'chopper-vip', x: 164, z: 140, yaw: -Math.PI / 2, color: 0xfef3c7 },
+  { id: 'plane', x: 162, z: 36, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'rafale', x: 162, z: 54, yaw: -Math.PI / 2, color: 0x64748b },
+  { id: 'b2-bomber', x: 162, z: 74, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'citation', x: 162, z: 94, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'c172', x: 162, z: 114, yaw: -Math.PI / 2, color: 0x38bdf8 },
 ];

@@ -25,6 +25,10 @@ export interface PlayerNetState {
   ry?: number;
   rz: number;
   ryaw: number;
+  rqx?: number;
+  rqy?: number;
+  rqz?: number;
+  rqw?: number;
   rsteer: number;
   vehicleId?: string;
   vehicleColor?: number;
@@ -61,6 +65,7 @@ export interface InputState {
   grenadeHeld?: boolean;
   firePressed?: boolean;
   fireHeld?: boolean;
+  adsHeld?: boolean;
   battleTogglePressed?: boolean;
   ytTogglePressed?: boolean;
 }

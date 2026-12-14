@@ -606,6 +606,59 @@ kbd {
   transition: width 0.06s linear;
 }
 
+.fuel-wrap {
+  margin-top: 7px;
+  text-align: left;
+}
+
+.fuel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  margin-bottom: 3px;
+}
+
+.fuel-val {
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+}
+
+.fuel-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.fuel-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #34d399);
+  transition: width 0.12s linear, background 0.2s ease;
+}
+
+.fuel-wrap.low .fuel-val {
+  color: #fbbf24;
+}
+
+.fuel-wrap.low .fuel-fill {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.fuel-wrap.critical .fuel-val {
+  color: #f87171;
+}
+
+.fuel-wrap.critical .fuel-fill {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+}
+
 .mode-label {
   margin-top: 6px;
   font-size: 10px;
@@ -1835,6 +1888,7 @@ input[type='range'] {
   position: fixed;
   inset: 0;
   z-index: 60;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1970,7 +2024,7 @@ input[type='range'] {
 /* ---------- HUD Toast ---------- */
 .hud-toast {
   position: fixed;
-  top: 72px;
+  top: 170px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 35;
@@ -1989,6 +2043,181 @@ input[type='range'] {
 
 .hud-toast[hidden] {
   display: none;
+}
+
+/* Battle Royale HUD, Sniper Scope & Match Result */
+.br-hud {
+  position: fixed;
+  top: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.br-hud[hidden] {
+  display: none;
+}
+
+.br-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.br-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(11, 16, 26, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+.br-pill strong {
+  color: #fbbf24;
+  margin-left: 3px;
+}
+
+.br-bars {
+  display: flex;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(11, 16, 26, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.br-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.br-bar-track {
+  width: 96px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.br-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
+.br-bar-fill.hp {
+  background: linear-gradient(90deg, #ef4444, #22c55e);
+}
+
+.br-bar-fill.armor {
+  background: linear-gradient(90deg, #3b82f6, #38bdf8);
+}
+
+.br-prompt {
+  bottom: 120px;
+  background: rgba(234, 88, 12, 0.92);
+  border-color: rgba(255, 237, 213, 0.7);
+}
+
+.sniper-scope {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  background: radial-gradient(circle at center, transparent 22%, rgba(0, 0, 0, 0.94) 24%);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.sniper-scope[hidden] {
+  display: none;
+}
+
+.scope-ring {
+  position: relative;
+  width: 44vmin;
+  height: 44vmin;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+}
+
+.scope-line-h {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.scope-line-v {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.scope-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.br-result-card {
+  max-width: 380px;
+  text-align: center;
+}
+
+.br-result-sub {
+  margin: 6px 0 14px;
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.br-result-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.br-result-stats > div {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.br-result-stats span {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.br-result-stats strong {
+  font-size: 20px;
+  color: #fbbf24;
 }
 
 @media (max-width: 680px) {

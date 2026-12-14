@@ -102,6 +102,7 @@ export class Vehicle {
   private physQuat = new THREE.Quaternion();
 
   private boostActive = false;
+  public fuel = 100;
   public damageHits = 0;
   public isBurning = false;
   private fireGroup: THREE.Group | null = null;
@@ -131,6 +132,7 @@ export class Vehicle {
     z: number,
     yaw = 0,
     color?: number,
+    spawnY?: number,
   ) {
     this.definition = definition;
     this.color = color ?? definition.color;
@@ -150,10 +152,11 @@ export class Vehicle {
       current.wheel.mount[0] > right.wheel.mount[0] ? current : right,
     );
     this.rearWheelIndices = [leftRear.index, rightRear.index];
-    const spawnY =
+    const resolvedSpawnY =
+      spawnY ??
       Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
 
-    this.physics = new RapierVehicle(physics, spec, x, spawnY, z, yaw);
+    this.physics = new RapierVehicle(physics, spec, x, resolvedSpawnY, z, yaw);
 
     this.group = new THREE.Group();
     this.group.name = `${definition.id}`;
@@ -187,13 +190,32 @@ export class Vehicle {
     this.syncTransform(1, true);
   }
 
+  public refuel(): void {
+    this.fuel = 100;
+  }
+
   /** Step the physics. Call once per fixed timestep. */
   public step(dt: number, controls: VehicleControls): void {
     this.prevPos.copy(this.physPos);
     this.prevQuat.copy(this.physQuat);
 
+    let effectiveControls = controls;
+    if (controls.hasDriver) {
+      const drainRate = 0.22 + controls.throttle * 0.55 + (this.boostActive ? 0.65 : 0);
+      this.fuel = Math.max(0, this.fuel - drainRate * dt);
+      if (this.fuel <= 0) {
+        this.fuel = 0;
+        this.boostActive = false;
+        effectiveControls = {
+          ...controls,
+          throttle: 0,
+          climb: 0,
+        };
+      }
+    }
+
     this.physics.engineBoost = this.boostActive ? 1.55 : 1;
-    this.physics.step(dt, controls);
+    this.physics.step(dt, effectiveControls);
 
     const t = this.physics.body.translation();
     const r = this.physics.body.rotation();
@@ -579,6 +601,7 @@ export class Vehicle {
 
   public repairAndReset(x: number, z: number, yaw: number): void {
     this.setDamageLevel(0);
+    this.refuel();
     const spec = this.definition.spec;
     const spawnY = Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
     this.teleport(x, spawnY, z, yaw);

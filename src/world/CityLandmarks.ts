@@ -1,8 +1,141 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { makeAsphaltMaps, surfaceMaterial } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
+
+/**
+ * Merges static meshes sharing the same material & shadow flags under `root`,
+ * skipping `InstancedMesh`, `Points`, and any object in `skipSet` (plus its descendants).
+ * Also disables `castShadow` on distant (>160m) or tiny decorative meshes for a fast shadow pass.
+ */
+function mergeStaticMeshesByMaterial(root: THREE.Object3D, skipSet?: Set<THREE.Object3D>): void {
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+  const worldPos = new THREE.Vector3();
+  const bbox = new THREE.Box3();
+  const size = new THREE.Vector3();
+
+  type Bucket = {
+    mat: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    items: Array<{ mesh: THREE.Mesh; geo: THREE.BufferGeometry }>;
+  };
+
+  const buckets = new Map<THREE.Material, Map<string, Bucket>>();
+
+  const isSkipped = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (skipSet?.has(cur)) return true;
+      if (cur === root) break;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  root.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points) return;
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (isSkipped(obj)) return;
+    if (Array.isArray(obj.material)) return;
+    if (!obj.geometry || !obj.geometry.getAttribute('position')) return;
+
+    // Shadow optimization: disable castShadow on distant (>160m) or tiny decorative trims
+    if (obj.castShadow) {
+      obj.getWorldPosition(worldPos);
+      if (Math.hypot(worldPos.x, worldPos.z) > 160) {
+        obj.castShadow = false;
+      } else {
+        obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) {
+          bbox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          bbox.getSize(size);
+          if (Math.max(size.x, size.y, size.z) < 0.85) {
+            obj.castShadow = false;
+          }
+        }
+      }
+    }
+
+    let geo: THREE.BufferGeometry;
+    try {
+      geo = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+      relMatrix.multiplyMatrices(invRoot, obj.matrixWorld);
+      geo.applyMatrix4(relMatrix);
+      geo.clearGroups();
+
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr) {
+        geo.dispose();
+        return;
+      }
+      if (!geo.getAttribute('normal')) {
+        geo.computeVertexNormals();
+      }
+      if (!geo.getAttribute('uv')) {
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+      }
+      for (const attrName of Object.keys(geo.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          geo.deleteAttribute(attrName);
+        }
+      }
+    } catch {
+      return;
+    }
+
+    const mat = obj.material;
+    let matBuckets = buckets.get(mat);
+    if (!matBuckets) {
+      matBuckets = new Map();
+      buckets.set(mat, matBuckets);
+    }
+    const key = `${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}`;
+    let bucket = matBuckets.get(key);
+    if (!bucket) {
+      bucket = {
+        mat,
+        castShadow: obj.castShadow,
+        receiveShadow: obj.receiveShadow,
+        items: [],
+      };
+      matBuckets.set(key, bucket);
+    }
+    bucket.items.push({ mesh: obj, geo });
+  });
+
+  for (const matBuckets of buckets.values()) {
+    for (const bucket of matBuckets.values()) {
+      if (bucket.items.length < 2) {
+        for (const item of bucket.items) item.geo.dispose();
+        continue;
+      }
+      try {
+        const merged = mergeGeometries(
+          bucket.items.map((i) => i.geo),
+          false,
+        );
+        if (merged) {
+          const mergedMesh = new THREE.Mesh(merged, bucket.mat);
+          mergedMesh.castShadow = bucket.castShadow;
+          mergedMesh.receiveShadow = bucket.receiveShadow;
+          root.add(mergedMesh);
+          for (const item of bucket.items) {
+            item.mesh.parent?.remove(item.mesh);
+          }
+        }
+      } catch {
+        // Keep original meshes if merging fails
+      } finally {
+        for (const item of bucket.items) item.geo.dispose();
+      }
+    }
+  }
+}
 
 /**
  * Creates a crisp CanvasTexture for signs, marquees, posters, and price pylons.
@@ -50,7 +183,6 @@ export class CityLandmarks {
   private fatakBarrierBodies: Array<{ body: RAPIER.RigidBody; x: number; z: number }> = [];
   private fatakLights: THREE.Mesh[] = [];
   private fatakBarrierAngle = Math.PI * 0.45; // starts open
-  private fatakTime = 0;
   private expressTrainSpeedZ = 0;
 
   constructor(physics: PhysicsWorld) {
@@ -67,12 +199,22 @@ export class CityLandmarks {
     this.buildTollPlaza(physics);
     this.buildRailwayFatak(physics);
     this.buildNhaiGantries(physics);
+
+    const skipSet = new Set<THREE.Object3D>([
+      this.metroTrain,
+      this.expressTrain,
+      ...this.tollLanes.map((l) => l.pivot),
+      ...this.fatakBarriers,
+      ...this.tollBeacons,
+      ...this.fatakLights,
+    ]);
+    mergeStaticMeshesByMaterial(this.group, skipSet);
   }
 
   /**
    * Advances animated landmark elements (Metro train, Toll Plaza barriers, Railway Fatak & Express train).
    */
-  public update(dt: number, focusPos?: THREE.Vector3): void {
+  public update(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
     this.metroTime += dt;
     // Smooth back-and-forth glide between z = -88 and z = +88 with gentle station dwell at ends
     const cycle = this.metroTime * 0.24;
@@ -81,7 +223,7 @@ export class CityLandmarks {
     const eased = Math.tanh(raw * 1.65) / Math.tanh(1.65);
     this.metroTrain.position.z = eased * 88;
 
-    this.updateTollPlaza(dt, focusPos);
+    this.updateTollPlaza(dt, focusPos, remotePositions);
     this.updateRailwayFatak(dt);
   }
 
@@ -1296,12 +1438,12 @@ export class CityLandmarks {
   }
 
   // ---------------------------------------------------------------------------
-  // 9. Airport Terminal, ATC Tower & Aircraft Hangar (x = 156..172, z = 22..108)
+  // 9. Airport Terminal, ATC Tower & Aircraft Hangar (x = 152..184, z = 24..152)
   // ---------------------------------------------------------------------------
   private buildAirportComplex(physics: PhysicsWorld): void {
     const complex = new THREE.Group();
 
-    const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 6 });
+    const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 8 });
     const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.85 }), 'stone');
     const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.35 });
     const glassMat = new THREE.MeshPhysicalMaterial({
@@ -1314,21 +1456,55 @@ export class CityLandmarks {
     });
     const hangarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.48 });
 
-    // Apron & Taxiway connecting to the x = 135 Runway
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(24, 88), apronMat);
+    // Widened Airport Parking Apron (x = 152..172, z = 24..152) & Taxiway connecting to x = 135 Runway
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(20, 128), apronMat);
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(160, 0.04, 64);
+    apron.position.set(162, 0.04, 88);
     apron.receiveShadow = true;
     complex.add(apron);
 
-    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(12, 24), apronMat);
+    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(14, 24), apronMat);
     taxiway.rotation.x = -Math.PI / 2;
-    taxiway.position.set(150, 0.042, 60);
+    taxiway.position.set(146, 0.042, 60);
     taxiway.receiveShadow = true;
     complex.add(taxiway);
 
-    // 1. Airport Terminal Building at (166, z = 54)
-    const tx = 166;
+    // 5 Yellow Aircraft Parking Bays (z = 36, 54, 74, 94, 114) with bay markings & taxi lead-in lines
+    const bayLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const apronCenterLine = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 84), bayLineMat);
+    apronCenterLine.rotation.x = -Math.PI / 2;
+    apronCenterLine.position.set(153.5, 0.048, 75);
+    complex.add(apronCenterLine);
+
+    const bayBoundaryGeo = new THREE.PlaneGeometry(15, 0.28);
+    const bayBackGeo = new THREE.PlaneGeometry(0.28, 14);
+    const bayLeadInGeo = new THREE.PlaneGeometry(13.5, 0.35);
+    const bayStopGeo = new THREE.PlaneGeometry(0.35, 3.2);
+    for (const bz of [36, 54, 74, 94, 114]) {
+      for (const dz of [-7, 7]) {
+        const sideLine = new THREE.Mesh(bayBoundaryGeo, bayLineMat);
+        sideLine.rotation.x = -Math.PI / 2;
+        sideLine.position.set(162.5, 0.048, bz + dz);
+        complex.add(sideLine);
+      }
+      const backLine = new THREE.Mesh(bayBackGeo, bayLineMat);
+      backLine.rotation.x = -Math.PI / 2;
+      backLine.position.set(170, 0.048, bz);
+      complex.add(backLine);
+
+      const leadIn = new THREE.Mesh(bayLeadInGeo, bayLineMat);
+      leadIn.rotation.x = -Math.PI / 2;
+      leadIn.position.set(160.25, 0.048, bz);
+      complex.add(leadIn);
+
+      const stopBar = new THREE.Mesh(bayStopGeo, bayLineMat);
+      stopBar.rotation.x = -Math.PI / 2;
+      stopBar.position.set(167, 0.048, bz);
+      complex.add(stopBar);
+    }
+
+    // 1. Airport Terminal Building shifted 12m East to (178, z = 54)
+    const tx = 178;
     const tz = 54;
     const termBody = new THREE.Mesh(new THREE.BoxGeometry(11, 8.5, 32), concreteMat);
     termBody.position.set(tx, 4.25, tz);
@@ -1365,8 +1541,8 @@ export class CityLandmarks {
     signBoard.position.set(tx - 5.65, 7.6, tz);
     complex.add(signBoard);
 
-    // 2. Air Traffic Control (ATC) Tower at (166, z = 28)
-    const ax = 166;
+    // 2. Air Traffic Control (ATC) Tower shifted 12m East to (178, z = 28)
+    const ax = 178;
     const az = 28;
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.6, 22, 3.6), concreteMat);
     shaft.position.set(ax, 11, az);
@@ -1393,8 +1569,8 @@ export class CityLandmarks {
     radarMast.position.set(ax, 28.7, az);
     complex.add(radarMast);
 
-    // 3. Aircraft Hangar at (166, z = 92) — open bay facing -X toward the runway
-    const hx = 166;
+    // 3. Aircraft Hangar shifted 12m East to (178, z = 92) — open bay facing -X toward the runway
+    const hx = 178;
     const hz = 92;
     const hangarBack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 8.2, 22), hangarMat);
     hangarBack.position.set(hx + 5.6, 4.1, hz);
@@ -1418,6 +1594,46 @@ export class CityLandmarks {
     hangarRoof.receiveShadow = true;
     complex.add(hangarRoof);
     physics.addStaticBox(hx, 8.55, hz, 12.8, 0.7, 22.8);
+
+    // 4. 3rd Airport Helipad (H3) at (164, 140)
+    const h3 = new THREE.Group();
+    h3.position.set(164, 0.06, 140);
+
+    const h3Pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.8, 7.0, 0.12, 32),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 }),
+    );
+    h3Pad.receiveShadow = true;
+    h3.add(h3Pad);
+
+    const h3Ring = new THREE.Mesh(
+      new THREE.RingGeometry(5.2, 5.7, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide }),
+    );
+    h3Ring.rotation.x = -Math.PI / 2;
+    h3Ring.position.y = 0.065;
+    h3.add(h3Ring);
+
+    const h3Mat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const h3BarGeo = new THREE.PlaneGeometry(0.65, 4.2);
+    for (const sx of [-1.25, 1.25]) {
+      const bar = new THREE.Mesh(h3BarGeo, h3Mat);
+      bar.rotation.x = -Math.PI / 2;
+      bar.position.set(sx, 0.068, 0);
+      h3.add(bar);
+    }
+    const h3Cross = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.65), h3Mat);
+    h3Cross.rotation.x = -Math.PI / 2;
+    h3Cross.position.y = 0.068;
+    h3.add(h3Cross);
+
+    const h3BeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    for (const [bx, bz] of [[-5.8, -5.8], [5.8, -5.8], [-5.8, 5.8], [5.8, 5.8]]) {
+      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), h3BeaconMat);
+      beacon.position.set(bx, 0.14, bz);
+      h3.add(beacon);
+    }
+    complex.add(h3);
 
     this.group.add(complex);
   }
@@ -1564,7 +1780,7 @@ export class CityLandmarks {
     }
   }
 
-  private updateTollPlaza(dt: number, focusPos?: THREE.Vector3): void {
+  private updateTollPlaza(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
     const tollX = -90;
     const triggerDistSq = 14 * 14;
 
@@ -1572,6 +1788,13 @@ export class CityLandmarks {
     const nearby: Array<{ x: number; z: number }> = [];
     if (focusPos && Math.abs(focusPos.x - tollX) <= 16 && Math.abs(focusPos.z - -180) <= 24) {
       nearby.push({ x: focusPos.x, z: focusPos.z });
+    }
+    if (remotePositions) {
+      for (const rp of remotePositions) {
+        if (Math.abs(rp.x - tollX) <= 16 && Math.abs(rp.z - -180) <= 24) {
+          nearby.push({ x: rp.x, z: rp.z });
+        }
+      }
     }
     this.physics.world.forEachRigidBody((body) => {
       if (!body.isDynamic() && !body.isKinematic()) return;
@@ -1808,9 +2031,9 @@ export class CityLandmarks {
   }
 
   private updateRailwayFatak(dt: number): void {
-    this.fatakTime += dt;
+    const syncedT = Date.now() / 1000;
     // 40-second symmetric loop: 0..20s Southbound (-155 -> +155), 20..40s Northbound (+155 -> -155)
-    const loopT = this.fatakTime % 40;
+    const loopT = syncedT % 40;
     const goingSouth = loopT < 20;
     const u = goingSouth ? loopT : loopT - 20;
 
@@ -1837,11 +2060,15 @@ export class CityLandmarks {
     }
 
     // Alternate flashing red warning lights when closing or closed
-    const flash = shouldClose ? Math.sin(this.fatakTime * 10) > 0 : false;
+    const flash = shouldClose ? Math.sin(syncedT * 10) > 0 : false;
     this.fatakLights.forEach((light, i) => {
       const on = shouldClose && (i % 2 === 0 ? flash : !flash);
       (light.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff1e1e : 0x3b0a0a);
     });
+  }
+
+  public isFatakClosed(): boolean {
+    return this.fatakBarrierAngle < 0.28;
   }
 
   public getExpressTrainPose(): { x: number; z: number; halfW: number; halfL: number; speedZ: number } {

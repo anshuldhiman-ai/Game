@@ -112,10 +112,9 @@ installLobbyBtn?.addEventListener('click', () => { void handleInstallClick(); })
 installHudBtn?.addEventListener('click', () => { void handleInstallClick(); });
 
 if (isSupabaseConfigured()) {
-  hintEl.textContent = 'Supabase Realtime detected: multiplayer rooms (up to 10 players) are active.';
+  hintEl.textContent = 'Online Multiplayer Ready (10 Players)';
 } else {
-  hintEl.textContent =
-    'No Supabase keys in .env yet — you will launch in Offline Solo Mode. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable 10-player online rooms.';
+  hintEl.textContent = 'Offline Solo Mode';
 }
 
 joinForm.addEventListener('submit', async (e) => {

@@ -1,6 +1,139 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+
+/**
+ * Merges static meshes sharing the same material & shadow flags under `root`,
+ * skipping `InstancedMesh`, `Points`, and any object in `skipSet` (plus its descendants).
+ * Also disables `castShadow` on distant (>160m) or tiny decorative meshes for a fast shadow pass.
+ */
+function mergeStaticMeshesByMaterial(root: THREE.Object3D, skipSet?: Set<THREE.Object3D>): void {
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+  const worldPos = new THREE.Vector3();
+  const bbox = new THREE.Box3();
+  const size = new THREE.Vector3();
+
+  type Bucket = {
+    mat: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    items: Array<{ mesh: THREE.Mesh; geo: THREE.BufferGeometry }>;
+  };
+
+  const buckets = new Map<THREE.Material, Map<string, Bucket>>();
+
+  const isSkipped = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (skipSet?.has(cur)) return true;
+      if (cur === root) break;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  root.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points) return;
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (isSkipped(obj)) return;
+    if (Array.isArray(obj.material)) return;
+    if (!obj.geometry || !obj.geometry.getAttribute('position')) return;
+
+    // Shadow optimization: disable castShadow on distant (>160m) or tiny decorative trims
+    if (obj.castShadow) {
+      obj.getWorldPosition(worldPos);
+      if (Math.hypot(worldPos.x, worldPos.z) > 160) {
+        obj.castShadow = false;
+      } else {
+        obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) {
+          bbox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          bbox.getSize(size);
+          if (Math.max(size.x, size.y, size.z) < 0.85) {
+            obj.castShadow = false;
+          }
+        }
+      }
+    }
+
+    let geo: THREE.BufferGeometry;
+    try {
+      geo = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+      relMatrix.multiplyMatrices(invRoot, obj.matrixWorld);
+      geo.applyMatrix4(relMatrix);
+      geo.clearGroups();
+
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr) {
+        geo.dispose();
+        return;
+      }
+      if (!geo.getAttribute('normal')) {
+        geo.computeVertexNormals();
+      }
+      if (!geo.getAttribute('uv')) {
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+      }
+      for (const attrName of Object.keys(geo.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          geo.deleteAttribute(attrName);
+        }
+      }
+    } catch {
+      return;
+    }
+
+    const mat = obj.material;
+    let matBuckets = buckets.get(mat);
+    if (!matBuckets) {
+      matBuckets = new Map();
+      buckets.set(mat, matBuckets);
+    }
+    const key = `${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}`;
+    let bucket = matBuckets.get(key);
+    if (!bucket) {
+      bucket = {
+        mat,
+        castShadow: obj.castShadow,
+        receiveShadow: obj.receiveShadow,
+        items: [],
+      };
+      matBuckets.set(key, bucket);
+    }
+    bucket.items.push({ mesh: obj, geo });
+  });
+
+  for (const matBuckets of buckets.values()) {
+    for (const bucket of matBuckets.values()) {
+      if (bucket.items.length < 2) {
+        for (const item of bucket.items) item.geo.dispose();
+        continue;
+      }
+      try {
+        const merged = mergeGeometries(
+          bucket.items.map((i) => i.geo),
+          false,
+        );
+        if (merged) {
+          const mergedMesh = new THREE.Mesh(merged, bucket.mat);
+          mergedMesh.castShadow = bucket.castShadow;
+          mergedMesh.receiveShadow = bucket.receiveShadow;
+          root.add(mergedMesh);
+          for (const item of bucket.items) {
+            item.mesh.parent?.remove(item.mesh);
+          }
+        }
+      } catch {
+        // Keep original meshes if merging fails
+      } finally {
+        for (const item of bucket.items) item.geo.dispose();
+      }
+    }
+  }
+}
 
 export interface DestructibleStructure {
   id: string;
@@ -23,7 +156,7 @@ import {
 } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
 
-export const WORLD_HALF_SIZE = 320;
+export const WORLD_HALF_SIZE = 440;
 
 function makeNoiseBumpTexture(size = 256, contrast = 40): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -248,8 +381,17 @@ export class IndiaWorld {
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
     this.buildRajasthanTharDesert();
+    this.buildHawaMahal();
+    this.buildCricketStadium();
+    this.buildCharminarChowk();
     this.build3DGrassTufts();
     this.buildBoundaryWalls();
+
+    // Merge static meshes inside each destructible structure, then merge the rest of the static world
+    for (const d of this.destructibles) {
+      mergeStaticMeshesByMaterial(d.mesh);
+    }
+    mergeStaticMeshesByMaterial(this.group, new Set(this.destructibles.map((d) => d.mesh)));
   }
 
   public destroyStructure(id: string): DestructibleStructure | null {
@@ -349,6 +491,31 @@ export class IndiaWorld {
     addRoad(-146, 14, 14, 52, Math.PI / 2); // West Avenue (x = -172..-120)
     addRoad(159, 14, 14, 26, Math.PI / 2); // East Avenue (x = 146..172, east of Runway)
 
+    // ---- Heritage Outer Ring Road (±360m perimeter, clear of Airport Runway & Marine Drive) ----
+    // North Heritage Outer Ring (z = -360, width 16)
+    addRoad(-180, -360, 16, 344, Math.PI / 2);
+    addRoad(180, -360, 16, 344, Math.PI / 2);
+    // South Heritage Outer Ring (z = +360, width 16, split cleanly around x = 135 Airport Runway)
+    addRoad(-180, 360, 16, 344, Math.PI / 2);
+    addRoad(64, 360, 16, 112, Math.PI / 2);
+    addRoad(251, 360, 16, 202, Math.PI / 2);
+    // West & East Heritage Outer Ring (x = ±360, width 16, west of Marine Drive Sea at x = -246..-198)
+    for (const hx of [-360, 360]) {
+      addRoad(hx, -172.5, 16, 359, 0);
+      addRoad(hx, 186.5, 16, 331, 0);
+    }
+    // Outer Radial Connectors joining ±180m Expressway to ±360m Heritage Ring
+    addRoad(0, -270, 14, 164, 0); // North Outer Radial (z = -352..-188)
+    addRoad(0, 270, 14, 164, 0); // South Outer Radial (z = 188..352)
+    addRoad(270, 14, 14, 164, Math.PI / 2); // East Outer Radial (x = 188..352)
+    addRoad(404, 14, 14, 72, Math.PI / 2); // East Gateway Extension (x = 368..440)
+    // POI Boulevard Spurs connecting Hawa Mahal (-260,-260), Charminar (260,-240), and Cricket Stadium (265,250)
+    addRoad(-270, -236, 13, 164, Math.PI / 2); // Hawa Mahal Boulevard (x = -352..-188)
+    addRoad(-260, -208.75, 13, 41.5, 0); // Hawa Mahal North-South Link (z = -229.5..-188)
+    addRoad(270, -215, 13, 164, Math.PI / 2); // Charminar Boulevard (x = 188..352)
+    addRoad(260, -201.5, 13, 14, 0); // Charminar Spur
+    addRoad(270, 202, 13, 164, Math.PI / 2); // Cricket Stadium North Plaza Boulevard (x = 188..352)
+
     // Junction pads with zebra crossings, lifted slightly so they never Z-fight.
     const junctionMat = surfaceMaterial(this.junctionMaps, {
       repeatX: 1,
@@ -379,6 +546,24 @@ export class IndiaWorld {
       [-180, 180, 16.2, 16.2],
       [0, 180, 14.2, 16.2],
       [180, 180, 16.2, 16.2],
+      // Heritage Outer Ring junctions (±360m)
+      [-360, -360, 16.2, 16.2],
+      [0, -360, 14.2, 16.2],
+      [360, -360, 16.2, 16.2],
+      [-360, 14, 16.2, 14.2],
+      [360, 14, 16.2, 14.2],
+      [-360, 360, 16.2, 16.2],
+      [0, 360, 14.2, 16.2],
+      [360, 360, 16.2, 16.2],
+      // POI Boulevard junctions
+      [-360, -236, 16.2, 13.2],
+      [-260, -236, 13.2, 13.2],
+      [-180, -236, 16.2, 13.2],
+      [-260, -180, 13.2, 16.2],
+      [180, -215, 16.2, 13.2],
+      [360, -215, 16.2, 13.2],
+      [180, 202, 16.2, 13.2],
+      [360, 202, 16.2, 13.2],
     ];
     for (const [jx, jz, jw, jd] of junctions) {
       const pad = new THREE.Mesh(new THREE.PlaneGeometry(jw, jd), junctionMat);
@@ -2091,18 +2276,35 @@ export class IndiaWorld {
     this.group.add(desertGroup);
 
     // 1. Golden Thar Desert sand ground planes (outside the ±200m city & waterfront)
+    // Share ONE material + anisotropy=4 across all sand patches & dunes so
+    // mergeStaticMeshesByMaterial batches them into a single draw call & shader.
+    const sandMat = surfaceMaterial(this.sandMaps, {
+      repeatX: 1,
+      repeatY: 1,
+      roughness: 0.98,
+      envMapIntensity: 0.5,
+      normalScale: 0.85,
+    });
+    for (const tex of [sandMat.map, sandMat.normalMap, sandMat.roughnessMap]) {
+      if (tex) tex.anisotropy = 4;
+    }
+
+    const scaleUv = (geo: THREE.BufferGeometry, rx: number, ry: number) => {
+      const uv = geo.getAttribute('uv');
+      if (!uv) return;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * rx, uv.getY(i) * ry);
+      }
+    };
+
     const addSandPatch = (cx: number, cz: number, w: number, d: number) => {
-      const mat = surfaceMaterial(this.sandMaps, {
-        repeatX: Math.max(1, w / 15),
-        repeatY: Math.max(1, d / 15),
-        roughness: 1,
-        envMapIntensity: 0.55,
-        normalScale: 1.25,
-      });
-      const patch = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      const geo = new THREE.PlaneGeometry(w, d);
+      scaleUv(geo, Math.max(1, w / 15), Math.max(1, d / 15));
+      const patch = new THREE.Mesh(geo, sandMat);
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(cx, 0.015, cz);
       patch.receiveShadow = true;
+      patch.castShadow = false;
       desertGroup.add(patch);
     };
 
@@ -2116,22 +2318,16 @@ export class IndiaWorld {
     addSandPatch(266, 64, 128, 532);
 
     // 2. Sculpted Golden Sand Dunes
-    const duneMat = surfaceMaterial(this.sandMaps, {
-      repeatX: 4,
-      repeatY: 3,
-      roughness: 0.96,
-      envMapIntensity: 0.5,
-      normalScale: 1.35,
-    });
-    const duneGeo = new THREE.SphereGeometry(1, 20, 12);
+    const duneGeo = new THREE.SphereGeometry(1, 12, 8);
+    scaleUv(duneGeo, 4, 3);
     const dunes: Array<[number, number, number, number, number, number]> = [
       // [x, z, sx, sy, sz, rotY]
-      [-260, -255, 38, 4.4, 24, 0.3],
+      [-315, -310, 38, 4.4, 24, 0.3],
       [-185, -275, 44, 5.0, 26, -0.25],
       [-30, -285, 42, 4.8, 25, 0.15],
       [45, -265, 34, 3.8, 22, -0.4],
       [185, -280, 40, 4.6, 26, 0.35],
-      [270, -245, 36, 4.2, 24, -0.2],
+      [315, -305, 36, 4.2, 24, -0.2],
       [-288, -120, 28, 3.5, 38, 0.1],
       [-286, 95, 26, 3.2, 34, -0.15],
       [-275, 235, 36, 4.2, 24, 0.45],
@@ -2140,15 +2336,15 @@ export class IndiaWorld {
       [55, 282, 34, 3.8, 22, -0.35],
       [265, -90, 32, 3.8, 28, 0.2],
       [275, 130, 36, 4.4, 28, -0.25],
-      [255, 265, 38, 4.5, 24, 0.3],
+      [325, 315, 38, 4.5, 24, 0.3],
     ];
     for (const [dx, dz, sx, sy, sz, rotY] of dunes) {
-      const dune = new THREE.Mesh(duneGeo, duneMat);
+      const dune = new THREE.Mesh(duneGeo, sandMat);
       dune.scale.set(sx, sy, sz);
       dune.rotation.y = rotY;
       dune.position.set(dx, -sy * 0.44, dz);
       dune.receiveShadow = true;
-      dune.castShadow = true;
+      dune.castShadow = false;
       desertGroup.add(dune);
     }
 
@@ -2429,6 +2625,261 @@ export class IndiaWorld {
     this.group.add(grassInstances);
   }
 
+  /**
+   * 1. Hawa Mahal (Jaipur Pink Palace) in the Rajasthan NW zone (-260, -260).
+   */
+  private buildHawaMahal(): void {
+    const cx = -260;
+    const cz = -260;
+    const hawa = new THREE.Group();
+
+    const pinkMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xde7373, roughness: 0.78, bumpMap: this.stoneBump, bumpScale: 0.03 }),
+      'stone',
+    );
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfdf2e9, roughness: 0.65 });
+    const windowMat = new THREE.MeshStandardMaterial({ color: 0x2c1b18, roughness: 0.45, metalness: 0.2 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.85 });
+
+    // Raised sandstone plinth
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(34, 1.4, 18), pinkMat);
+    plinth.position.set(cx, 0.7, cz);
+    plinth.receiveShadow = true;
+    hawa.add(plinth);
+    this.physics.addStaticBox(cx, 0.7, cz, 34, 1.4, 18);
+
+    // 5 stepped pyramid tiers of the Pink Palace facade
+    const tiers: Array<[number, number, number, number]> = [
+      // [yBase, width, height, depth]
+      [1.4, 30, 5.0, 14],
+      [6.4, 25, 4.6, 12],
+      [11.0, 20, 4.2, 10],
+      [15.2, 14, 3.8, 8],
+      [19.0, 8, 3.2, 6],
+    ];
+
+    for (const [yBase, w, h, d] of tiers) {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), pinkMat);
+      block.position.set(cx, yBase + h / 2, cz);
+      block.receiveShadow = true;
+      hawa.add(block);
+      this.physics.addStaticBox(cx, yBase + h / 2, cz, w, h, d);
+
+      // Cream cornice trim along each tier
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.35, d + 0.6), creamMat);
+      cornice.position.set(cx, yBase + h + 0.15, cz);
+      hawa.add(cornice);
+
+      // Tiered Jharokha arched bay windows across the South (+Z) and North (-Z) facades
+      const cols = Math.max(3, Math.floor(w / 3.0));
+      const startX = cx - ((cols - 1) * 2.6) / 2;
+      for (let i = 0; i < cols; i++) {
+        const jx = startX + i * 2.6;
+        for (const zSide of [-1, 1]) {
+          const jz = cz + zSide * (d / 2 + 0.35);
+          const bay = new THREE.Mesh(new THREE.BoxGeometry(1.5, h * 0.62, 0.8), pinkMat);
+          bay.position.set(jx, yBase + h * 0.48, jz);
+          hawa.add(bay);
+
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, h * 0.36, 0.9), windowMat);
+          win.position.set(jx, yBase + h * 0.46, jz + zSide * 0.05);
+          hawa.add(win);
+
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(0.75, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), creamMat);
+          dome.position.set(jx, yBase + h * 0.79, jz);
+          hawa.add(dome);
+        }
+      }
+    }
+
+    // Crown domed chhatris & gold kalash finials at the top
+    for (const dx of [-2.4, 0, 2.4]) {
+      const chhatriDome = new THREE.Mesh(new THREE.SphereGeometry(1.3, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), creamMat);
+      chhatriDome.position.set(cx + dx, 22.3, cz);
+      hawa.add(chhatriDome);
+
+      const finial = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 8), goldMat);
+      finial.position.set(cx + dx, 23.9, cz);
+      hawa.add(finial);
+    }
+
+    this.group.add(hawa);
+  }
+
+  /**
+   * 2. Indian Cricket Stadium (Motera / Wankhede Bowl) in the SE expanded zone (265, 250).
+   */
+  private buildCricketStadium(): void {
+    const cx = 265;
+    const cz = 250;
+    const stadium = new THREE.Group();
+
+    const turfMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x2d7a36, roughness: 0.88 }), 'grass');
+    const pitchMat = new THREE.MeshStandardMaterial({ color: 0xd4b483, roughness: 0.9 });
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.82 }), 'stone');
+    const tierNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.7 });
+    const tierSaffronMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.7 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.35 });
+    const floodLightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+
+    // Lush green outfield & central cricket pitch
+    const outfield = new THREE.Mesh(new THREE.CircleGeometry(42, 48), turfMat);
+    outfield.rotation.x = -Math.PI / 2;
+    outfield.position.set(cx, 0.06, cz);
+    outfield.receiveShadow = true;
+    stadium.add(outfield);
+
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 20), pitchMat);
+    pitch.rotation.x = -Math.PI / 2;
+    pitch.position.set(cx, 0.07, cz);
+    stadium.add(pitch);
+
+    const boundaryRing = new THREE.Mesh(new THREE.RingGeometry(36.5, 37.1, 48), lineMat);
+    boundaryRing.rotation.x = -Math.PI / 2;
+    boundaryRing.position.set(cx, 0.075, cz);
+    stadium.add(boundaryRing);
+
+    // Circular tiered stands (24 radial bowl segments)
+    const segs = 24;
+    for (let i = 0; i < segs; i++) {
+      const ang = (i / segs) * Math.PI * 2;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+
+      // Lower stand tier
+      const rLow = 45.5;
+      const lowTier = new THREE.Mesh(new THREE.BoxGeometry(12.8, 4.5, 6.5), i % 2 === 0 ? tierNavyMat : tierSaffronMat);
+      lowTier.position.set(cx + cos * rLow, 2.25, cz + sin * rLow);
+      lowTier.rotation.y = -ang + Math.PI / 2;
+      lowTier.receiveShadow = true;
+      stadium.add(lowTier);
+
+      // Upper stand tier + outer concrete bowl wall
+      const rHigh = 52.0;
+      const highTier = new THREE.Mesh(new THREE.BoxGeometry(14.5, 8.5, 7.2), concreteMat);
+      highTier.position.set(cx + cos * rHigh, 6.5, cz + sin * rHigh);
+      highTier.rotation.y = -ang + Math.PI / 2;
+      highTier.receiveShadow = true;
+      stadium.add(highTier);
+
+      // Physics collider per stadium bowl segment
+      this.physics.addStaticBoxYaw(cx + cos * 49, 5.5, cz + sin * 49, 14.5, 11, 13, -ang + Math.PI / 2);
+    }
+
+    // 4 Tall Floodlight Towers at the diagonal corners
+    const towerOffsets: Array<[number, number]> = [
+      [-45, -45],
+      [45, -45],
+      [-45, 45],
+      [45, 45],
+    ];
+    for (const [ox, oz] of towerOffsets) {
+      const tx = cx + ox;
+      const tz = cz + oz;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 28, 10), steelMat);
+      mast.position.set(tx, 14, tz);
+      stadium.add(mast);
+      this.physics.addStaticBox(tx, 14, tz, 1.8, 28, 1.8);
+
+      const head = new THREE.Mesh(new THREE.BoxGeometry(8.5, 4.2, 0.9), steelMat);
+      head.position.set(tx, 28.5, tz);
+      head.lookAt(cx, 10, cz);
+      stadium.add(head);
+
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(7.8, 3.4, 1.05), floodLightMat);
+      panel.position.set(tx, 28.5, tz);
+      panel.lookAt(cx, 10, cz);
+      stadium.add(panel);
+    }
+
+    this.group.add(stadium);
+  }
+
+  /**
+   * 3. Charminar Chowk in the NE expanded zone (260, -240).
+   */
+  private buildCharminarChowk(): void {
+    const cx = 260;
+    const cz = -240;
+    const charminar = new THREE.Group();
+
+    const limeMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xe6d5b8, roughness: 0.78, bumpMap: this.stoneBump, bumpScale: 0.03 }),
+      'stone',
+    );
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xf7efe1, roughness: 0.65 });
+    const archDarkMat = new THREE.MeshStandardMaterial({ color: 0x3b2f26, roughness: 0.85 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: 0xfaf5eb, roughness: 0.55 });
+
+    // Raised stone plinth (flush enough at edges or open archway floor)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(24, 0.4, 24), limeMat);
+    plinth.position.set(cx, 0.2, cz);
+    plinth.receiveShadow = true;
+    charminar.add(plinth);
+
+    // 4 Corner Piers + Tall Minarets (leaving central N-S & E-W arches open to drive/walk through!)
+    const pierOffset = 7.6;
+    const corners: Array<[number, number]> = [
+      [-pierOffset, -pierOffset],
+      [pierOffset, -pierOffset],
+      [-pierOffset, pierOffset],
+      [pierOffset, pierOffset],
+    ];
+
+    for (const [ox, oz] of corners) {
+      const px = cx + ox;
+      const pz = cz + oz;
+
+      // Corner pier base
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(5.2, 14, 5.2), limeMat);
+      pier.position.set(px, 7.2, pz);
+      pier.receiveShadow = true;
+      charminar.add(pier);
+      this.physics.addStaticBox(px, 7.2, pz, 5.2, 14, 5.2);
+
+      // Tall Octagonal/Cylindrical Minaret shaft
+      const minaret = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.85, 18, 12), limeMat);
+      minaret.position.set(px, 23, pz);
+      charminar.add(minaret);
+
+      // Double minaret balconies
+      for (const by of [18.5, 25.5]) {
+        const balcony = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.1, 0.65, 12), trimMat);
+        balcony.position.set(px, by, pz);
+        charminar.add(balcony);
+      }
+
+      // Bulbous minaret dome
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(1.75, 14, 10), domeMat);
+      dome.scale.set(1, 1.25, 1);
+      dome.position.set(px, 32.5, pz);
+      charminar.add(dome);
+    }
+
+    // Upper gallery & roof deck spanning across all 4 piers (y = 12..16.5)
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(20.4, 4.2, 20.4), limeMat);
+    upperDeck.position.set(cx, 14.3, cz);
+    charminar.add(upperDeck);
+
+    const roofCornice = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.6, 21.4), trimMat);
+    roofCornice.position.set(cx, 16.7, cz);
+    charminar.add(roofCornice);
+
+    // 4 Grand Arch spandrels & decorative upper arcade panels
+    for (const side of [-1, 1]) {
+      const archNS = new THREE.Mesh(new THREE.BoxGeometry(10, 2.2, 1.2), archDarkMat);
+      archNS.position.set(cx, 11.1, cz + side * 9.5);
+      charminar.add(archNS);
+
+      const archEW = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, 10), archDarkMat);
+      archEW.position.set(cx + side * 9.5, 11.1, cz);
+      charminar.add(archEW);
+    }
+
+    this.group.add(charminar);
+  }
+
   private buildBoundaryWalls(): void {
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xb59c80,
@@ -2438,16 +2889,16 @@ export class IndiaWorld {
     });
     const len = WORLD_HALF_SIZE * 2;
     const walls: Array<[number, number, number, number]> = [
-      // North wall (z = -320)
+      // North wall (z = -440)
       [0, -WORLD_HALF_SIZE, len, 1.5],
-      // South wall (z = +320), split cleanly around x = 120..150 for the 2 km Airport Runway at x = 135
-      [-100, WORLD_HALF_SIZE, 440, 1.5],
-      [235, WORLD_HALF_SIZE, 170, 1.5],
-      // West wall (x = -320)
+      // South wall (z = +440), split cleanly around x = 120..150 for the 2 km Airport Runway at x = 135
+      [-160, WORLD_HALF_SIZE, 560, 1.5],
+      [295, WORLD_HALF_SIZE, 290, 1.5],
+      // West wall (x = -440)
       [-WORLD_HALF_SIZE, 0, 1.5, len],
-      // East wall (x = +320), with gateway opening at z = 14 (z = 2..26)
-      [WORLD_HALF_SIZE, -159, 1.5, 322],
-      [WORLD_HALF_SIZE, 173, 1.5, 294],
+      // East wall (x = +440), with gateway opening at z = 14 (z = 2..26)
+      [WORLD_HALF_SIZE, -219, 1.5, 442],
+      [WORLD_HALF_SIZE, 233, 1.5, 414],
     ];
 
     for (const [x, z, w, d] of walls) {

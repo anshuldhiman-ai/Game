@@ -61,7 +61,7 @@ const STAR_VERTEX = /* glsl */ `
     vColor = aColor;
     vTwinkle = 0.68 + 0.32 * sin(uTime * 1.8 + aPhase);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * (280.0 / max(-mvPos.z, 1.0));
+    gl_PointSize = aSize * (1350.0 / max(-mvPos.z, 1.0));
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -108,8 +108,8 @@ const HAZE_FRAGMENT = /* glsl */ `
 
 /**
  * Realistic Sun (core + corona halo), cratered Moon (+ moonlight halo),
- * atmospheric horizon haze, twinkling night starfield, and high-altitude
- * drifting 3D multi-puff clouds (y = 140..210) for aircraft fly-throughs.
+ * atmospheric horizon haze, twinkling night starfield, and drifting 3D
+ * multi-puff clouds (y = 92..126) so aircraft at y = 135..240 fly above them.
  */
 export class SkyAtmosphere {
   public readonly group = new THREE.Group();
@@ -135,7 +135,7 @@ export class SkyAtmosphere {
   constructor(scene: THREE.Scene) {
     // 1. Realistic Sun (HDR-bright core + warm corona)
     this.sunCore = new THREE.Mesh(
-      new THREE.SphereGeometry(8.5, 24, 18),
+      new THREE.SphereGeometry(40, 24, 18),
       new THREE.MeshBasicMaterial({ color: 0xfff8dc, toneMapped: false }),
     );
     this.sunHalo = new THREE.Sprite(
@@ -150,13 +150,13 @@ export class SkyAtmosphere {
         depthWrite: false,
       }),
     );
-    this.sunHalo.scale.set(62, 62, 1);
+    this.sunHalo.scale.set(295, 295, 1);
     this.sunGroup.add(this.sunCore, this.sunHalo);
     this.group.add(this.sunGroup);
 
     // 2. Realistic Cratered Moon
     this.moonDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(7.2, 24, 18),
+      new THREE.SphereGeometry(34, 24, 18),
       new THREE.MeshBasicMaterial({ map: makeMoonTexture(), color: 0xf1f5f9, toneMapped: false }),
     );
     this.moonHalo = new THREE.Sprite(
@@ -171,7 +171,7 @@ export class SkyAtmosphere {
         depthWrite: false,
       }),
     );
-    this.moonHalo.scale.set(40, 40, 1);
+    this.moonHalo.scale.set(190, 190, 1);
     this.moonGroup.add(this.moonDisc, this.moonHalo);
     this.group.add(this.moonGroup);
 
@@ -190,7 +190,7 @@ export class SkyAtmosphere {
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(0.06 + Math.random() * 0.94); // upper hemisphere
-      const r = 243;
+      const r = 1180;
       positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       positions[i * 3 + 1] = r * Math.cos(phi);
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -242,14 +242,14 @@ export class SkyAtmosphere {
       fog: false,
     });
     this.horizonHaze = new THREE.Mesh(
-      new THREE.SphereGeometry(241, 36, 16, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      new THREE.SphereGeometry(1165, 36, 16, 0, Math.PI * 2, 0, Math.PI * 0.54),
       this.hazeMaterial,
     );
     this.horizonHaze.frustumCulled = false;
     this.group.add(this.horizonHaze);
 
-    // 5. High-Altitude Drifting 3D Multi-Puff Clouds (y = 140..210)
-    // Positioned at aviation altitude so planes & helicopters can fly near/through them.
+    // 5. Drifting 3D Multi-Puff Clouds (y = 92..126, radius = 650)
+    // Positioned below cruise altitude so planes at y = 135..240 fly cleanly above them.
     this.cloudMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x3b485e,
@@ -263,10 +263,10 @@ export class SkyAtmosphere {
     });
     const puffGeo = new THREE.SphereGeometry(1, 10, 8);
     const cloudCoords: Array<[number, number, number, number, number]> = [
-      [-135, 152, -110, 1.65, 1.3], [-60, 178, -125, 1.45, 1.6], [28, 162, -115, 1.8, 1.2], [110, 190, -95, 1.35, 1.5],
-      [-145, 168, -25, 1.5, 1.4], [-45, 198, -30, 1.75, 1.1], [52, 148, -18, 1.55, 1.7], [130, 174, -12, 1.45, 1.3],
-      [-105, 184, 62, 1.6, 1.5], [-18, 156, 54, 1.4, 1.2], [75, 204, 68, 1.7, 1.4], [140, 164, 78, 1.35, 1.6],
-      [-118, 144, 128, 1.5, 1.35], [-28, 188, 120, 1.6, 1.5], [62, 170, 125, 1.45, 1.25], [122, 196, 132, 1.65, 1.45],
+      [-520, 96, -420, 1.85, 1.3], [-210, 114, -480, 1.65, 1.6], [140, 102, -450, 2.0, 1.2], [440, 122, -360, 1.55, 1.5],
+      [-560, 108, -110, 1.7, 1.4], [-170, 125, -130, 1.95, 1.1], [190, 94, -85, 1.75, 1.7], [510, 112, -55, 1.65, 1.3],
+      [-430, 118, 220, 1.8, 1.5], [-75, 98, 195, 1.6, 1.2], [290, 126, 245, 1.9, 1.4], [540, 106, 290, 1.55, 1.6],
+      [-460, 92, 480, 1.7, 1.35], [-115, 120, 460, 1.8, 1.5], [240, 109, 475, 1.65, 1.25], [485, 124, 500, 1.85, 1.45],
     ];
 
     for (const [cx, cy, cz, scale, speed] of cloudCoords) {
@@ -303,7 +303,7 @@ export class SkyAtmosphere {
     if (isNight) {
       this.sunGroup.visible = false;
       this.moonGroup.visible = true;
-      this.moonGroup.position.copy(sunDir).multiplyScalar(235);
+      this.moonGroup.position.copy(sunDir).multiplyScalar(1120);
 
       this.starField.visible = true;
       this.starMaterial.uniforms.uOpacity.value = 0.95;
@@ -319,12 +319,12 @@ export class SkyAtmosphere {
       this.cloudMat.opacity = 0.58;
     } else if (isSunset) {
       this.sunGroup.visible = true;
-      this.sunGroup.position.copy(sunDir).multiplyScalar(235);
+      this.sunGroup.position.copy(sunDir).multiplyScalar(1120);
       (this.sunCore.material as THREE.MeshBasicMaterial).color.setRGB(1.6, 0.92, 0.42);
-      this.sunHalo.scale.set(84, 84, 1);
+      this.sunHalo.scale.set(400, 400, 1);
 
       this.moonGroup.visible = true;
-      this.moonGroup.position.copy(sunDir).negate().setY(0.28).normalize().multiplyScalar(235);
+      this.moonGroup.position.copy(sunDir).negate().setY(0.28).normalize().multiplyScalar(1120);
 
       this.starField.visible = true;
       this.starMaterial.uniforms.uOpacity.value = 0.28;
@@ -340,9 +340,9 @@ export class SkyAtmosphere {
       this.cloudMat.opacity = 0.84;
     } else if (isMorning) {
       this.sunGroup.visible = true;
-      this.sunGroup.position.copy(sunDir).multiplyScalar(235);
+      this.sunGroup.position.copy(sunDir).multiplyScalar(1120);
       (this.sunCore.material as THREE.MeshBasicMaterial).color.setRGB(1.45, 1.38, 1.15);
-      this.sunHalo.scale.set(66, 66, 1);
+      this.sunHalo.scale.set(315, 315, 1);
       this.moonGroup.visible = false;
 
       this.starField.visible = false;
@@ -360,9 +360,9 @@ export class SkyAtmosphere {
     } else {
       // Noon
       this.sunGroup.visible = true;
-      this.sunGroup.position.copy(sunDir).multiplyScalar(235);
+      this.sunGroup.position.copy(sunDir).multiplyScalar(1120);
       (this.sunCore.material as THREE.MeshBasicMaterial).color.setRGB(1.5, 1.46, 1.32);
-      this.sunHalo.scale.set(58, 58, 1);
+      this.sunHalo.scale.set(275, 275, 1);
       this.moonGroup.visible = false;
 
       this.starField.visible = false;
@@ -385,7 +385,7 @@ export class SkyAtmosphere {
     this.starMaterial.uniforms.uTime.value = this.elapsed;
     for (const c of this.clouds) {
       c.group.position.x += dt * c.speed;
-      if (c.group.position.x > 165) c.group.position.x = -165;
+      if (c.group.position.x > 650) c.group.position.x = -650;
     }
   }
 }

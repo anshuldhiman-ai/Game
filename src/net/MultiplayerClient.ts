@@ -11,6 +11,9 @@ import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
 export const MAX_PLAYERS_PER_ROOM = 10;
 
+const _remoteTargetQuat = new THREE.Quaternion();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+
 interface RemoteAvatar {
   character: MaleCharacter;
   vehicleGroup: THREE.Group;
@@ -217,7 +220,7 @@ export class MultiplayerClient {
         }
       }
       this.onPresenceSyncCallback?.(activeIds.filter((id) => id !== this.localId));
-      this.onPlayerCountChange(Math.min(activeIds.length, MAX_PLAYERS_PER_ROOM), 'Live • Supabase');
+      this.onPlayerCountChange(Math.min(activeIds.length, MAX_PLAYERS_PER_ROOM), 'Online • 10P');
     });
 
     const joinResult = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
@@ -233,7 +236,7 @@ export class MultiplayerClient {
           await channel.track({ name: playerName, joinedAt: Date.now() });
           resolve({ ok: true });
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          resolve({ ok: false, error: 'Failed to connect to Supabase Realtime.' });
+          resolve({ ok: false, error: 'Could not connect to multiplayer room.' });
         }
       });
     });
@@ -427,6 +430,16 @@ export class MultiplayerClient {
       const character = new MaleCharacter(undefined, appearanceForId(state.id));
       const vehicleGroup = new THREE.Group();
       vehicleGroup.position.set(state.rx, state.ry ?? 0, state.rz);
+      if (
+        Number.isFinite(state.rqx) &&
+        Number.isFinite(state.rqy) &&
+        Number.isFinite(state.rqz) &&
+        Number.isFinite(state.rqw)
+      ) {
+        vehicleGroup.quaternion.set(state.rqx!, state.rqy!, state.rqz!, state.rqw!).normalize();
+      } else {
+        vehicleGroup.rotation.y = state.ryaw;
+      }
       const label = makeNameLabel(state.name);
 
       character.group.position.set(state.px, state.py, state.pz);
@@ -585,7 +598,18 @@ export class MultiplayerClient {
           posAlpha,
         );
         remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
-        remote.vehicleGroup.rotation.y = lerpAngle(remote.vehicleGroup.rotation.y, remote.predYaw, rotAlpha);
+        if (
+          Number.isFinite(t.rqx) &&
+          Number.isFinite(t.rqy) &&
+          Number.isFinite(t.rqz) &&
+          Number.isFinite(t.rqw)
+        ) {
+          _remoteTargetQuat.set(t.rqx!, t.rqy!, t.rqz!, t.rqw!).normalize();
+          remote.vehicleGroup.quaternion.slerp(_remoteTargetQuat, rotAlpha);
+        } else {
+          _remoteTargetQuat.setFromAxisAngle(_upAxis, remote.predYaw);
+          remote.vehicleGroup.quaternion.slerp(_remoteTargetQuat, rotAlpha);
+        }
 
         const vis = remote.vehicleVisual;
         if (vis) {
@@ -659,17 +683,17 @@ export class MultiplayerClient {
 
         if (remote.vehicleBody) {
           remote.vehicleBody.setEnabled(true);
-          const halfYaw = remote.vehicleGroup.rotation.y * 0.5;
+          const q = remote.vehicleGroup.quaternion;
           remote.vehicleBody.setNextKinematicTranslation({
             x: remote.vehicleGroup.position.x,
             y: remote.vehicleGroup.position.y,
             z: remote.vehicleGroup.position.z,
           });
           remote.vehicleBody.setNextKinematicRotation({
-            x: 0,
-            y: Math.sin(halfYaw),
-            z: 0,
-            w: Math.cos(halfYaw),
+            x: q.x,
+            y: q.y,
+            z: q.z,
+            w: q.w,
           });
         }
 
@@ -756,6 +780,10 @@ function isPlayerNetState(value: unknown): value is PlayerNetState {
 
   const optionalNumbers: Array<keyof PlayerNetState> = [
     'ry',
+    'rqx',
+    'rqy',
+    'rqz',
+    'rqw',
     'vx',
     'vy',
     'vz',

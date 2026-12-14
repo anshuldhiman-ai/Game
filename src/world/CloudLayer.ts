@@ -260,7 +260,7 @@ export class CloudLayer {
   private elapsed = 0;
   private stormy = 0;
 
-  constructor(radius = 238) {
+  constructor(radius = 1150) {
     const geometry = new THREE.SphereGeometry(radius, 48, 20, 0, Math.PI * 2, 0, Math.PI * 0.52);
     // Open the bottom so the deck does not close under the player's feet.
     const texture = buildTexture();
@@ -285,12 +285,13 @@ export class CloudLayer {
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
-      // Clouds are at 240 m. Exponential fog would erase them entirely at night.
+      // Clouds are at high altitude. Exponential fog would erase them entirely at night.
       fog: false,
       toneMapped: true,
     });
 
     this.mesh = new THREE.Mesh(geometry, this.material);
+    this.mesh.position.y = 112;
     this.mesh.frustumCulled = false;
     // After the sky (which is opaque and drawn in the opaque pass), before
     // anything else transparent.

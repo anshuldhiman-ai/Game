@@ -271,6 +271,10 @@ export class PostFX {
     const ao = preset.ao;
     this.gtaoPass.enabled = ao !== null;
     if (ao) {
+      this.gtaoPass.setSize(
+        this.aoWidth(Math.round(this.cssWidth * scale)),
+        this.aoHeight(Math.round(this.cssHeight * scale)),
+      );
       this.gtaoPass.blendIntensity = ao.blend;
       this.gtaoPass.updateGtaoMaterial({
         radius: ao.radius,
@@ -335,9 +339,15 @@ export class PostFX {
   }
 
   public setSize(width: number, height: number): void {
-    this.basePixelRatio = this.renderer.getPixelRatio();
-    this.cssWidth = Math.max(1, width);
-    this.cssHeight = Math.max(1, height);
+    const nextBase = this.renderer.getPixelRatio();
+    const nextW = Math.max(1, width);
+    const nextH = Math.max(1, height);
+    if (nextBase === this.basePixelRatio && nextW === this.cssWidth && nextH === this.cssHeight) {
+      return;
+    }
+    this.basePixelRatio = nextBase;
+    this.cssWidth = nextW;
+    this.cssHeight = nextH;
     const scale = this.basePixelRatio * this.preset.renderScale;
     this.composer.setPixelRatio(scale);
     this.composer.setSize(this.cssWidth, this.cssHeight);
@@ -345,10 +355,12 @@ export class PostFX {
       1 / Math.max(1, this.cssWidth * scale),
       1 / Math.max(1, this.cssHeight * scale),
     );
-    this.gtaoPass.setSize(
-      this.aoWidth(Math.round(this.cssWidth * scale)),
-      this.aoHeight(Math.round(this.cssHeight * scale)),
-    );
+    if (this.gtaoPass.enabled) {
+      this.gtaoPass.setSize(
+        this.aoWidth(Math.round(this.cssWidth * scale)),
+        this.aoHeight(Math.round(this.cssHeight * scale)),
+      );
+    }
   }
 
   private aoWidth(pixels: number): number {

@@ -24,10 +24,10 @@ export class PhysicsWorld {
     world.integrationParameters.maxCcdSubsteps = 4;
     const pw = new PhysicsWorld(world);
 
-    // Ground slab (expanded 500 x 500 half-extents covering the 640m x 640m world + waterfront)
+    // Ground slab (expanded 700 x 700 half-extents covering the 880m x 880m world + waterfront)
     const groundDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0);
     const groundBody = world.createRigidBody(groundDesc);
-    const groundCol = RAPIER.ColliderDesc.cuboid(500, 0.5, 500)
+    const groundCol = RAPIER.ColliderDesc.cuboid(700, 0.5, 700)
       .setFriction(1.0)
       .setCollisionGroups(STATIC_GROUPS);
     world.createCollider(groundCol, groundBody);

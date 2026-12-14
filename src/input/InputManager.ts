@@ -24,6 +24,7 @@ export class InputManager {
   private resetCarsQueued = false;
   private fireQueued = false;
   private fireHeld = false;
+  private adsHeld = false;
   private battleToggleQueued = false;
   private ytToggleQueued = false;
   private battleMode = false;
@@ -37,6 +38,7 @@ export class InputManager {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     this.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.domElement.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     this.domElement.addEventListener('wheel', this.onWheel, { passive: true });
@@ -104,7 +106,15 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
+  private onContextMenu = (e: MouseEvent): void => {
+    if (this.battleMode) e.preventDefault();
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.button === 2 && this.battleMode) {
+      this.adsHeld = true;
+      return;
+    }
     if (e.button === 0 && this.battleMode) {
       this.fireQueued = true;
       this.fireHeld = true;
@@ -146,9 +156,10 @@ export class InputManager {
     }
   }
 
-  private onPointerUp = (): void => {
+  private onPointerUp = (e: PointerEvent): void => {
     this.isDragging = false;
-    this.fireHeld = false;
+    if (e.button === 0) this.fireHeld = false;
+    if (e.button === 2) this.adsHeld = false;
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -272,6 +283,7 @@ export class InputManager {
       grenadeHeld: this.keys.has('KeyX'),
       firePressed,
       fireHeld: this.fireHeld,
+      adsHeld: this.adsHeld,
       battleTogglePressed,
       ytTogglePressed,
     };
@@ -281,6 +293,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     this.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.domElement.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     this.domElement.removeEventListener('wheel', this.onWheel);

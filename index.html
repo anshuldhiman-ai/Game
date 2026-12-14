@@ -97,6 +97,7 @@
         <button id="hud-audio-btn" type="button" class="pill mic-btn">🔊 Audio</button>
         <button id="hud-yt-btn" type="button" class="pill mic-btn" title="YouTube Song Player (Y)">🎵 YT Music (Y)</button>
         <button id="hud-battle-btn" type="button" class="pill mic-btn" title="Toggle AK-47 Battle Mode (B)">⚔️ Battle (B)</button>
+        <button id="hud-br-btn" type="button" class="pill mic-btn" title="Start Battle Royale Match">🪂 Battle Royale</button>
         <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset All Cars (U)">🔄 Reset Cars</button>
         <button id="hud-controls-btn" type="button" class="pill mic-btn" title="Controls Guide (H)">🎮 Controls (H)</button>
         <button id="hud-settings-btn" type="button" class="pill mic-btn" title="Controls & Display Settings">⚙️</button>
@@ -208,6 +209,54 @@
         <strong id="grenade-timer">3.5s</strong>
       </div>
 
+      <div id="br-hud" class="br-hud" hidden>
+        <div class="br-stats-row">
+          <span class="br-pill">👥 ALIVE <strong id="br-alive">11</strong></span>
+          <span class="br-pill">💀 KILLS <strong id="br-kills">0</strong></span>
+          <span class="br-pill">🌀 ZONE <strong id="br-zone">00:32</strong></span>
+          <span class="br-pill">🔫 <strong id="br-weapon">AK-47</strong></span>
+        </div>
+        <div class="br-bars">
+          <div class="br-bar-row">
+            <span>HP</span>
+            <div class="br-bar-track"><div id="br-hp-fill" class="br-bar-fill hp" style="width: 100%"></div></div>
+            <strong id="br-hp-val">100</strong>
+          </div>
+          <div class="br-bar-row">
+            <span>ARM</span>
+            <div class="br-bar-track"><div id="br-armor-fill" class="br-bar-fill armor" style="width: 0%"></div></div>
+            <strong id="br-armor-val">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div id="br-prompt" class="interact-prompt br-prompt" hidden>
+        Press <kbd>SPACE</kbd> to Jump from Dropship!
+      </div>
+
+      <div id="sniper-scope" class="sniper-scope" hidden>
+        <div class="scope-ring">
+          <div class="scope-line-h"></div>
+          <div class="scope-line-v"></div>
+          <div class="scope-dot"></div>
+        </div>
+      </div>
+
+      <div id="br-result-modal" class="controls-modal" hidden>
+        <div class="controls-modal-card br-result-card">
+          <h2 id="br-result-title">🏆 VIJETA #1</h2>
+          <p id="br-result-sub" class="br-result-sub">Winner Winner Desi Dinner!</p>
+          <div class="br-result-stats">
+            <div><span>Kills</span><strong id="br-res-kills">0</strong></div>
+            <div><span>Rank</span><strong id="br-res-rank">#1</strong></div>
+          </div>
+          <div class="lobby-actions">
+            <button id="br-play-again-btn" type="button" class="settings-action-btn">🪂 Play Again</button>
+            <button id="br-free-roam-btn" type="button" class="lobby-secondary-btn">🚗 Free Roam</button>
+          </div>
+        </div>
+      </div>
+
       <div class="hud-bottom-left">
         <div class="controls-box">
           <div class="ctrl-row"><span class="ctrl-label">Walk</span> <kbd>WASD</kbd> <kbd>Shift</kbd> Sprint <kbd>Space</kbd> <kbd>Q</kbd> Slap <kbd>X</kbd> Grenade</div>
@@ -241,6 +290,13 @@
             <small>KM/H</small>
           </div>
           <div class="rpm-track"><div id="hud-rpm-bar" class="rpm-fill"></div></div>
+          <div id="hud-fuel-wrap" class="fuel-wrap" hidden>
+            <div class="fuel-header">
+              <span class="fuel-label">⛽ FUEL</span>
+              <span id="hud-fuel-val" class="fuel-val">100%</span>
+            </div>
+            <div class="fuel-track"><div id="hud-fuel-bar" class="fuel-fill"></div></div>
+          </div>
           <div id="hud-mode" class="mode-label">ON FOOT</div>
         </div>
       </div>
