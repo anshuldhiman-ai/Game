@@ -446,7 +446,9 @@ export class GameApp {
 
     // Audio is the one subsystem a test cannot see in a screenshot, so expose
     // its state for a browser harness to assert on.
-    (window as unknown as { __audio?: () => unknown }).__audio = () => this.sound.debugState();
+    (window as unknown as { __audio?: () => unknown; __voice?: () => unknown }).__audio = () =>
+      this.sound.debugState();
+    (window as unknown as { __voice?: () => unknown }).__voice = () => this.voice.debugState();
   }
 
   private setupSkyAndLighting(): void {

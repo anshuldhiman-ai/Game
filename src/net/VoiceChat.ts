@@ -190,6 +190,9 @@ export class VoiceChat {
         }
         this.rawStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       }
+      for (const track of this.rawStream.getTracks()) {
+        track.enabled = true;
+      }
 
       const AudioCtx =
         window.AudioContext ||
@@ -347,16 +350,15 @@ export class VoiceChat {
     };
 
     const playRemoteStream = (stream: MediaStream) => {
+      // Pump Chromium's WebRTC jitter buffer with a muted <audio> element (never blocked by autoplay),
+      // and route actual audible output through WebAudio AudioContext -> GainNode -> destination.
       if (audio.srcObject !== stream) {
         audio.srcObject = stream;
       }
-      audio.muted = false;
-      audio.volume = this.remoteVolume;
-      void audio.play().catch(() => {
-        this.autoplayBlocked = true;
-        this.attachWebAudioFallback(entry, stream);
-        this.updateLiveLabel();
-      });
+      audio.muted = true;
+      audio.volume = 0;
+      void audio.play().catch(() => {});
+      this.attachWebAudioOutput(entry, stream);
     };
 
     pc.ontrack = (e) => {
@@ -403,17 +405,31 @@ export class VoiceChat {
     return entry;
   }
 
-  private attachWebAudioFallback(entry: PeerEntry, stream: MediaStream): void {
+  private attachWebAudioOutput(entry: PeerEntry, stream: MediaStream): void {
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!AudioCtx) {
+        entry.audio.muted = false;
+        entry.audio.volume = this.remoteVolume;
+        return;
+      }
       if (!this.remoteCtx) this.remoteCtx = new AudioCtx();
       if (this.remoteCtx.state === 'suspended') {
         void this.remoteCtx.resume().catch(() => {});
+        this.autoplayBlocked = this.remoteCtx.state === 'suspended';
+      } else {
+        this.autoplayBlocked = false;
       }
-      if (entry.webAudioSource) return;
+      if (entry.webAudioSource) {
+        entry.webAudioSource.disconnect();
+        entry.webAudioSource = undefined;
+      }
+      if (entry.webAudioGain) {
+        entry.webAudioGain.disconnect();
+        entry.webAudioGain = undefined;
+      }
       const src = this.remoteCtx.createMediaStreamSource(stream);
       const gain = this.remoteCtx.createGain();
       gain.gain.value = this.remoteVolume;
@@ -422,22 +438,51 @@ export class VoiceChat {
       entry.webAudioSource = src;
       entry.webAudioGain = gain;
     } catch {
-      // Fallback gracefully
+      entry.audio.muted = false;
+      entry.audio.volume = this.remoteVolume;
     }
   }
 
   private unlockRemoteAudio(): void {
     this.autoplayBlocked = false;
     if (this.remoteCtx?.state === 'suspended') {
-      void this.remoteCtx.resume().catch(() => {});
+      void this.remoteCtx.resume().catch(() => {
+        this.autoplayBlocked = true;
+      });
     }
     for (const entry of this.peers.values()) {
       if (entry.audio.srcObject && entry.audio.paused) {
-        void entry.audio.play().catch(() => {
-          this.autoplayBlocked = true;
-        });
+        void entry.audio.play().catch(() => {});
       }
     }
+  }
+
+  public debugState(): Record<string, unknown> {
+    return {
+      enabled: this.enabled,
+      localId: this.localId,
+      localTracks: this.localStream?.getAudioTracks().map((t) => ({
+        label: t.label,
+        enabled: t.enabled,
+        muted: t.muted,
+        readyState: t.readyState,
+      })) ?? [],
+      remoteCtxState: this.remoteCtx?.state ?? 'none',
+      remoteVolume: this.remoteVolume,
+      peers: Array.from(this.peers.entries()).map(([id, e]) => ({
+        id,
+        connectionState: e.pc.connectionState,
+        iceConnectionState: e.pc.iceConnectionState,
+        signalingState: e.pc.signalingState,
+        senders: e.pc.getSenders().map((s) => s.track?.readyState ?? 'null'),
+        receivers: e.pc.getReceivers().map((r) => ({
+          kind: r.track?.kind,
+          muted: r.track?.muted,
+          readyState: r.track?.readyState,
+        })),
+        webAudioConnected: Boolean(e.webAudioSource),
+      })),
+    };
   }
 
   private updateLiveLabel(): void {
