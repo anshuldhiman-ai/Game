@@ -350,15 +350,16 @@ export class VoiceChat {
     };
 
     const playRemoteStream = (stream: MediaStream) => {
-      // Pump Chromium's WebRTC jitter buffer with a muted <audio> element (never blocked by autoplay),
-      // and route actual audible output through WebAudio AudioContext -> GainNode -> destination.
       if (audio.srcObject !== stream) {
         audio.srcObject = stream;
       }
-      audio.muted = true;
-      audio.volume = 0;
-      void audio.play().catch(() => {});
-      this.attachWebAudioOutput(entry, stream);
+      audio.muted = false;
+      audio.volume = this.remoteVolume;
+      void audio.play().catch(() => {
+        this.autoplayBlocked = true;
+        this.attachWebAudioOutput(entry, stream);
+        this.updateLiveLabel();
+      });
     };
 
     pc.ontrack = (e) => {
@@ -377,14 +378,14 @@ export class VoiceChat {
           window.clearTimeout(entry.disconnectTimer);
           entry.disconnectTimer = undefined;
         }
-        if (audio.srcObject && audio.paused) {
-          void audio.play().catch(() => {
-            this.autoplayBlocked = true;
-          });
-        } else if (!audio.srcObject) {
-          const recvTrack = pc.getReceivers().find((r) => r.track?.kind === 'audio')?.track;
-          if (recvTrack) {
+        const recvTrack = pc.getReceivers().find((r) => r.track?.kind === 'audio')?.track;
+        if (recvTrack) {
+          if (!audio.srcObject) {
             playRemoteStream(new MediaStream([recvTrack]));
+          } else if (audio.paused) {
+            void audio.play().catch(() => {
+              this.autoplayBlocked = true;
+            });
           }
         }
       } else if (pc.connectionState === 'disconnected' && entry.disconnectTimer === undefined) {
@@ -451,8 +452,12 @@ export class VoiceChat {
       });
     }
     for (const entry of this.peers.values()) {
+      entry.audio.muted = false;
+      entry.audio.volume = this.remoteVolume;
       if (entry.audio.srcObject && entry.audio.paused) {
-        void entry.audio.play().catch(() => {});
+        void entry.audio.play().catch(() => {
+          this.autoplayBlocked = true;
+        });
       }
     }
   }
@@ -613,6 +618,17 @@ export class VoiceChat {
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         this.sendSignal(from, { type: 'answer', sdp: pc.localDescription! });
+
+        // Ensure remote receiver track is bound & playing even on renegotiation (recvonly -> sendrecv)
+        const recvTrack = pc.getReceivers().find((r) => r.track?.kind === 'audio')?.track;
+        if (recvTrack && !recvTrack.muted) {
+          entry.audio.srcObject = new MediaStream([recvTrack]);
+          entry.audio.muted = false;
+          entry.audio.volume = this.remoteVolume;
+          void entry.audio.play().catch(() => {
+            this.autoplayBlocked = true;
+          });
+        }
       } catch {
         // Ignore transient SDP race
       }
