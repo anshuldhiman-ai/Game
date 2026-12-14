@@ -80,7 +80,7 @@ export class PhysicsWorld {
     sy: number,
     sz: number,
     yaw: number,
-  ): void {
+  ): RAPIER.RigidBody {
     const half = yaw / 2;
     const q = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
     const bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, cz).setRotation(q);
@@ -89,6 +89,7 @@ export class PhysicsWorld {
       .setFriction(0.7)
       .setCollisionGroups(STATIC_GROUPS);
     this.world.createCollider(colDesc, body);
+    return body;
   }
 
   /** A static box tilted about X — used for drivable flyover ramps along Z. */

@@ -12,6 +12,8 @@ import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 export const MAX_PLAYERS_PER_ROOM = 10;
 
 const _remoteTargetQuat = new THREE.Quaternion();
+const _steerQ = new THREE.Quaternion();
+const _spinQ = new THREE.Quaternion();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 
 interface RemoteAvatar {
@@ -35,29 +37,35 @@ interface RemoteAvatar {
 
 function makeNameLabel(text: string): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 384;
+  canvas.height = 96;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.82)';
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
   ctx.beginPath();
-  ctx.roundRect(16, 10, 224, 44, 22);
+  ctx.roundRect(12, 10, 360, 76, 32);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 153, 51, 0.65)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  ctx.font = '600 22px Inter, Segoe UI, sans-serif';
-  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 34px Inter, Segoe UI, sans-serif';
+  ctx.fillStyle = '#fde047';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text.slice(0, 16), 128, 33);
+  ctx.fillText(text.slice(0, 16), 192, 49);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.2, 0.55, 1);
+  sprite.scale.set(4.0, 1.0, 1);
+  sprite.renderOrder = 999;
   return sprite;
 }
 
@@ -281,11 +289,20 @@ export class MultiplayerClient {
     return joinResult;
   }
 
+  private lastSentMode: string | null = null;
+  private lastSentVehicleIdx: number | undefined = undefined;
+
   public broadcastState(state: Omit<PlayerNetState, 'id' | 'timestamp'>): void {
     if (!this.channel) return;
     const now = performance.now();
-    if (now - this.lastBroadcastAt < 16) return;
+    const stateChanged =
+      state.mode !== this.lastSentMode || state.vehicleSpawnIndex !== this.lastSentVehicleIdx;
+    const isMoving = Math.abs(state.speed) > 0.15 || Math.abs(state.vy ?? 0) > 0.25;
+    const minInterval = stateChanged ? 0 : isMoving ? 40 : 110;
+    if (now - this.lastBroadcastAt < minInterval) return;
     this.lastBroadcastAt = now;
+    this.lastSentMode = state.mode;
+    this.lastSentVehicleIdx = state.vehicleSpawnIndex;
 
     void this.channel.send({
       type: 'broadcast',
@@ -672,15 +689,15 @@ export class MultiplayerClient {
   }
 
   public updateRemotes(dt: number): void {
-    const posAlpha = 1 - Math.exp(-22 * dt);
-    const rotAlpha = 1 - Math.exp(-24 * dt);
+    const posAlpha = 1 - Math.exp(-16 * dt);
+    const rotAlpha = 1 - Math.exp(-18 * dt);
     for (const remote of this.remotes.values()) {
       const t = remote.target;
       remote.packetAge += dt;
 
-      // Dead-reckon along velocity between 20Hz network ticks so high-speed
-      // vehicles & walking players glide smoothly without 50ms stop-go jitter.
-      if (remote.packetAge < 0.35) {
+      // Dead-reckon along velocity between 25Hz network ticks so high-speed
+      // vehicles & walking players glide smoothly without jitter.
+      if (remote.packetAge < 0.25) {
         const { vx, vy, vz, yawRate } = t;
         if (
           typeof vx === 'number' &&
@@ -713,13 +730,18 @@ export class MultiplayerClient {
 
         const def = findVehicle(vid);
         const fallbackY = Math.max(...def.spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]));
-        remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, remote.predX, posAlpha);
-        remote.vehicleGroup.position.y = THREE.MathUtils.lerp(
-          remote.vehicleGroup.position.y,
-          Number.isFinite(t.vy) ? remote.predY : (t.ry ?? fallbackY),
-          posAlpha,
+        const targetY = Number.isFinite(t.vy) ? remote.predY : (t.ry ?? fallbackY);
+        const distJump = Math.hypot(
+          remote.predX - remote.vehicleGroup.position.x,
+          remote.predZ - remote.vehicleGroup.position.z,
         );
-        remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
+        if (distJump > 25) {
+          remote.vehicleGroup.position.set(remote.predX, targetY, remote.predZ);
+        } else {
+          remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, remote.predX, posAlpha);
+          remote.vehicleGroup.position.y = THREE.MathUtils.lerp(remote.vehicleGroup.position.y, targetY, posAlpha);
+          remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
+        }
         if (
           Number.isFinite(t.rqx) &&
           Number.isFinite(t.rqy) &&
@@ -742,9 +764,9 @@ export class MultiplayerClient {
               const w = vis.inPlaceWheels[i];
               const specIdx = w.specIndex ?? i;
               const isFront = def.spec.wheels[specIdx]?.steer ?? false;
-              const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, isFront ? t.rsteer : 0);
-              const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, remote.wheelSpin);
-              w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
+              _steerQ.setFromAxisAngle(w.up, isFront ? t.rsteer : 0);
+              _spinQ.setFromAxisAngle(w.axle, remote.wheelSpin);
+              w.object.quaternion.copy(w.rest).multiply(_steerQ).multiply(_spinQ);
             }
           } else {
             for (let i = 0; i < vis.wheels.length && i < def.spec.wheels.length; i++) {

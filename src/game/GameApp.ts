@@ -74,6 +74,11 @@ export class GameApp {
     speed: number;
     baseSpeed: number;
     route: 'inner' | 'outer' | 'rajpath';
+    knockTimer: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    vYaw: number;
   }> = [];
   private aiTrafficAccum = 0;
   private crowdAccum = 0;
@@ -651,6 +656,11 @@ export class GameApp {
         speed: cfg.speed,
         baseSpeed: cfg.speed,
         route: cfg.route,
+        knockTimer: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        vYaw: 0,
       });
     }
   }
@@ -1206,6 +1216,12 @@ export class GameApp {
           this.demolishStructure(d.id, true);
         }
       }
+      for (const d of this.landmarks.destructibles) {
+        if (d.destroyed) continue;
+        if (Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 2.4) {
+          this.demolishStructure(d.id, true);
+        }
+      }
 
       // Bulldozer crushes & launches other cars in front of its blade
       for (let vi = 0; vi < this.vehicles.length; vi++) {
@@ -1244,9 +1260,50 @@ export class GameApp {
     // ---- Vehicle -> pedestrian collisions ---------------------------------
     this.resolvePedestrianHits();
 
+    // ---- Player Vehicle / Bulldozer -> AI Traffic Crash Physics -----------
+    if (this.mode === 'driving' && av && av.group.position.y < 3.0) {
+      const hitRadius = av.definition.spec.half[0] + 1.2;
+      const isBulldozer = av.definition.id === 'bulldozer';
+      const playerSpeed = Math.abs(av.speed);
+      for (const ai of this.aiTraffic) {
+        if (ai.knockTimer > 0) continue;
+        const dx = ai.mesh.group.position.x - av.group.position.x;
+        const dz = ai.mesh.group.position.z - av.group.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < hitRadius && dist > 0.001) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const impact = Math.max(8, playerSpeed + ai.speed * 0.5);
+          ai.knockTimer = 2.4;
+          ai.vx = nx * (isBulldozer ? 26 : Math.min(24, impact * 0.85));
+          ai.vy = isBulldozer ? 10.5 : Math.min(7.5, 2.5 + impact * 0.22);
+          ai.vz = nz * (isBulldozer ? 26 : Math.min(24, impact * 0.85));
+          ai.vYaw = (Math.random() > 0.5 ? 1 : -1) * (6 + Math.random() * 6);
+
+          if (!isBulldozer) {
+            const m = av.definition.spec.mass;
+            const bounce = Math.min(6.5, impact * 0.28);
+            av.physics.body.applyImpulse({ x: -nx * m * bounce, y: m * 0.4, z: -nz * m * bounce }, true);
+            if (impact > 20 && !av.isBurning) {
+              av.applyExplosionDamage(1);
+              this.mp.sendCarDamage(this.activeIndex, av.damageHits);
+            }
+          } else {
+            this.gta.triggerBloodFlash('BULLDOZER TRAFFIC CRUSH!');
+          }
+
+          const intensity = Math.min(1, impact / 22);
+          this.sound.playCrash(Math.max(0.45, intensity), 'metal');
+          this.gta.reportCrash(Math.max(0.35, intensity * 0.85));
+          this.spawnSlapEffect(ai.mesh.group.position);
+        }
+      }
+    }
+
     // Check if an AI vehicle strikes the player on foot -> instant WASTED!
     if (this.mode === 'foot' && this.wastedTimer === 0 && this.player.transitionMode === 'none' && this.giantTimer === 0) {
       for (const ai of this.aiTraffic) {
+        if (ai.knockTimer > 0) continue;
         if (this.player.group.position.distanceTo(ai.mesh.group.position) < 1.65) {
           this.wastedTimer = 2.4;
           this.sound.playCrash(1.0, 'soft');
@@ -1673,7 +1730,7 @@ export class GameApp {
   }
 
   private demolishStructure(structureId: string, broadcast: boolean): void {
-    const d = this.world.destroyStructure(structureId);
+    const d = this.world.destroyStructure(structureId) ?? this.landmarks.destroyStructure(structureId);
     if (!d) return;
     if (broadcast) {
       this.mp.sendDemolish(structureId);
@@ -2001,9 +2058,18 @@ export class GameApp {
       if (!hit && m.age > 0.12) {
         for (const d of this.world.destructibles) {
           if (d.destroyed) continue;
-          if (Math.hypot(m.pos.x - d.cx, m.pos.z - d.cz) < d.radius + 1.5 && m.pos.y < 14) {
+          if (Math.hypot(m.pos.x - d.cx, m.pos.z - d.cz) < d.radius + 1.5 && m.pos.y < 60) {
             hit = true;
             break;
+          }
+        }
+        if (!hit) {
+          for (const d of this.landmarks.destructibles) {
+            if (d.destroyed) continue;
+            if (Math.hypot(m.pos.x - d.cx, m.pos.z - d.cz) < d.radius + 1.5 && m.pos.y < 60) {
+              hit = true;
+              break;
+            }
           }
         }
       }
@@ -2070,6 +2136,12 @@ export class GameApp {
 
     // Real Rapier physics shockwave + visible damage & fire on nearby vehicles + destroy structures
     for (const d of this.world.destructibles) {
+      if (d.destroyed) continue;
+      if (Math.hypot(d.cx - pos.x, d.cz - pos.z) < blastRadius + d.radius * 0.5) {
+        this.demolishStructure(d.id, true);
+      }
+    }
+    for (const d of this.landmarks.destructibles) {
       if (d.destroyed) continue;
       if (Math.hypot(d.cx - pos.x, d.cz - pos.z) < blastRadius + d.radius * 0.5) {
         this.demolishStructure(d.id, true);
@@ -2989,6 +3061,27 @@ export class GameApp {
     );
 
     for (const ai of this.aiTraffic) {
+      if (ai.knockTimer > 0) {
+        ai.knockTimer -= dt;
+        ai.mesh.group.position.x += ai.vx * dt;
+        ai.mesh.group.position.z += ai.vz * dt;
+        ai.vy -= 22 * dt;
+        ai.mesh.group.position.y += ai.vy * dt;
+        if (ai.mesh.group.position.y < 0) {
+          ai.mesh.group.position.y = 0;
+          ai.vy = Math.abs(ai.vy) * 0.35;
+          ai.vx *= 0.72;
+          ai.vz *= 0.72;
+        }
+        ai.mesh.group.rotation.y += ai.vYaw * dt;
+        if (ai.knockTimer <= 0) {
+          ai.knockTimer = 0;
+          ai.speed = ai.baseSpeed * 0.5;
+          ai.mesh.group.position.y = 0;
+        }
+        continue;
+      }
+
       const perimeter =
         ai.route === 'outer' ? outerPerimeter : ai.route === 'rajpath' ? rajpathLen : innerPerimeter;
 
@@ -3201,21 +3294,26 @@ export class GameApp {
       const shortName = f.name.slice(0, 8);
 
       if (inBounds) {
-        ctx.fillStyle = 'rgba(236, 72, 153, 0.32)';
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.38)';
         ctx.beginPath();
-        ctx.arc(fx, fy, 7, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 9.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#f472b6';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(fx, fy, 3.8, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 5.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#fdf2f8';
-        ctx.font = 'bold 8.5px sans-serif';
+
+        ctx.font = 'bold 12px sans-serif';
+        const tw = ctx.measureText(shortName).width;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(fx - tw / 2 - 4, fy - 22, tw + 8, 15);
+        ctx.fillStyle = '#fde047';
         ctx.textAlign = 'center';
-        ctx.fillText(shortName, fx, fy - 8);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(shortName, fx, fy - 14.5);
       } else {
         const cx = Math.max(pad, Math.min(size - pad, fx));
         const cy = Math.max(pad, Math.min(size - pad, fy));
@@ -3225,16 +3323,23 @@ export class GameApp {
         ctx.rotate(ang);
         ctx.fillStyle = '#f472b6';
         ctx.beginPath();
-        ctx.moveTo(6, 0);
-        ctx.lineTo(-4, 4);
-        ctx.lineTo(-4, -4);
+        ctx.moveTo(7, 0);
+        ctx.lineTo(-5, 5);
+        ctx.lineTo(-5, -5);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
-        ctx.fillStyle = '#fbcfe8';
-        ctx.font = 'bold 8px sans-serif';
+
+        const edgeLabel = `${shortName} ${distM}m`;
+        ctx.font = 'bold 11px sans-serif';
+        const tw = ctx.measureText(edgeLabel).width;
+        const ly = cy + (cy > size / 2 ? -14 : 14);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(cx - tw / 2 - 4, ly - 7.5, tw + 8, 15);
+        ctx.fillStyle = '#fde047';
         ctx.textAlign = 'center';
-        ctx.fillText(`${shortName} ${distM}m`, cx, cy + (cy > size / 2 ? -9 : 11));
+        ctx.textBaseline = 'middle';
+        ctx.fillText(edgeLabel, cx, ly);
       }
     }
 

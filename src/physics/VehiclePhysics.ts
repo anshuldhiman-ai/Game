@@ -580,7 +580,7 @@ export class RapierVehicle {
 
     const driveWheels = spec.wheels.filter((w) => w.drive).length || 1;
 
-    if (spec.flightMode === 'helicopter') {
+    if (spec.flightMode === 'helicopter' && spec.label !== 'Garuda Bulldozer') {
       // Helicopter skids/wheels only brake when parked or settling; cyclic thrust handles movement.
       if (!controls.hasDriver || (this.groundedFraction > 0.1 && this.rotorSpeed < 0.35)) {
         brake = 1;

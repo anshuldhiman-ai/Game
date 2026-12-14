@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { DestructibleStructure } from './IndiaWorld';
 import { makeAsphaltMaps, surfaceMaterial } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
 
@@ -164,6 +165,7 @@ function makeCanvasTexture(
  */
 export class CityLandmarks {
   public readonly group = new THREE.Group();
+  public readonly destructibles: DestructibleStructure[] = [];
 
   private physics: PhysicsWorld;
   private metroTrain!: THREE.Group;
@@ -200,6 +202,9 @@ export class CityLandmarks {
     this.buildRailwayFatak(physics);
     this.buildNhaiGantries(physics);
 
+    for (const d of this.destructibles) {
+      mergeStaticMeshesByMaterial(d.mesh);
+    }
     const skipSet = new Set<THREE.Object3D>([
       this.metroTrain,
       this.expressTrain,
@@ -207,8 +212,24 @@ export class CityLandmarks {
       ...this.fatakBarriers,
       ...this.tollBeacons,
       ...this.fatakLights,
+      ...this.destructibles.map((d) => d.mesh),
     ]);
     mergeStaticMeshesByMaterial(this.group, skipSet);
+  }
+
+  public destroyStructure(id: string): DestructibleStructure | null {
+    const d = this.destructibles.find((item) => item.id === id);
+    if (!d || d.destroyed) return null;
+    d.destroyed = true;
+    d.mesh.visible = false;
+    for (const body of d.bodies) {
+      try {
+        this.physics.world.removeRigidBody(body);
+      } catch {
+        // Already removed
+      }
+    }
+    return d;
   }
 
   /**
@@ -475,6 +496,7 @@ export class CityLandmarks {
   // ---------------------------------------------------------------------------
   private buildRajMandirTalkies(physics: PhysicsWorld): void {
     const cinema = new THREE.Group();
+    const cinemaBodies: RAPIER.RigidBody[] = [];
     const cx = -56;
     const cz = 69;
 
@@ -505,7 +527,7 @@ export class CityLandmarks {
     hall.castShadow = true;
     hall.receiveShadow = true;
     cinema.add(hall);
-    physics.addStaticBox(cx, 5.5, cz, 22, 11, 16);
+    cinemaBodies.push(physics.addStaticBox(cx, 5.5, cz, 22, 11, 16));
 
     // Art-Deco stepped crown tower on front (-Z side, z = 61.5)
     const crownBase = new THREE.Mesh(new THREE.BoxGeometry(11, 3.2, 2.2), magentaMat);
@@ -596,7 +618,7 @@ export class CityLandmarks {
     boothBody.position.set(boothX, 1.4, boothZ);
     boothBody.castShadow = true;
     cinema.add(boothBody);
-    physics.addStaticBox(boothX, 1.4, boothZ, 2.6, 2.8, 2.2);
+    cinemaBodies.push(physics.addStaticBox(boothX, 1.4, boothZ, 2.6, 2.8, 2.2));
 
     const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.35, 2.6), magentaMat);
     boothRoof.position.set(boothX, 2.95, boothZ);
@@ -665,6 +687,17 @@ export class CityLandmarks {
     }
 
     this.group.add(cinema);
+    this.destructibles.push({
+      id: 'raj-mandir-talkies',
+      name: 'Raj Mandir Talkies',
+      mesh: cinema,
+      bodies: cinemaBodies,
+      cx,
+      cz,
+      radius: 15,
+      color: 0xb8146b,
+      destroyed: false,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -672,6 +705,7 @@ export class CityLandmarks {
   // ---------------------------------------------------------------------------
   private buildBharatFuelStation(physics: PhysicsWorld): void {
     const station = new THREE.Group();
+    const fuelBodies: RAPIER.RigidBody[] = [];
     const sx = 56;
     const sz = 68;
 
@@ -753,7 +787,7 @@ export class CityLandmarks {
       pillar.position.set(px, 2.75, pz);
       pillar.castShadow = true;
       station.add(pillar);
-      physics.addStaticBox(px, 2.75, pz, 0.7, 5.5, 0.7);
+      fuelBodies.push(physics.addStaticBox(px, 2.75, pz, 0.7, 5.5, 0.7));
     }
 
     // 4 Fuel dispenser islands arranged in 2 rows x 2 columns
@@ -779,7 +813,7 @@ export class CityLandmarks {
       island.position.set(ix, 0.12, iz);
       island.receiveShadow = true;
       station.add(island);
-      physics.addStaticBox(ix, 0.9, iz, 3.2, 1.8, 1.5);
+      fuelBodies.push(physics.addStaticBox(ix, 0.9, iz, 3.2, 1.8, 1.5));
 
       // Two fuel pumps per island
       for (const offset of [-0.8, 0.8]) {
@@ -823,7 +857,7 @@ export class CityLandmarks {
     kiosk.castShadow = true;
     kiosk.receiveShadow = true;
     station.add(kiosk);
-    physics.addStaticBox(kioskX, 1.8, kioskZ, 10, 3.6, 4.2);
+    fuelBodies.push(physics.addStaticBox(kioskX, 1.8, kioskZ, 10, 3.6, 4.2));
 
     const kioskTrim = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.65, 4.4), orangeMat);
     kioskTrim.position.set(kioskX, 3.45, kioskZ);
@@ -836,7 +870,7 @@ export class CityLandmarks {
     pylonPole.position.set(pylonX, 3.1, pylonZ);
     pylonPole.castShadow = true;
     station.add(pylonPole);
-    physics.addStaticBox(pylonX, 3.1, pylonZ, 1.2, 6.2, 0.8);
+    fuelBodies.push(physics.addStaticBox(pylonX, 3.1, pylonZ, 1.2, 6.2, 0.8));
 
     const pylonBoard = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.6, 0.5), blueMat);
     pylonBoard.position.set(pylonX, 4.8, pylonZ);
@@ -880,6 +914,17 @@ export class CityLandmarks {
     station.add(priceFront);
 
     this.group.add(station);
+    this.destructibles.push({
+      id: 'bharat-petroleum',
+      name: 'Bharat Petroleum Station',
+      mesh: station,
+      bodies: fuelBodies,
+      cx: sx,
+      cz: sz,
+      radius: 14,
+      color: 0xf36c13,
+      destroyed: false,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -888,6 +933,7 @@ export class CityLandmarks {
   private buildIndiaGatePlaza(physics: PhysicsWorld): void {
     const gz = 122;
     const gate = new THREE.Group();
+    const gateBodies: RAPIER.RigidBody[] = [];
 
     const buffMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xd8be94, roughness: 0.84 }), 'stone');
     const buffLightMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xe6d2ae, roughness: 0.8 }), 'stone');
@@ -925,7 +971,7 @@ export class CityLandmarks {
       pier.receiveShadow = true;
       gate.add(pier);
 
-      physics.addStaticBox(px, pierH / 2, gz, pierW + 0.5, pierH, pierD + 0.5);
+      gateBodies.push(physics.addStaticBox(px, pierH / 2, gz, pierW + 0.5, pierH, pierD + 0.5));
 
       // Decorative recessed side arch niche
       const niche = new THREE.Mesh(new THREE.BoxGeometry(0.25, 7.5, 3.2), darkStoneMat);
@@ -1007,7 +1053,7 @@ export class CityLandmarks {
     jyotiBase.position.set(jyotiX, 0.45, jyotiZ);
     jyotiBase.castShadow = true;
     gate.add(jyotiBase);
-    physics.addStaticBox(jyotiX, 0.45, jyotiZ, 3.0, 0.9, 3.0);
+    gateBodies.push(physics.addStaticBox(jyotiX, 0.45, jyotiZ, 3.0, 0.9, 3.0));
 
     const flame = new THREE.Mesh(
       new THREE.ConeGeometry(0.28, 0.75, 10),
@@ -1017,6 +1063,17 @@ export class CityLandmarks {
     gate.add(flame);
 
     this.group.add(gate);
+    this.destructibles.push({
+      id: 'india-gate',
+      name: 'India Gate',
+      mesh: gate,
+      bodies: gateBodies,
+      cx: 0,
+      cz: gz,
+      radius: 13,
+      color: 0xd8be94,
+      destroyed: false,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1506,21 +1563,23 @@ export class CityLandmarks {
     // 1. Airport Terminal Building shifted 12m East to (178, z = 54)
     const tx = 178;
     const tz = 54;
+    const termGroup = new THREE.Group();
+    complex.add(termGroup);
     const termBody = new THREE.Mesh(new THREE.BoxGeometry(11, 8.5, 32), concreteMat);
     termBody.position.set(tx, 4.25, tz);
     termBody.castShadow = true;
     termBody.receiveShadow = true;
-    complex.add(termBody);
-    physics.addStaticBox(tx, 4.25, tz, 11, 8.5, 32);
+    termGroup.add(termBody);
+    const termCollider = physics.addStaticBox(tx, 4.25, tz, 11, 8.5, 32);
 
     const termGlass = new THREE.Mesh(new THREE.BoxGeometry(11.3, 5.2, 28), glassMat);
     termGlass.position.set(tx, 4.6, tz);
-    complex.add(termGlass);
+    termGroup.add(termGlass);
 
     const termRoof = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.7, 35), darkSteelMat);
     termRoof.position.set(tx - 0.8, 8.85, tz);
     termRoof.castShadow = true;
-    complex.add(termRoof);
+    termGroup.add(termRoof);
 
     const signTex = makeCanvasTexture(512, 96, (ctx, w, h) => {
       ctx.fillStyle = '#0f172a';
@@ -1539,61 +1598,99 @@ export class CityLandmarks {
       new THREE.MeshBasicMaterial({ map: signTex }),
     );
     signBoard.position.set(tx - 5.65, 7.6, tz);
-    complex.add(signBoard);
+    termGroup.add(signBoard);
+    this.destructibles.push({
+      id: 'airport-terminal',
+      name: 'Airport Terminal',
+      mesh: termGroup,
+      bodies: [termCollider],
+      cx: tx,
+      cz: tz,
+      radius: 17,
+      color: 0xd1d5db,
+      destroyed: false,
+    });
 
     // 2. Air Traffic Control (ATC) Tower shifted 12m East to (178, z = 28)
     const ax = 178;
     const az = 28;
+    const atcGroup = new THREE.Group();
+    complex.add(atcGroup);
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.6, 22, 3.6), concreteMat);
     shaft.position.set(ax, 11, az);
     shaft.castShadow = true;
     shaft.receiveShadow = true;
-    complex.add(shaft);
-    physics.addStaticBox(ax, 11, az, 3.6, 22, 3.6);
+    atcGroup.add(shaft);
+    const atcCollider = physics.addStaticBox(ax, 11, az, 3.6, 22, 3.6);
 
     const cabBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.8, 6.8), darkSteelMat);
     cabBase.position.set(ax, 22.4, az);
     cabBase.castShadow = true;
-    complex.add(cabBase);
+    atcGroup.add(cabBase);
 
     const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.2, 6.2), glassMat);
     cabGlass.position.set(ax, 24.4, az);
-    complex.add(cabGlass);
+    atcGroup.add(cabGlass);
 
     const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.6, 7.2), darkSteelMat);
     cabRoof.position.set(ax, 26.3, az);
     cabRoof.castShadow = true;
-    complex.add(cabRoof);
+    atcGroup.add(cabRoof);
 
     const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 4.2, 8), darkSteelMat);
     radarMast.position.set(ax, 28.7, az);
-    complex.add(radarMast);
+    atcGroup.add(radarMast);
+    this.destructibles.push({
+      id: 'airport-atc',
+      name: 'ATC Control Tower',
+      mesh: atcGroup,
+      bodies: [atcCollider],
+      cx: ax,
+      cz: az,
+      radius: 5.5,
+      color: 0x0ea5e9,
+      destroyed: false,
+    });
 
     // 3. Aircraft Hangar shifted 12m East to (178, z = 92) — open bay facing -X toward the runway
     const hx = 178;
     const hz = 92;
+    const hangarGroup = new THREE.Group();
+    complex.add(hangarGroup);
+    const hangarBodies: RAPIER.RigidBody[] = [];
     const hangarBack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 8.2, 22), hangarMat);
     hangarBack.position.set(hx + 5.6, 4.1, hz);
     hangarBack.castShadow = true;
     hangarBack.receiveShadow = true;
-    complex.add(hangarBack);
-    physics.addStaticBox(hx + 5.6, 4.1, hz, 0.8, 8.2, 22);
+    hangarGroup.add(hangarBack);
+    hangarBodies.push(physics.addStaticBox(hx + 5.6, 4.1, hz, 0.8, 8.2, 22));
 
     for (const side of [-1, 1]) {
       const sideWall = new THREE.Mesh(new THREE.BoxGeometry(12, 8.2, 0.8), hangarMat);
       sideWall.position.set(hx, 4.1, hz + side * 10.6);
       sideWall.castShadow = true;
       sideWall.receiveShadow = true;
-      complex.add(sideWall);
-      physics.addStaticBox(hx, 4.1, hz + side * 10.6, 12, 8.2, 0.8);
+      hangarGroup.add(sideWall);
+      hangarBodies.push(physics.addStaticBox(hx, 4.1, hz + side * 10.6, 12, 8.2, 0.8));
     }
 
     const hangarRoof = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.7, 22.8), darkSteelMat);
     hangarRoof.position.set(hx, 8.55, hz);
     hangarRoof.castShadow = true;
     hangarRoof.receiveShadow = true;
-    complex.add(hangarRoof);
-    physics.addStaticBox(hx, 8.55, hz, 12.8, 0.7, 22.8);
+    hangarGroup.add(hangarRoof);
+    hangarBodies.push(physics.addStaticBox(hx, 8.55, hz, 12.8, 0.7, 22.8));
+    this.destructibles.push({
+      id: 'airport-hangar',
+      name: 'Aircraft Hangar',
+      mesh: hangarGroup,
+      bodies: hangarBodies,
+      cx: hx,
+      cz: hz,
+      radius: 13,
+      color: 0x64748b,
+      destroyed: false,
+    });
 
     // 4. Unified 3-Pad Airport Heliport (x = 164, z = 132, 148, 164)
     const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
@@ -1672,45 +1769,59 @@ export class CityLandmarks {
     const boomWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
 
     // 5 Toll Islands separating 4 wide lanes (z = -187.5, -182.5, -177.5, -172.5)
+    const tollStruct = new THREE.Group();
+    plaza.add(tollStruct);
+    const tollBodies: RAPIER.RigidBody[] = [];
     const islandZs = [-190, -185, -180, -175, -170];
     for (const [idx, iz] of islandZs.entries()) {
       const island = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.36, 0.82), concreteMat);
       island.position.set(tollX, 0.18, iz);
       island.castShadow = true;
       island.receiveShadow = true;
-      plaza.add(island);
-      physics.addStaticBox(tollX, 0.18, iz, 7.6, 0.36, 0.82);
+      tollStruct.add(island);
+      tollBodies.push(physics.addStaticBox(tollX, 0.18, iz, 7.6, 0.36, 0.82));
 
       // Canopy support pillar on every island
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
       col.position.set(tollX - 2.6, 2.75, iz);
       col.castShadow = true;
-      plaza.add(col);
-      physics.addStaticBox(tollX - 2.6, 2.75, iz, 0.45, 5.2, 0.45);
+      tollStruct.add(col);
+      tollBodies.push(physics.addStaticBox(tollX - 2.6, 2.75, iz, 0.45, 5.2, 0.45));
 
       const col2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
       col2.position.set(tollX + 2.6, 2.75, iz);
       col2.castShadow = true;
-      plaza.add(col2);
-      physics.addStaticBox(tollX + 2.6, 2.75, iz, 0.45, 5.2, 0.45);
+      tollStruct.add(col2);
+      tollBodies.push(physics.addStaticBox(tollX + 2.6, 2.75, iz, 0.45, 5.2, 0.45));
 
       // Toll Booth cabin on the 3 inner islands + outer islands
       if (idx > 0 && idx < islandZs.length - 1) {
         const booth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.5, 0.78), concreteMat);
         booth.position.set(tollX, 1.55, iz);
         booth.castShadow = true;
-        plaza.add(booth);
-        physics.addStaticBox(tollX, 1.55, iz, 2.8, 2.5, 0.78);
+        tollStruct.add(booth);
+        tollBodies.push(physics.addStaticBox(tollX, 1.55, iz, 2.8, 2.5, 0.78));
 
         const win = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.1, 0.82), boothGlassMat);
         win.position.set(tollX, 1.85, iz);
-        plaza.add(win);
+        tollStruct.add(win);
 
         const trim = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.28, 0.84), nhaiOrangeMat);
         trim.position.set(tollX, 2.85, iz);
-        plaza.add(trim);
+        tollStruct.add(trim);
       }
     }
+    this.destructibles.push({
+      id: 'toll-plaza',
+      name: 'NHAI Toll Plaza',
+      mesh: tollStruct,
+      bodies: tollBodies,
+      cx: tollX,
+      cz: tollZ,
+      radius: 13,
+      color: 0x0f3b82,
+      destroyed: false,
+    });
 
     // Overhead NHAI FASTag Canopy
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.75, 22.8), nhaiBlueMat);
@@ -2117,6 +2228,7 @@ export class CityLandmarks {
         });
       });
 
+    let gantryIdx = 0;
     const addGantry = (
       gx: number,
       gz: number,
@@ -2125,6 +2237,7 @@ export class CityLandmarks {
       backTex: THREE.CanvasTexture,
     ) => {
       const g = new THREE.Group();
+      const gBodies: RAPIER.RigidBody[] = [];
       const halfSpan = 8.4; // Clear of 14m road width (±7m)
       const height = 6.2;
 
@@ -2135,7 +2248,7 @@ export class CityLandmarks {
         pole.position.set(px, (height + 0.6) / 2, pz);
         pole.castShadow = true;
         g.add(pole);
-        physics.addStaticBox(px, (height + 0.6) / 2, pz, 0.5, height + 0.6, 0.5);
+        gBodies.push(physics.addStaticBox(px, (height + 0.6) / 2, pz, 0.5, height + 0.6, 0.5));
       }
 
       const beamLen = halfSpan * 2 + 0.8;
@@ -2168,6 +2281,17 @@ export class CityLandmarks {
       }
       g.add(frontFace, backFace);
       gantries.add(g);
+      this.destructibles.push({
+        id: `nhai-gantry-${gantryIdx++}`,
+        name: 'NHAI Highway Signboard',
+        mesh: g,
+        bodies: gBodies,
+        cx: gx,
+        cz: gz,
+        radius: 9.0,
+        color: 0x0f3b82,
+        destroyed: false,
+      });
     };
 
     // 1. Kartavya Path East (x = 38, z = 14) — Airport, Bharat Petroleum & India Gate

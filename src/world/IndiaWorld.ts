@@ -2101,23 +2101,38 @@ export class IndiaWorld {
       [-26, 20.8, 0], [26, 20.8, 0], [-54, 20.8, 0], [54, 20.8, 0],
     ];
 
-    for (const [x, z, armDir] of lampCoords) {
+    for (let lIdx = 0; lIdx < lampCoords.length; lIdx++) {
+      const [x, z, armDir] = lampCoords[lIdx];
+      const lampGroup = new THREE.Group();
+      this.group.add(lampGroup);
+
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 5.6, 10), poleMat);
       pole.position.set(x, 2.8, z);
       pole.castShadow = true;
-      this.group.add(pole);
+      lampGroup.add(pole);
 
       const armX = armDir !== 0 ? x + armDir * 0.75 : x;
       const armZ = armDir === 0 ? z + (z < 14 ? 0.75 : -0.75) : z;
       const arm = new THREE.Mesh(new THREE.BoxGeometry(armDir !== 0 ? 1.5 : 0.14, 0.12, armDir === 0 ? 1.5 : 0.14), poleMat);
       arm.position.set((x + armX) / 2, 5.55, (z + armZ) / 2);
-      this.group.add(arm);
+      lampGroup.add(arm);
 
       const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.28), this.lampBulbMat);
       bulb.position.set(armX, 5.46, armZ);
-      this.group.add(bulb);
+      lampGroup.add(bulb);
 
-      this.physics.addStaticBox(x, 2.8, z, 0.35, 5.6, 0.35);
+      const lampBody = this.physics.addStaticBox(x, 2.8, z, 0.35, 5.6, 0.35);
+      this.destructibles.push({
+        id: `street-lamp-${lIdx}`,
+        name: `Street Lamp #${lIdx + 1}`,
+        mesh: lampGroup,
+        bodies: [lampBody],
+        cx: x,
+        cz: z,
+        radius: 1.4,
+        color: 0x475569,
+        destroyed: false,
+      });
     }
   }
 
@@ -2184,12 +2199,13 @@ export class IndiaWorld {
     const towerD = 22;
 
     const towerGroup = new THREE.Group();
+    const nwBodies: RAPIER.RigidBody[] = [];
     const core = new THREE.Mesh(new THREE.BoxGeometry(towerW, towerH, towerD), towerConcreteMat);
     core.position.set(hx, towerH / 2, hz);
     core.castShadow = true;
     core.receiveShadow = true;
     towerGroup.add(core);
-    this.physics.addStaticBox(hx, towerH / 2, hz, towerW, towerH, towerD);
+    nwBodies.push(this.physics.addStaticBox(hx, towerH / 2, hz, towerW, towerH, towerD));
 
     // Curtain-wall glass bands
     for (let fy = 5; fy < towerH - 2; fy += 5) {
@@ -2243,6 +2259,17 @@ export class IndiaWorld {
 
     towerGroup.add(roofPad);
     this.group.add(towerGroup);
+    this.destructibles.push({
+      id: 'nw-skyscraper',
+      name: 'NW Helipad Skyscraper',
+      mesh: towerGroup,
+      bodies: nwBodies,
+      cx: hx,
+      cz: hz,
+      radius: 15,
+      color: 0x0f2942,
+      destroyed: false,
+    });
 
     // 2. Additional outer-district skyscrapers (safely inside outer quadrants, clear of roads)
     const outerTowers: Array<[number, number, number, number, number, number]> = [
@@ -2251,13 +2278,17 @@ export class IndiaWorld {
       [-42, 142, 22, 24, 18, 0x1e293b],
       [140, -142, 20, 28, 20, 0x0f3b4c],
     ];
-    for (const [tx, tz, tw, th, td, glassColor] of outerTowers) {
+    for (let oIdx = 0; oIdx < outerTowers.length; oIdx++) {
+      const [tx, tz, tw, th, td, glassColor] = outerTowers[oIdx];
+      const oGroup = new THREE.Group();
+      this.group.add(oGroup);
+
       const bldg = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), towerConcreteMat);
       bldg.position.set(tx, th / 2, tz);
       bldg.castShadow = true;
       bldg.receiveShadow = true;
-      this.group.add(bldg);
-      this.physics.addStaticBox(tx, th / 2, tz, tw, th, td);
+      oGroup.add(bldg);
+      const oBody = this.physics.addStaticBox(tx, th / 2, tz, tw, th, td);
 
       const glassMat = new THREE.MeshPhysicalMaterial({
         color: glassColor,
@@ -2268,8 +2299,20 @@ export class IndiaWorld {
       for (let fy = 4; fy < th - 1.5; fy += 4.5) {
         const band = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.25, 2.3, td + 0.25), glassMat);
         band.position.set(tx, fy, tz);
-        this.group.add(band);
+        oGroup.add(band);
       }
+
+      this.destructibles.push({
+        id: `outer-tower-${oIdx}`,
+        name: `City Skyscraper #${oIdx + 1}`,
+        mesh: oGroup,
+        bodies: [oBody],
+        cx: tx,
+        cz: tz,
+        radius: 14,
+        color: glassColor,
+        destroyed: false,
+      });
     }
   }
 
@@ -2865,6 +2908,7 @@ export class IndiaWorld {
     const cx = -260;
     const cz = -260;
     const hawa = new THREE.Group();
+    const bodies: RAPIER.RigidBody[] = [];
 
     const pinkMat = wetTag(
       new THREE.MeshStandardMaterial({ color: 0xde7373, roughness: 0.78, bumpMap: this.stoneBump, bumpScale: 0.03 }),
@@ -2879,7 +2923,7 @@ export class IndiaWorld {
     plinth.position.set(cx, 0.7, cz);
     plinth.receiveShadow = true;
     hawa.add(plinth);
-    this.physics.addStaticBox(cx, 0.7, cz, 34, 1.4, 18);
+    bodies.push(this.physics.addStaticBox(cx, 0.7, cz, 34, 1.4, 18));
 
     // 5 stepped pyramid tiers of the Pink Palace facade
     const tiers: Array<[number, number, number, number]> = [
@@ -2896,7 +2940,7 @@ export class IndiaWorld {
       block.position.set(cx, yBase + h / 2, cz);
       block.receiveShadow = true;
       hawa.add(block);
-      this.physics.addStaticBox(cx, yBase + h / 2, cz, w, h, d);
+      bodies.push(this.physics.addStaticBox(cx, yBase + h / 2, cz, w, h, d));
 
       // Cream cornice trim along each tier
       const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.35, d + 0.6), creamMat);
@@ -2937,6 +2981,17 @@ export class IndiaWorld {
     }
 
     this.group.add(hawa);
+    this.destructibles.push({
+      id: 'hawa-mahal',
+      name: 'Hawa Mahal',
+      mesh: hawa,
+      bodies,
+      cx,
+      cz,
+      radius: 18,
+      color: 0xde7373,
+      destroyed: false,
+    });
   }
 
   /**
@@ -2946,6 +3001,7 @@ export class IndiaWorld {
     const cx = 265;
     const cz = 250;
     const stadium = new THREE.Group();
+    const bodies: RAPIER.RigidBody[] = [];
 
     const turfMat = wetTag(new THREE.MeshStandardMaterial({ color: 0x2d7a36, roughness: 0.88 }), 'grass');
     const pitchMat = new THREE.MeshStandardMaterial({ color: 0xd4b483, roughness: 0.9 });
@@ -2961,17 +3017,17 @@ export class IndiaWorld {
     outfield.rotation.x = -Math.PI / 2;
     outfield.position.set(cx, 0.06, cz);
     outfield.receiveShadow = true;
-    stadium.add(outfield);
+    this.group.add(outfield);
 
     const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 20), pitchMat);
     pitch.rotation.x = -Math.PI / 2;
     pitch.position.set(cx, 0.07, cz);
-    stadium.add(pitch);
+    this.group.add(pitch);
 
     const boundaryRing = new THREE.Mesh(new THREE.RingGeometry(36.5, 37.1, 48), lineMat);
     boundaryRing.rotation.x = -Math.PI / 2;
     boundaryRing.position.set(cx, 0.075, cz);
-    stadium.add(boundaryRing);
+    this.group.add(boundaryRing);
 
     // Circular tiered stands (24 radial bowl segments)
     const segs = 24;
@@ -2997,7 +3053,7 @@ export class IndiaWorld {
       stadium.add(highTier);
 
       // Physics collider per stadium bowl segment
-      this.physics.addStaticBoxYaw(cx + cos * 49, 5.5, cz + sin * 49, 14.5, 11, 13, -ang + Math.PI / 2);
+      bodies.push(this.physics.addStaticBoxYaw(cx + cos * 49, 5.5, cz + sin * 49, 14.5, 11, 13, -ang + Math.PI / 2));
     }
 
     // 4 Tall Floodlight Towers at the diagonal corners
@@ -3013,7 +3069,7 @@ export class IndiaWorld {
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 28, 10), steelMat);
       mast.position.set(tx, 14, tz);
       stadium.add(mast);
-      this.physics.addStaticBox(tx, 14, tz, 1.8, 28, 1.8);
+      bodies.push(this.physics.addStaticBox(tx, 14, tz, 1.8, 28, 1.8));
 
       const head = new THREE.Mesh(new THREE.BoxGeometry(8.5, 4.2, 0.9), steelMat);
       head.position.set(tx, 28.5, tz);
@@ -3027,6 +3083,17 @@ export class IndiaWorld {
     }
 
     this.group.add(stadium);
+    this.destructibles.push({
+      id: 'cricket-stadium',
+      name: 'Cricket Stadium',
+      mesh: stadium,
+      bodies,
+      cx,
+      cz,
+      radius: 56,
+      color: 0xea580c,
+      destroyed: false,
+    });
   }
 
   /**
@@ -3036,6 +3103,7 @@ export class IndiaWorld {
     const cx = 260;
     const cz = -240;
     const charminar = new THREE.Group();
+    const bodies: RAPIER.RigidBody[] = [];
 
     const limeMat = wetTag(
       new THREE.MeshStandardMaterial({ color: 0xe6d5b8, roughness: 0.78, bumpMap: this.stoneBump, bumpScale: 0.03 }),
@@ -3069,7 +3137,7 @@ export class IndiaWorld {
       pier.position.set(px, 7.2, pz);
       pier.receiveShadow = true;
       charminar.add(pier);
-      this.physics.addStaticBox(px, 7.2, pz, 5.2, 14, 5.2);
+      bodies.push(this.physics.addStaticBox(px, 7.2, pz, 5.2, 14, 5.2));
 
       // Tall Octagonal/Cylindrical Minaret shaft
       const minaret = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.85, 18, 12), limeMat);
@@ -3111,6 +3179,17 @@ export class IndiaWorld {
     }
 
     this.group.add(charminar);
+    this.destructibles.push({
+      id: 'charminar',
+      name: 'Charminar Chowk',
+      mesh: charminar,
+      bodies,
+      cx,
+      cz,
+      radius: 14,
+      color: 0xe6d5b8,
+      destroyed: false,
+    });
   }
 
   private buildBoundaryWalls(): void {

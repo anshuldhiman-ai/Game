@@ -345,6 +345,7 @@ export const SUPERCAR: VehicleSpec = {
 
 export const BULLDOZER: VehicleSpec = {
   label: 'Garuda Bulldozer',
+  flightMode: 'helicopter',
   half: [1.55, 1.35, 2.75],
   colliderOffset: [0, 0.15, 0.1],
   mass: 18500,
@@ -352,7 +353,7 @@ export const BULLDOZER: VehicleSpec = {
   engineForce: 145000,
   handbrakeForce: 62000,
   reverseForce: 95000,
-  topSpeed: 32,
+  topSpeed: 58,
   antiRollStiffness: 680000,
   downforce: 0.15,
   maxSteer: 0.65,

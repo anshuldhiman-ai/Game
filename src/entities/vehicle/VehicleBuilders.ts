@@ -1294,6 +1294,61 @@ function buildBulldozer(spec: VehicleSpec): VehicleVisual {
     box(root, 0.12, 0.65, 0.28, bladeSteel, sx, 0.55, -2.55, 0.02);
   }
 
+  // Swept Flight Wings, Wingtip Beacons & Under-Wing Turbofan Pods
+  const wingGlowRed = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 2.5,
+  });
+  const wingGlowGreen = new THREE.MeshStandardMaterial({
+    color: 0x22c55e,
+    emissive: 0x22c55e,
+    emissiveIntensity: 2.5,
+  });
+  const thrustGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  for (const side of [-1, 1] as const) {
+    // Main swept wing panel
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.14, 1.45), yellow);
+    wing.position.set(side * 2.75, 1.75, -0.35);
+    wing.rotation.y = side * -0.18;
+    wing.rotation.z = side * 0.06;
+    wing.castShadow = true;
+    root.add(wing);
+
+    // Dark steel leading-edge reinforcement spar
+    const spar = new THREE.Mesh(new THREE.BoxGeometry(3.32, 0.16, 0.28), darkSteel);
+    spar.position.set(side * 2.75, 1.76, 0.25);
+    spar.rotation.y = side * -0.18;
+    spar.rotation.z = side * 0.06;
+    root.add(spar);
+
+    // Angled winglet + navigation light
+    const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.75, 0.95), yellow);
+    winglet.position.set(side * 4.38, 2.15, -0.65);
+    winglet.rotation.z = side * -0.18;
+    winglet.castShadow = true;
+    root.add(winglet);
+
+    const navLight = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 8, 8),
+      side < 0 ? wingGlowRed : wingGlowGreen,
+    );
+    navLight.position.set(side * 4.44, 2.52, -0.65);
+    root.add(navLight);
+
+    // Under-wing jet thruster pod
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 1.45, 12), darkSteel);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(side * 2.45, 1.38, -0.45);
+    pod.castShadow = true;
+    root.add(pod);
+
+    const nozzleGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.12, 12), thrustGlowMat);
+    nozzleGlow.rotation.x = Math.PI / 2;
+    nozzleGlow.position.set(side * 2.45, 1.38, -1.2);
+    root.add(nozzleGlow);
+  }
+
   // Headlamps & rear brake lamps
   const lampMat = new THREE.MeshStandardMaterial({
     color: 0xfff5dc,
