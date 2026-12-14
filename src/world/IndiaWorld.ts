@@ -378,6 +378,8 @@ export class IndiaWorld {
     this.buildRamMandir();
     this.buildHelipad();
     this.buildExpandedCityAndRooftopHelipad();
+    this.buildTajHotel();
+    this.buildTwinTowers();
     this.buildIndianNeighborhood();
     this.buildTreesAndLamps();
     this.buildRajasthanTharDesert();
@@ -2269,6 +2271,237 @@ export class IndiaWorld {
         this.group.add(band);
       }
     }
+  }
+
+  /**
+   * Taj Mahal Palace Hotel (Mumbai Marine Drive style) at (-156, 56), facing West (-X) toward the sea.
+   */
+  private buildTajHotel(): void {
+    const cx = -156;
+    const cz = 56;
+    const hotelGroup = new THREE.Group();
+    this.group.add(hotelGroup);
+    const bodies: RAPIER.RigidBody[] = [];
+
+    const stoneMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xe7d8c3, roughness: 0.72, metalness: 0.08 }),
+      'stone',
+    );
+    const terracottaMat = new THREE.MeshStandardMaterial({
+      color: 0xa63429,
+      roughness: 0.48,
+      metalness: 0.14,
+    });
+    const trimCreamMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0xf8f1e5, roughness: 0.55, metalness: 0.08 }),
+      'stone',
+    );
+    const windowMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1e3a5f,
+      roughness: 0.14,
+      metalness: 0.55,
+      clearcoat: 0.85,
+    });
+    const warmGlowMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.28, metalness: 0.85 });
+
+    // Ground promenade plinth
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(24, 1.2, 42), trimCreamMat);
+    plinth.position.set(cx, 0.6, cz);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    hotelGroup.add(plinth);
+    bodies.push(this.physics.addStaticBox(cx, 0.6, cz, 24, 1.2, 42));
+
+    // Main heritage palace facade block (width X=18, height Y=15, length Z=38)
+    const mainH = 15;
+    const mainBlock = new THREE.Mesh(new THREE.BoxGeometry(18, mainH, 38), stoneMat);
+    mainBlock.position.set(cx, 1.2 + mainH / 2, cz);
+    mainBlock.castShadow = true;
+    mainBlock.receiveShadow = true;
+    hotelGroup.add(mainBlock);
+    bodies.push(this.physics.addStaticBox(cx, 1.2 + mainH / 2, cz, 18, mainH, 38));
+
+    // Horizontal arched balcony bands along 3 storeys
+    for (const fy of [4.2, 8.2, 12.2]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.55, 38.5), trimCreamMat);
+      band.position.set(cx, fy, cz);
+      hotelGroup.add(band);
+
+      // Arched window bays along West (sea-facing) and East sides
+      for (let dz = -15; dz <= 15; dz += 5) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(18.65, 2.1, 2.2), windowMat);
+        win.position.set(cx, fy + 1.5, cz + dz);
+        hotelGroup.add(win);
+      }
+    }
+
+    // Sloped terracotta cornice roof
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(19.2, 1.1, 39.2), terracottaMat);
+    cornice.position.set(cx, 16.75, cz);
+    cornice.castShadow = true;
+    hotelGroup.add(cornice);
+
+    // Iconic central red ribbed dome & drum
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.6, 4.2, 24), trimCreamMat);
+    drum.position.set(cx, 19.4, cz);
+    drum.castShadow = true;
+    hotelGroup.add(drum);
+
+    const centralDome = new THREE.Mesh(
+      new THREE.SphereGeometry(5.3, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      terracottaMat,
+    );
+    centralDome.position.set(cx, 21.3, cz);
+    centralDome.castShadow = true;
+    hotelGroup.add(centralDome);
+
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.32, 3.2, 12), goldMat);
+    spire.position.set(cx, 27.6, cz);
+    hotelGroup.add(spire);
+    bodies.push(this.physics.addStaticBox(cx, 22, cz, 10.5, 10, 10.5));
+
+    // Corner chhatri turrets on all 4 corners
+    for (const [dx, dz] of [[-7.2, -16.5], [7.2, -16.5], [-7.2, 16.5], [7.2, 16.5]]) {
+      const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 3.6, 14), trimCreamMat);
+      turretBase.position.set(cx + dx, 18.8, cz + dz);
+      hotelGroup.add(turretBase);
+      const turretDome = new THREE.Mesh(
+        new THREE.SphereGeometry(2.2, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        terracottaMat,
+      );
+      turretDome.position.set(cx + dx, 20.5, cz + dz);
+      hotelGroup.add(turretDome);
+    }
+
+    // Sea-facing grand portico canopy on West (-X) side
+    const portico = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.7, 10), trimCreamMat);
+    portico.position.set(cx - 11.2, 5.2, cz);
+    portico.castShadow = true;
+    hotelGroup.add(portico);
+    for (const pz of [cz - 4.2, cz + 4.2]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 4.2, 12), trimCreamMat);
+      col.position.set(cx - 12.8, 3.1, pz);
+      hotelGroup.add(col);
+      bodies.push(this.physics.addStaticBox(cx - 12.8, 3.1, pz, 1.0, 4.2, 1.0));
+    }
+
+    // Warm entrance lantern glow
+    const entranceLight = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.4, 6.2), warmGlowMat);
+    entranceLight.position.set(cx - 9.05, 3.0, cz);
+    hotelGroup.add(entranceLight);
+
+    this.destructibles.push({
+      id: 'taj-hotel',
+      name: 'Taj Mahal Palace Hotel',
+      mesh: hotelGroup,
+      bodies,
+      cx,
+      cz,
+      radius: 24,
+      color: 0xa63429,
+      destroyed: false,
+    });
+  }
+
+  /**
+   * Twin Towers (44m glass-and-steel skyscrapers with elevated skybridge) at (-42, -152) and (-42, -124).
+   */
+  private buildTwinTowers(): void {
+    const twinGroup = new THREE.Group();
+    this.group.add(twinGroup);
+    const bodies: RAPIER.RigidBody[] = [];
+
+    const steelMat = wetTag(
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.65 }),
+      'stone',
+    );
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0c2d48,
+      roughness: 0.12,
+      metalness: 0.75,
+      clearcoat: 0.95,
+    });
+    const goldTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.3,
+      metalness: 0.8,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+    const tx = -42;
+    const towerZPositions = [-152, -124];
+    const baseW = 16;
+    const baseD = 16;
+    const mainH = 38;
+
+    // Shared 2-level podium base
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(19, 3.2, 48), steelMat);
+    podium.position.set(tx, 1.6, -138);
+    podium.castShadow = true;
+    podium.receiveShadow = true;
+    twinGroup.add(podium);
+    bodies.push(this.physics.addStaticBox(tx, 1.6, -138, 19, 3.2, 48));
+
+    for (const tz of towerZPositions) {
+      // Lower & mid tower shaft
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(baseW, mainH, baseD), glassMat);
+      shaft.position.set(tx, 3.2 + mainH / 2, tz);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      twinGroup.add(shaft);
+      bodies.push(this.physics.addStaticBox(tx, 3.2 + mainH / 2, tz, baseW, mainH, baseD));
+
+      // Structural steel mullion rings every 4.5m
+      for (let fy = 6.5; fy < 40; fy += 4.5) {
+        const ring = new THREE.Mesh(new THREE.BoxGeometry(baseW + 0.4, 0.5, baseD + 0.4), steelMat);
+        ring.position.set(tx, fy, tz);
+        twinGroup.add(ring);
+      }
+
+      // Setback upper crown (41.2m -> 47.2m)
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(11.5, 6.0, 11.5), steelMat);
+      crown.position.set(tx, 44.2, tz);
+      crown.castShadow = true;
+      twinGroup.add(crown);
+      bodies.push(this.physics.addStaticBox(tx, 44.2, tz, 11.5, 6.0, 11.5));
+
+      const crownBand = new THREE.Mesh(new THREE.BoxGeometry(12.0, 0.7, 12.0), goldTrimMat);
+      crownBand.position.set(tx, 47.3, tz);
+      twinGroup.add(crownBand);
+
+      // Spire & aviation warning beacon
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.65, 8.5, 10), steelMat);
+      spire.position.set(tx, 51.8, tz);
+      twinGroup.add(spire);
+
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), beaconMat);
+      beacon.position.set(tx, 56.2, tz);
+      twinGroup.add(beacon);
+    }
+
+    // Elevated Skybridge connecting Tower A (-152) and Tower B (-124) at y = 26m
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.4, 14), glassMat);
+    bridgeDeck.position.set(tx, 26, -138);
+    bridgeDeck.castShadow = true;
+    twinGroup.add(bridgeDeck);
+    bodies.push(this.physics.addStaticBox(tx, 26, -138, 7.2, 3.4, 14));
+
+    const bridgeRoof = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.45, 14.4), goldTrimMat);
+    bridgeRoof.position.set(tx, 27.9, -138);
+    twinGroup.add(bridgeRoof);
+
+    this.destructibles.push({
+      id: 'twin-towers',
+      name: 'Twin Towers',
+      mesh: twinGroup,
+      bodies,
+      cx: tx,
+      cz: -138,
+      radius: 26,
+      color: 0x0c2d48,
+      destroyed: false,
+    });
   }
 
   private buildRajasthanTharDesert(): void {

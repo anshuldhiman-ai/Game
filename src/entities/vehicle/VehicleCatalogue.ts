@@ -185,10 +185,10 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: numbe
   { id: 'bulldozer', x: 39, z: 100, yaw: -Math.PI / 2, color: 0xf59e0b },
   { id: 'bus', x: 39, z: 107, yaw: -Math.PI / 2 },
   { id: 'bus-v2', x: 39, z: 114, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  // Helipads (H1 India Gate, H2 NW Rooftop, H3 Airport) & 5 Airport Parking Bays
-  { id: 'helicopter', x: 58, z: 110, yaw: -Math.PI / 2, color: 0x1e293b },
-  { id: 'chopper-rudra', x: -140, y: 36.4, z: -140, yaw: 0, color: 0x334155 },
-  { id: 'chopper-vip', x: 164, z: 140, yaw: -Math.PI / 2, color: 0xfef3c7 },
+  // Unified Airport Heliport (3 Helipads at x=164, z=132, 148, 164) & 5 Airport Plane Bays
+  { id: 'helicopter', x: 164, z: 132, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'chopper-rudra', x: 164, z: 148, yaw: -Math.PI / 2, color: 0x334155 },
+  { id: 'chopper-vip', x: 164, z: 164, yaw: -Math.PI / 2, color: 0xfef3c7 },
   { id: 'plane', x: 162, z: 36, yaw: -Math.PI / 2, color: 0xf8fafc },
   { id: 'rafale', x: 162, z: 54, yaw: -Math.PI / 2, color: 0x64748b },
   { id: 'b2-bomber', x: 162, z: 74, yaw: -Math.PI / 2, color: 0x1e293b },

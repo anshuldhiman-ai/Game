@@ -67,6 +67,40 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(url && key && !url.includes('your-project-id') && !key.includes('your-anon-key'));
 }
 
+const HELI_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
+  [0.34, 0.72, 0.88],   // Seat 1: Co-pilot (front right)
+  [-0.38, 0.68, -0.05], // Seat 2: Rear left
+  [0.38, 0.68, -0.05],  // Seat 3: Rear right (max 4 total including pilot)
+];
+const BUS_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
+  [0.62, 0.42, 1.2],
+  [-0.62, 0.42, 1.2],
+  [0.62, 0.42, -0.4],
+  [-0.62, 0.42, -0.4],
+];
+
+function isMultiSeatVehicle(id?: string): boolean {
+  return id === 'bus' || id === 'bus-v2' || id === 'helicopter' || id === 'chopper-rudra' || id === 'chopper-vip';
+}
+
+function isHelicopterVehicle(id?: string): boolean {
+  return id === 'helicopter' || id === 'chopper-rudra' || id === 'chopper-vip';
+}
+
+export function getMultiSeatOffset(vehicleId: string | undefined, seatIndex: number): [number, number, number] {
+  const list = isHelicopterVehicle(vehicleId) ? HELI_PASSENGER_SEATS : BUS_PASSENGER_SEATS;
+  return list[Math.max(0, Math.min(list.length - 1, seatIndex - 1))] ?? list[0];
+}
+
+export interface MultiSeatTarget {
+  id: string;
+  name: string;
+  dist: number;
+  vehicleId: string;
+  freeSeatIndex: number;
+  full: boolean;
+}
+
 export class MultiplayerClient {
   public readonly localId = crypto.randomUUID();
   private supabase: SupabaseClient | null = null;
@@ -441,30 +475,75 @@ export class MultiplayerClient {
     return { id: bestId, name: this.remotes.get(bestId)!.target.name, hitPos, headshot: bestHead };
   }
 
-  public findNearestRemoteBus(pos: THREE.Vector3): { id: string; name: string; dist: number } | null {
-    let best: { id: string; name: string; dist: number } | null = null;
+  public findNearestRemoteMultiSeat(pos: THREE.Vector3): MultiSeatTarget | null {
+    let best: MultiSeatTarget | null = null;
     for (const [id, remote] of this.remotes.entries()) {
-      if (remote.target.mode !== 'driving' || (remote.target.vehicleId !== 'bus' && remote.target.vehicleId !== 'bus-v2')) continue;
-      const dx = pos.x - remote.vehicleGroup.position.x;
-      const dz = pos.z - remote.vehicleGroup.position.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 6.8 && (!best || dist < best.dist)) {
-        best = { id, name: remote.target.name, dist };
+      const vid = remote.target.vehicleId;
+      if (remote.target.mode !== 'driving' || !isMultiSeatVehicle(vid)) continue;
+      const dist = pos.distanceTo(remote.vehicleGroup.position);
+      const maxRange = isHelicopterVehicle(vid) ? 6.2 : 6.8;
+      if (dist < maxRange && (!best || dist < best.dist)) {
+        const seats = isHelicopterVehicle(vid) ? HELI_PASSENGER_SEATS : BUS_PASSENGER_SEATS;
+        const used = new Set<number>();
+        for (const r of this.remotes.values()) {
+          if (r.target.ridingVehiclePeerId === id && typeof r.target.ridingSeatIndex === 'number') {
+            used.add(r.target.ridingSeatIndex);
+          }
+        }
+        let freeSeatIndex = -1;
+        for (let s = 1; s <= seats.length; s++) {
+          if (!used.has(s)) {
+            freeSeatIndex = s;
+            break;
+          }
+        }
+        best = {
+          id,
+          name: remote.target.name,
+          dist,
+          vehicleId: vid!,
+          freeSeatIndex,
+          full: freeSeatIndex === -1,
+        };
       }
     }
     return best;
   }
 
-  public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number; speed: number } | null {
+  public getRemoteMultiSeatPose(
+    id: string,
+    seatIndex = 1,
+  ): {
+    pos: THREE.Vector3;
+    quat: THREE.Quaternion;
+    yaw: number;
+    speed: number;
+    vehicleId: string;
+    seatLocal: [number, number, number];
+  } | null {
     const remote = this.remotes.get(id);
-    if (!remote || remote.target.mode !== 'driving' || (remote.target.vehicleId !== 'bus' && remote.target.vehicleId !== 'bus-v2')) {
+    const vid = remote?.target.vehicleId;
+    if (!remote || remote.target.mode !== 'driving' || !isMultiSeatVehicle(vid)) {
       return null;
     }
     return {
       pos: remote.vehicleGroup.position.clone(),
+      quat: remote.vehicleGroup.quaternion.clone(),
       yaw: remote.vehicleGroup.rotation.y,
       speed: remote.target.speed,
+      vehicleId: vid!,
+      seatLocal: getMultiSeatOffset(vid, seatIndex),
     };
+  }
+
+  public findNearestRemoteBus(pos: THREE.Vector3): { id: string; name: string; dist: number } | null {
+    const m = this.findNearestRemoteMultiSeat(pos);
+    return m ? { id: m.id, name: m.name, dist: m.dist } : null;
+  }
+
+  public getRemoteBusPose(id: string): { pos: THREE.Vector3; yaw: number; speed: number } | null {
+    const p = this.getRemoteMultiSeatPose(id, 1);
+    return p ? { pos: p.pos, yaw: p.yaw, speed: p.speed } : null;
   }
 
   private upsertRemote(state: PlayerNetState): void {
@@ -593,8 +672,8 @@ export class MultiplayerClient {
   }
 
   public updateRemotes(dt: number): void {
-    const posAlpha = 1 - Math.exp(-15 * dt);
-    const rotAlpha = 1 - Math.exp(-18 * dt);
+    const posAlpha = 1 - Math.exp(-22 * dt);
+    const rotAlpha = 1 - Math.exp(-24 * dt);
     for (const remote of this.remotes.values()) {
       const t = remote.target;
       remote.packetAge += dt;
@@ -687,6 +766,13 @@ export class MultiplayerClient {
           }
           remote.character.playAnimation('Idle', dt);
 
+          if (isHelicopterVehicle(vid)) {
+            const mainRotor = vis.root.getObjectByName('heli-main-rotor');
+            if (mainRotor) mainRotor.rotation.y += dt * 32;
+            const tailRotor = vis.root.getObjectByName('heli-tail-rotor');
+            if (tailRotor) tailRotor.rotation.x += dt * 42;
+          }
+
           // Sync remote vehicle brake & reverse lights
           vis.brakeLightMat.emissiveIntensity = THREE.MathUtils.lerp(
             vis.brakeLightMat.emissiveIntensity,
@@ -750,6 +836,25 @@ export class MultiplayerClient {
         remote.vehicleGroup.visible = false;
         if (remote.vehicleBody) {
           remote.vehicleBody.setEnabled(false);
+        }
+        const hostPeer = t.ridingVehiclePeerId ? this.remotes.get(t.ridingVehiclePeerId) : undefined;
+        if (hostPeer && hostPeer.target.mode === 'driving' && isMultiSeatVehicle(hostPeer.target.vehicleId)) {
+          remote.character.isSeated = true;
+          if (remote.character.group.parent !== this.scene) {
+            this.scene.add(remote.character.group);
+          }
+          const [sx, sy, sz] = getMultiSeatOffset(hostPeer.target.vehicleId, t.ridingSeatIndex ?? 1);
+          const seatWorld = new THREE.Vector3(sx, sy - 0.38, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
+          remote.character.group.position.copy(hostPeer.vehicleGroup.position).add(seatWorld);
+          remote.character.group.quaternion.copy(hostPeer.vehicleGroup.quaternion);
+          remote.character.group.scale.setScalar(1);
+          remote.character.playAnimation('Idle', dt);
+          remote.label.position.set(
+            remote.character.group.position.x,
+            remote.character.group.position.y + 1.9,
+            remote.character.group.position.z,
+          );
+          continue;
         }
         remote.character.isSeated = false;
         remote.character.isCrouching = Boolean(t.crouching);

@@ -144,8 +144,14 @@ function fbm(width: number, height: number, base: number): Float32Array {
  * Weathered Indian bitumen: coarse aggregate, tar repair patches, polished
  * wheel tracks, a centre line and painted edge lines.
  */
+let cachedAsphaltMaps: SurfaceMaps | null = null;
+let cachedJunctionMaps: SurfaceMaps | null = null;
+let cachedGrassMaps: SurfaceMaps | null = null;
+const cachedSandMaps = new Map<number, SurfaceMaps>();
+
 export function makeAsphaltMaps(): SurfaceMaps {
-  const S = 512;
+  if (cachedAsphaltMaps) return cachedAsphaltMaps;
+  const S = 256;
   const repeat = 6;
 
   // --- height ---------------------------------------------------------------
@@ -272,16 +278,18 @@ export function makeAsphaltMaps(): SurfaceMaps {
   rctx.fillRect(32, 0, 5, S);
   rctx.fillRect(S - 37, 0, 5, S);
 
-  return {
+  cachedAsphaltMaps = {
     albedo: finishAlbedo(alb.c, repeat),
     normal: heightToNormal(hgt.c, 3.4, repeat),
     roughness: finishData(rough.c, repeat),
   };
+  return cachedAsphaltMaps;
 }
 
 /** Junction pads: same asphalt, zebra crossings on all four approaches. */
 export function makeJunctionMaps(): SurfaceMaps {
-  const S = 512;
+  if (cachedJunctionMaps) return cachedJunctionMaps;
+  const S = 256;
   const maps = makeAsphaltMaps();
   const { c, ctx } = canvas(S);
 
@@ -312,16 +320,18 @@ export function makeJunctionMaps(): SurfaceMaps {
   const tex = configureSampling(new THREE.CanvasTexture(c), 1);
   tex.colorSpace = THREE.SRGBColorSpace;
 
-  return {
+  cachedJunctionMaps = {
     albedo: tex,
     normal: maps.normal,
     roughness: maps.roughness,
   };
+  return cachedJunctionMaps;
 }
 
 /** Turf: rich organic patches, high-contrast grass blades, clover & dry earth. */
 export function makeGrassMaps(): SurfaceMaps {
-  const S = 512;
+  if (cachedGrassMaps) return cachedGrassMaps;
+  const S = 256;
   const repeat = 40;
 
   const hgt = canvas(S);
@@ -416,11 +426,12 @@ export function makeGrassMaps(): SurfaceMaps {
     rough.ctx.fill();
   }
 
-  return {
+  cachedGrassMaps = {
     albedo: finishAlbedo(alb.c, repeat),
     normal: heightToNormal(hgt.c, 2.75, repeat),
     roughness: finishData(rough.c, repeat),
   };
+  return cachedGrassMaps;
 }
 
 /**
@@ -428,7 +439,9 @@ export function makeGrassMaps(): SurfaceMaps {
  * and fine quartz grain that tiles seamlessly across the Rajasthan desert.
  */
 export function makeSandMaps(repeat = 8): SurfaceMaps {
-  const S = 512;
+  const existing = cachedSandMaps.get(repeat);
+  if (existing) return existing;
+  const S = 256;
 
   const hgt = canvas(S);
   const heights = fbm(S, S, 10);
@@ -483,11 +496,13 @@ export function makeSandMaps(repeat = 8): SurfaceMaps {
   alb.ctx.putImageData(aimg, 0, 0);
   rough.ctx.putImageData(rimg, 0, 0);
 
-  return {
+  const result = {
     albedo: finishAlbedo(alb.c, repeat),
     normal: heightToNormal(hgt.c, 1.45, repeat),
     roughness: finishData(rough.c, repeat),
   };
+  cachedSandMaps.set(repeat, result);
+  return result;
 }
 
 /**

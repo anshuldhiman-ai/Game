@@ -1595,45 +1595,46 @@ export class CityLandmarks {
     complex.add(hangarRoof);
     physics.addStaticBox(hx, 8.55, hz, 12.8, 0.7, 22.8);
 
-    // 4. 3rd Airport Helipad (H3) at (164, 140)
-    const h3 = new THREE.Group();
-    h3.position.set(164, 0.06, 140);
+    // 4. Unified 3-Pad Airport Heliport (x = 164, z = 132, 148, 164)
+    const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const hBarGeo = new THREE.PlaneGeometry(0.65, 4.2);
+    const hPadGeo = new THREE.CylinderGeometry(6.8, 7.0, 0.12, 24);
+    const hRingGeo = new THREE.RingGeometry(5.2, 5.7, 24);
+    const hPadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
+    const hRingMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
+    const hBeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
 
-    const h3Pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.8, 7.0, 0.12, 32),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 }),
-    );
-    h3Pad.receiveShadow = true;
-    h3.add(h3Pad);
+    for (const hzPos of [132, 148, 164]) {
+      const hPadGroup = new THREE.Group();
+      hPadGroup.position.set(164, 0.06, hzPos);
 
-    const h3Ring = new THREE.Mesh(
-      new THREE.RingGeometry(5.2, 5.7, 32),
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide }),
-    );
-    h3Ring.rotation.x = -Math.PI / 2;
-    h3Ring.position.y = 0.065;
-    h3.add(h3Ring);
+      const hPad = new THREE.Mesh(hPadGeo, hPadMat);
+      hPad.receiveShadow = true;
+      hPadGroup.add(hPad);
 
-    const h3Mat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-    const h3BarGeo = new THREE.PlaneGeometry(0.65, 4.2);
-    for (const sx of [-1.25, 1.25]) {
-      const bar = new THREE.Mesh(h3BarGeo, h3Mat);
-      bar.rotation.x = -Math.PI / 2;
-      bar.position.set(sx, 0.068, 0);
-      h3.add(bar);
+      const hRing = new THREE.Mesh(hRingGeo, hRingMat);
+      hRing.rotation.x = -Math.PI / 2;
+      hRing.position.y = 0.065;
+      hPadGroup.add(hRing);
+
+      for (const sx of [-1.25, 1.25]) {
+        const bar = new THREE.Mesh(hBarGeo, hMat);
+        bar.rotation.x = -Math.PI / 2;
+        bar.position.set(sx, 0.068, 0);
+        hPadGroup.add(bar);
+      }
+      const hCross = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.65), hMat);
+      hCross.rotation.x = -Math.PI / 2;
+      hCross.position.y = 0.068;
+      hPadGroup.add(hCross);
+
+      for (const [bx, bz] of [[-5.8, -5.8], [5.8, -5.8], [-5.8, 5.8], [5.8, 5.8]]) {
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), hBeaconMat);
+        beacon.position.set(bx, 0.14, bz);
+        hPadGroup.add(beacon);
+      }
+      complex.add(hPadGroup);
     }
-    const h3Cross = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.65), h3Mat);
-    h3Cross.rotation.x = -Math.PI / 2;
-    h3Cross.position.y = 0.068;
-    h3.add(h3Cross);
-
-    const h3BeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-    for (const [bx, bz] of [[-5.8, -5.8], [5.8, -5.8], [-5.8, 5.8], [5.8, 5.8]]) {
-      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), h3BeaconMat);
-      beacon.position.set(bx, 0.14, bz);
-      h3.add(beacon);
-    }
-    complex.add(h3);
 
     this.group.add(complex);
   }

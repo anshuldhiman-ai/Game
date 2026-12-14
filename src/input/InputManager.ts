@@ -115,11 +115,13 @@ export class InputManager {
       this.adsHeld = true;
       return;
     }
-    if (e.button === 0 && this.battleMode) {
+    if (e.button === 0) {
       this.fireQueued = true;
-      this.fireHeld = true;
-      if (document.pointerLockElement !== this.domElement) void this.toggleMouseMode();
-      return;
+      if (this.battleMode) {
+        this.fireHeld = true;
+        if (document.pointerLockElement !== this.domElement) void this.toggleMouseMode();
+        return;
+      }
     }
     this.isDragging = true;
     this.lastPointerX = e.clientX;

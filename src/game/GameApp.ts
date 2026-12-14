@@ -59,7 +59,6 @@ export class GameApp {
   private readonly _scratchVecA = new THREE.Vector3();
   private readonly _scratchVecB = new THREE.Vector3();
   private readonly _scratchVecC = new THREE.Vector3();
-  private readonly _scratchAxisY = new THREE.Vector3(0, 1, 0);
   private readonly _worldPlayerPos = new THREE.Vector3();
   private readonly _camTarget = new THREE.Vector3();
   private readonly _camFwd = new THREE.Vector3();
@@ -133,6 +132,18 @@ export class GameApp {
   private transitionDoorSide = 1;
   private doorClosed = false;
   private ridingBusRemoteId: string | null = null;
+  private ridingSeatIndex = 1;
+  private missileCooldown = 0;
+  private missiles: Array<{
+    mesh: THREE.Group;
+    pos: THREE.Vector3;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    isBomb: boolean;
+    blastRadius: number;
+  }> = [];
   private slapEffects: Array<{ ring: THREE.Mesh; age: number }> = [];
   private grenadeCooking = false;
   private grenadeFuse = 0;
@@ -805,13 +816,25 @@ export class GameApp {
       this.sound.unlock();
     }
 
+    if (this.missileCooldown > 0) this.missileCooldown = Math.max(0, this.missileCooldown - frameDt);
+    const avCheck = this.activeVehicle;
+    if (
+      this.mode === 'driving' &&
+      avCheck &&
+      (avCheck.definition.id === 'rafale' || avCheck.definition.id === 'b2-bomber') &&
+      (sampled.firePressed || sampled.grenadeHeld) &&
+      this.missileCooldown === 0
+    ) {
+      this.fireAircraftMissile(avCheck);
+    }
+
     // Nearest drivable vehicle, measured to its door rather than its centre.
     const nearest = this.findNearestVehicle();
     // `dist` is now measured to the body surface, so this is the gap you may
     // stand off the paintwork and still reach a door.
     const nearVehicle = nearest && nearest.dist < 2.2 ? nearest.vehicle : null;
 
-    const nearBus = this.mp.findNearestRemoteBus(this.player.group.position);
+    const nearBus = this.mp.findNearestRemoteMultiSeat(this.player.group.position);
 
     if (this.wastedTimer > 0) {
       this.wastedTimer = Math.max(0, this.wastedTimer - frameDt);
@@ -823,16 +846,22 @@ export class GameApp {
 
     if (sampled.interactPressed && this.player.transitionMode === 'none' && this.wastedTimer === 0) {
       if (this.ridingBusRemoteId) {
-        const busPose = this.mp.getRemoteBusPose(this.ridingBusRemoteId);
+        const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
         this.ridingBusRemoteId = null;
         this.player.isSeated = false;
+        this.player.group.quaternion.set(0, 0, 0, 1);
         if (busPose) {
-          this.player.teleport(busPose.pos.x + 2.2, 0.15, busPose.pos.z);
+          this.player.teleport(busPose.pos.x + 2.4, Math.max(0.15, busPose.pos.y - 0.5), busPose.pos.z);
         }
       } else if (this.mode === 'foot') {
         if (nearBus) {
-          this.ridingBusRemoteId = nearBus.id;
-          this.player.isSeated = true;
+          if (nearBus.full) {
+            this.showHudToast('Helicopter / Vehicle full (4/4)!');
+          } else {
+            this.ridingBusRemoteId = nearBus.id;
+            this.ridingSeatIndex = nearBus.freeSeatIndex;
+            this.player.isSeated = true;
+          }
         } else if (nearVehicle) {
           this.beginEnter(nearVehicle);
         }
@@ -856,23 +885,27 @@ export class GameApp {
       }
 
       if (this.ridingBusRemoteId) {
-        const busPose = this.mp.getRemoteBusPose(this.ridingBusRemoteId);
+        const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
         if (!busPose) {
           this.ridingBusRemoteId = null;
           this.player.isSeated = false;
+          this.player.group.quaternion.set(0, 0, 0, 1);
         } else {
           const seatLocal = this._scratchVecA
-            .set(0.62, 0.42, 1.2)
-            .applyAxisAngle(this._scratchAxisY, busPose.yaw);
+            .set(busPose.seatLocal[0], busPose.seatLocal[1] - 0.38, busPose.seatLocal[2])
+            .applyQuaternion(busPose.quat);
           const wx = busPose.pos.x + seatLocal.x;
           const wy = busPose.pos.y + seatLocal.y;
           const wz = busPose.pos.z + seatLocal.z;
           this.player.group.position.set(wx, wy, wz);
           this.player.yaw = busPose.yaw;
-          this.player.group.rotation.set(0, busPose.yaw, 0);
+          this.player.group.quaternion.copy(busPose.quat);
           this.player.playAnimation('Idle', FIXED_DT);
         }
       } else if (this.mode === 'foot') {
+        if (this.battleMode && this.player.transitionMode === 'none') {
+          this.player.setAimPitch(THREE.MathUtils.clamp(0.18 - Math.sin(this.input.cameraPitch) * 0.9, -0.65, 0.65));
+        }
         this.player.update(FIXED_DT, sampled, this.input.cameraYaw);
       } else {
         const av = this.activeVehicle;
@@ -905,16 +938,29 @@ export class GameApp {
     const showBusExit = Boolean(this.ridingBusRemoteId);
     this.interactPromptEl.hidden = !showDrivePrompt && !showBusExit;
     if (showBusExit) {
-      this.setInteractPrompt('Exit Bus');
+      const rp = this.ridingBusRemoteId
+        ? this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex)
+        : null;
+      const isHeli = rp?.vehicleId.includes('helicopter') || rp?.vehicleId.includes('chopper');
+      this.setInteractPrompt(isHeli ? 'Exit Helicopter' : 'Exit Bus');
     } else if (showDrivePrompt) {
-      this.setInteractPrompt(
-        nearBus ? `Ride ${nearBus.name}'s Bus` : `Drive ${nearVehicle!.definition.prompt}`,
-      );
+      if (nearBus) {
+        const isHeli = nearBus.vehicleId.includes('helicopter') || nearBus.vehicleId.includes('chopper');
+        this.setInteractPrompt(
+          nearBus.full
+            ? `${isHeli ? 'Helicopter' : 'Bus'} Full (4/4)`
+            : `Ride ${nearBus.name}'s ${isHeli ? 'Helicopter' : 'Bus'}`,
+        );
+      } else {
+        this.setInteractPrompt(`Drive ${nearVehicle!.definition.prompt}`);
+      }
     }
 
     // ---- HUD ---------------------------------------------------------------
     const av = this.activeVehicle;
-    const ridingBusPose = this.ridingBusRemoteId ? this.mp.getRemoteBusPose(this.ridingBusRemoteId) : null;
+    const ridingBusPose = this.ridingBusRemoteId
+      ? this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex)
+      : null;
     const speedMps =
       this.mode === 'driving' && av
         ? Math.abs(av.speed)
@@ -927,12 +973,18 @@ export class GameApp {
       this.battleMode && this.mode === 'foot'
         ? `BATTLE • AK-47${this.player.isCrouching ? ' • CROUCH' : ''}`
         : this.mode === 'driving' && av
-        ? `DRIVING ${av.definition.name.toUpperCase()}`
-        : ridingBusPose
-          ? 'BUS PASSENGER'
-          : this.player.isSprinting
-            ? 'SPRINTING'
-            : 'ON FOOT';
+          ? av.definition.id === 'rafale'
+            ? 'RAFALE • CLICK/X MISSILE'
+            : av.definition.id === 'b2-bomber'
+              ? 'B-2 BOMBER • CLICK/X BOMB'
+              : `DRIVING ${av.definition.name.toUpperCase()}`
+          : ridingBusPose
+            ? ridingBusPose.vehicleId.includes('helicopter') || ridingBusPose.vehicleId.includes('chopper')
+              ? `HELI PASSENGER (${this.ridingSeatIndex}/3)`
+              : 'BUS PASSENGER'
+            : this.player.isSprinting
+              ? 'SPRINTING'
+              : 'ON FOOT';
     if (this.speedArcEl) {
       const maxKmh = this.speedCheatEnabled
         ? this.speedCheatTuning.maxSpeedMps * 3.6
@@ -1059,7 +1111,7 @@ export class GameApp {
         const atHelipad =
           (Math.hypot(vx - 58, vz - 110) < 12 && vy < 6) ||
           (Math.hypot(vx - -140, vz - -140) < 12 && vy > 32 && vy < 42) ||
-          (Math.hypot(vx - 164, vz - 140) < 12 && vy < 6);
+          (Math.hypot(vx - 164, vz - 148) < 28 && vy < 6);
         if ((atApron || atHelipad) && (needsService || this.fuelStationCooldown <= 0)) {
           (av as unknown as { refuel?: () => void }).refuel?.();
           av.setDamageLevel(0);
@@ -1122,7 +1174,8 @@ export class GameApp {
     this.skyAtmosphere.update(frameDt);
     this.updateSlapEffects(frameDt);
     this.updateDebris(frameDt);
-    this.updateGrenades(frameDt, Boolean(sampled.grenadeHeld), activeFocusPos);
+    this.updateGrenades(frameDt, Boolean(sampled.grenadeHeld && this.mode === 'foot'), activeFocusPos);
+    this.updateMissiles(frameDt);
     this.monsoon.update(frameDt, activeFocusPos);
     this.wet.update(frameDt);
     this.clouds.update(frameDt);
@@ -1345,6 +1398,8 @@ export class GameApp {
       vehicleId: av ? av.definition.id : undefined,
       vehicleColor: av ? av.color : undefined,
       vehicleSpawnIndex: this.activeIndex >= 0 ? this.activeIndex : undefined,
+      ridingVehiclePeerId: this.ridingBusRemoteId ?? undefined,
+      ridingSeatIndex: this.ridingBusRemoteId ? this.ridingSeatIndex : undefined,
       headlightMode: this.mode === 'driving' ? this.headlightMode : 0,
       braking: av ? av.isBraking : false,
       reversing: av ? av.physics.isReversing : false,
@@ -1890,7 +1945,89 @@ export class GameApp {
     }
   }
 
-  private triggerExplosion(pos: THREE.Vector3): void {
+  private fireAircraftMissile(av: Vehicle): void {
+    const isBomber = av.definition.id === 'b2-bomber';
+    this.missileCooldown = isBomber ? 0.65 : 0.42;
+    this.sound.unlock();
+    this.sound.playGunshot();
+
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(av.group.quaternion).normalize();
+    const spawnPos = av.group.position.clone().addScaledVector(fwd, isBomber ? 1.5 : 4.2);
+    spawnPos.y -= isBomber ? 1.1 : 0.35;
+
+    const mGroup = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(isBomber ? 0.22 : 0.12, isBomber ? 0.26 : 0.12, isBomber ? 1.8 : 1.5, 8),
+      new THREE.MeshStandardMaterial({ color: isBomber ? 0x1e293b : 0xf8fafc, metalness: 0.6, roughness: 0.35 }),
+    );
+    body.rotation.x = Math.PI / 2;
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(isBomber ? 0.22 : 0.12, 0.45, 8),
+      new THREE.MeshBasicMaterial({ color: 0xf97316 }),
+    );
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = isBomber ? 1.1 : 0.95;
+    mGroup.add(body, tip);
+    mGroup.position.copy(spawnPos);
+    mGroup.quaternion.copy(av.group.quaternion);
+    this.scene.add(mGroup);
+
+    const launchSpeed = isBomber ? Math.max(25, Math.abs(av.speed) * 0.95) : Math.max(95, Math.abs(av.speed) + 65);
+    this.missiles.push({
+      mesh: mGroup,
+      pos: spawnPos,
+      vx: fwd.x * launchSpeed,
+      vy: isBomber ? -8 : fwd.y * launchSpeed - 4,
+      vz: fwd.z * launchSpeed,
+      age: 0,
+      isBomb: isBomber,
+      blastRadius: isBomber ? 24 : 16,
+    });
+  }
+
+  private updateMissiles(dt: number): void {
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i];
+      m.age += dt;
+      if (m.isBomb) m.vy -= 22 * dt;
+      else m.vy -= 4.5 * dt;
+
+      m.pos.x += m.vx * dt;
+      m.pos.y += m.vy * dt;
+      m.pos.z += m.vz * dt;
+      m.mesh.position.copy(m.pos);
+
+      let hit = m.pos.y <= 0.45 || m.age > 7.5;
+      if (!hit && m.age > 0.12) {
+        for (const d of this.world.destructibles) {
+          if (d.destroyed) continue;
+          if (Math.hypot(m.pos.x - d.cx, m.pos.z - d.cz) < d.radius + 1.5 && m.pos.y < 14) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && m.age > 0.18) {
+        for (const v of this.vehicles) {
+          if (!v.group.visible || v === this.activeVehicle) continue;
+          if (m.pos.distanceTo(v.group.position) < 3.5) {
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (hit) {
+        const expPos = m.pos.clone();
+        expPos.y = Math.max(0.4, expPos.y);
+        this.scene.remove(m.mesh);
+        this.missiles.splice(i, 1);
+        this.triggerExplosion(expPos, m.blastRadius);
+      }
+    }
+  }
+
+  private triggerExplosion(pos: THREE.Vector3, blastRadius = 13.5): void {
     const rm = this.world.ramMandirBounds;
     if (Math.hypot(pos.x - rm.cx, pos.z - rm.cz) < rm.radius + 6) {
       this.triggerBan(20, 'Ram Mandir is protected! Explosives are banned near it.');
@@ -1931,8 +2068,13 @@ export class GameApp {
       });
     }
 
-    // Real Rapier physics shockwave + visible damage & fire on nearby vehicles
-    const blastRadius = 13.5;
+    // Real Rapier physics shockwave + visible damage & fire on nearby vehicles + destroy structures
+    for (const d of this.world.destructibles) {
+      if (d.destroyed) continue;
+      if (Math.hypot(d.cx - pos.x, d.cz - pos.z) < blastRadius + d.radius * 0.5) {
+        this.demolishStructure(d.id, true);
+      }
+    }
     for (let vi = 0; vi < this.vehicles.length; vi++) {
       const v = this.vehicles[vi];
       if (!v.group.visible) continue;
@@ -2240,21 +2382,29 @@ export class GameApp {
       }
     } else {
       target.copy(this.player.group.position).add(this._camOffset.set(0, 1.5 * giantMult, 0));
+      if (this.battleMode) {
+        // Right-shoulder tactical TPS offset so the character never blocks the center crosshair
+        const rightX = Math.cos(this.input.cameraYaw);
+        const rightZ = -Math.sin(this.input.cameraYaw);
+        target.x += rightX * 0.48;
+        target.z += rightZ * 0.48;
+      }
     }
 
     const speedFovBoost =
       this.mode === 'driving' && av
         ? THREE.MathUtils.clamp(Math.abs(av.speed) / 40, 0, 1) * 9 + (av.isBoosting ? 5 : 0)
         : 0;
+    const isAds = this.battleMode && this.mode === 'foot' && this.lastAdsHeld;
     const isAwmScoped =
+      isAds &&
       this.br.phase === 'playing' &&
-      this.br.weapon === 'awm' &&
-      this.battleMode &&
-      this.mode === 'foot' &&
-      this.lastAdsHeld;
+      this.br.weapon === 'awm';
     const desiredFov = isAwmScoped
       ? 18
-      : (this.mode === 'foot' && this.player.isSprinting ? 65 : 58) + speedFovBoost;
+      : isAds
+        ? 38
+        : (this.mode === 'foot' && this.player.isSprinting ? 65 : 58) + speedFovBoost;
     if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, 1 - Math.exp(-8 * dt));
       this.camera.updateProjectionMatrix();
@@ -2276,11 +2426,13 @@ export class GameApp {
     const baseDist =
       this.mode === 'driving'
         ? Math.max(4.0, (this.input.cameraDistance + viewDistOffset) * giantMult)
-        : Math.max(
-            3.5,
-            (this.input.cameraDistance + (this.cameraViewIndex === 1 ? -2.2 : this.cameraViewIndex === 3 ? 4.5 : 0)) *
-              giantMult,
-          );
+        : this.battleMode
+          ? this.lastAdsHeld ? 2.5 : 3.6
+          : Math.max(
+              3.5,
+              (this.input.cameraDistance + (this.cameraViewIndex === 1 ? -2.2 : this.cameraViewIndex === 3 ? 4.5 : 0)) *
+                giantMult,
+            );
     const horiz = Math.cos(effectivePitch);
     const vert = Math.sin(effectivePitch);
 
@@ -3006,7 +3158,9 @@ export class GameApp {
     drawPin(-260, -260, '#ec4899', 'HAWA');
     drawPin(265, 250, '#22c55e', 'STAD');
     drawPin(260, -240, '#f59e0b', 'CHAR');
-    drawPin(158, 112, '#0ea5e9', 'H3');
+    drawPin(164, 148, '#0ea5e9', 'HELI');
+    drawPin(-156, 56, '#dc2626', 'TAJ H');
+    drawPin(-42, -138, '#38bdf8', 'TWIN');
 
     const drawDot = (wx: number, wz: number, color: string, r: number) => {
       const [mx, my] = toMap(wx, wz);

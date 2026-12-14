@@ -33,6 +33,8 @@ export interface PlayerNetState {
   vehicleId?: string;
   vehicleColor?: number;
   vehicleSpawnIndex?: number;
+  ridingVehiclePeerId?: string;
+  ridingSeatIndex?: number;
   headlightMode?: 0 | 1 | 2;
   braking?: boolean;
   reversing?: boolean;

@@ -489,7 +489,7 @@ export class MaleCharacter {
     if (input.right) moveX += 1;
 
     const len = Math.hypot(moveX, moveZ);
-    this.isCrouching = Boolean(input.crouch) && len > 0;
+    this.isCrouching = Boolean(input.crouch) && (len > 0 || this.battleMode);
     this.isSprinting = len > 0 && input.sprint && !this.isCrouching;
     const targetSpeed = len > 0 ? (this.isCrouching ? 1.8 : this.isSprinting ? 8.4 : 3.6) : 0;
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 14));
@@ -506,11 +506,22 @@ export class MaleCharacter {
       worldMoveX = moveX * cos + moveZ * sin;
       worldMoveZ = -moveX * sin + moveZ * cos;
 
-      const targetYaw = Math.atan2(worldMoveX, worldMoveZ);
-      let diff = targetYaw - this.yaw;
+      if (!this.battleMode) {
+        const targetYaw = Math.atan2(worldMoveX, worldMoveZ);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 15);
+      }
+    }
+
+    if (this.battleMode && !this.isSeated) {
+      // In Battle Mode, character always faces the crosshair aim direction for true strafe + manual aim
+      const aimYaw = cameraYaw + Math.PI;
+      let diff = aimYaw - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, dt * 15);
+      this.yaw += diff * Math.min(1, dt * 22);
     }
 
     if (this.body && this.collider && this.controller) {
@@ -704,16 +715,21 @@ export class MaleCharacter {
     } else if (this.battleMode && !this.isSeated) {
       const recoilT = this.fireRecoilTimer > 0 ? this.fireRecoilTimer / 0.14 : 0;
       const kick = Math.sin(recoilT * Math.PI) * 0.28;
-      this.torsoGroup.rotation.x -= kick * 0.25;
-      this.torsoGroup.rotation.y -= 0.12;
+      const sway = Math.sin(this.idleTime * 2.4) * 0.014;
+      this.torsoGroup.rotation.x -= kick * 0.28;
+      this.torsoGroup.rotation.y -= 0.14;
       this.headGroup.rotation.x = -this.aimPitch * 0.55 - kick * 0.18;
-      this.rightShoulder.rotation.x = -1.38 - this.aimPitch - kick;
+      this.rightShoulder.rotation.x = -1.38 - this.aimPitch - kick + sway;
       this.rightShoulder.rotation.z = -0.14;
       this.rightElbow.rotation.x = -0.35 - kick * 0.75;
-      this.leftShoulder.rotation.x = -1.18 - this.aimPitch * 0.85 - kick * 0.55;
+      this.leftShoulder.rotation.x = -1.18 - this.aimPitch * 0.85 - kick * 0.55 + sway;
       this.leftShoulder.rotation.z = 0.44;
       this.leftElbow.rotation.x = -0.95;
-      this.battleWeapon.position.z = 0.12 - kick * 0.18;
+      this.battleWeapon.position.z = 0.12 - kick * 0.2;
+      if (this.muzzleFlash) {
+        this.muzzleFlash.visible = this.fireRecoilTimer > 0.07;
+        this.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.75);
+      }
     } else if (this.slapTimer > 0) {
       const p = 1 - this.slapTimer / 0.34;
       const swing = Math.sin(p * Math.PI);
