@@ -154,7 +154,7 @@ export class GtaSystems {
       }
       .gta-wanted-wrap {
         position: absolute;
-        top: 56px;
+        top: 64px;
         left: 16px;
         display: flex;
         align-items: center;
@@ -187,7 +187,7 @@ export class GtaSystems {
       }
       .gta-giant-badge {
         position: absolute;
-        top: 96px;
+        top: 104px;
         left: 16px;
         background: linear-gradient(135deg, rgba(234, 88, 12, 0.9), rgba(245, 158, 11, 0.9));
         border: 1px solid rgba(255, 255, 255, 0.35);
@@ -205,7 +205,7 @@ export class GtaSystems {
       }
       .gta-zone-banner {
         position: absolute;
-        bottom: 172px;
+        bottom: 224px;
         right: 20px;
         text-align: right;
         opacity: 0;
@@ -232,7 +232,7 @@ export class GtaSystems {
       }
       .gta-radio-pill {
         position: absolute;
-        top: 16px;
+        top: 66px;
         left: 50%;
         transform: translateX(-50%) translateY(-8px);
         background: rgba(12, 16, 26, 0.88);
@@ -411,12 +411,13 @@ export class GtaSystems {
       }
       .gta-teleport-bar {
         position: absolute;
-        top: 214px;
+        top: 176px;
         left: 16px;
+        width: 152px;
         display: flex;
         flex-direction: column;
         gap: 5px;
-        align-items: flex-start;
+        align-items: stretch;
         pointer-events: auto;
         background: rgba(13, 18, 27, 0.82);
         border: 1px solid rgba(227, 233, 243, 0.13);
@@ -426,6 +427,8 @@ export class GtaSystems {
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.055);
       }
       .gta-tp-btn {
+        width: 100%;
+        text-align: left;
         background: rgba(230, 235, 243, 0.07);
         border: 1px solid rgba(227, 233, 243, 0.12);
         color: #e5e8ed;

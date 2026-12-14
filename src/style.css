@@ -1229,18 +1229,19 @@ kbd {
 }
 
 .hud-top-left {
-  top: 18px;
-  left: 18px;
-  gap: 7px;
+  top: 16px;
+  left: 16px;
+  max-width: calc(100vw - 235px);
+  gap: 6px;
 }
 
 .pill {
-  min-height: 34px;
-  padding: 7px 12px;
-  border-radius: 11px;
-  color: #c4cbd5;
-  font-size: 11.5px;
-  backdrop-filter: blur(16px) saturate(130%);
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  color: #cbd5e1;
+  font-size: 11px;
+  backdrop-filter: blur(16px) saturate(135%);
 }
 
 .pill strong {
@@ -1304,13 +1305,13 @@ kbd {
 }
 
 .controls-box {
-  max-width: 850px;
-  padding: 11px 15px;
-  border-radius: 15px;
-  color: #c4cbd5;
-  font-size: 11px;
-  line-height: 1.85;
-  backdrop-filter: blur(16px) saturate(125%);
+  max-width: 780px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  line-height: 1.72;
+  backdrop-filter: blur(16px) saturate(130%);
 }
 
 .ctrl-row {
@@ -1345,15 +1346,35 @@ kbd {
 }
 
 .hud-bottom-right {
-  right: 18px;
-  bottom: 18px;
+  right: 16px;
+  bottom: 16px;
 }
 
 .speedo-card {
-  width: 184px;
+  width: 214px;
   padding: 12px 15px 13px;
   border-radius: 18px;
-  backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: blur(18px) saturate(135%);
+}
+
+.speedo-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+
+.beam-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 3px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #94a3b8;
 }
 
 .gear-badge {
@@ -1444,7 +1465,8 @@ input[type='range'] {
 
 .update-banner {
   position: fixed;
-  top: 14px;
+  top: auto;
+  bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 9999;
@@ -1665,7 +1687,8 @@ input[type='range'] {
 
 .update-banner {
   position: fixed;
-  top: 14px;
+  top: auto;
+  bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 9999;
