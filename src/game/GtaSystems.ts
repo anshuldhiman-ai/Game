@@ -104,7 +104,6 @@ const DEFAULT_STATIONS: RadioStation[] = [
 
 export class GtaSystems {
   private wantedHeat = 0;
-  private wantedStars = 0;
   private lastCrimeTime = 0;
   private elapsed = 0;
 
@@ -125,11 +124,8 @@ export class GtaSystems {
 
   private container: HTMLDivElement;
   private styleEl: HTMLStyleElement;
-  private starsRowEl: HTMLDivElement;
-  private starEls: HTMLSpanElement[] = [];
   private giantBadgeEl: HTMLDivElement;
   private weatherBadgeEl: HTMLDivElement;
-  private policeStrobeEl: HTMLDivElement;
   private bloodFlashEl: HTMLDivElement;
   private zoneBannerEl: HTMLDivElement;
   private zoneNameEl: HTMLDivElement;
@@ -151,39 +147,6 @@ export class GtaSystems {
         pointer-events: none;
         z-index: 12;
         font-family: 'DM Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
-      }
-      .gta-wanted-wrap {
-        position: absolute;
-        top: 64px;
-        left: 16px;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        background: rgba(10, 14, 22, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        backdrop-filter: blur(10px);
-        padding: 6px 12px;
-        border-radius: 999px;
-        opacity: 0;
-        transform: translateY(-4px);
-        transition: opacity 0.25s ease, transform 0.25s ease;
-      }
-      .gta-wanted-wrap.active {
-        opacity: 1;
-        transform: translateY(0);
-      }
-      .gta-star {
-        font-size: 16px;
-        color: rgba(255, 255, 255, 0.22);
-        transition: color 0.15s ease, text-shadow 0.15s ease;
-      }
-      .gta-star.lit {
-        color: #ff9933;
-        text-shadow: 0 0 10px rgba(255, 153, 51, 0.9);
-      }
-      .gta-star.flash {
-        color: #ef4444;
-        text-shadow: 0 0 12px rgba(239, 68, 68, 0.95);
       }
       .gta-giant-badge {
         position: absolute;
@@ -350,26 +313,6 @@ export class GtaSystems {
       .gta-blood-flash.active {
         opacity: 1;
       }
-      .gta-police-strobe {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 5px;
-        pointer-events: none;
-        opacity: 0;
-        background: linear-gradient(90deg, #dc2626 0%, #2563eb 50%, #dc2626 100%);
-        box-shadow: 0 0 18px #dc2626, 0 0 30px #2563eb;
-        transition: opacity 0.2s ease;
-      }
-      .gta-police-strobe.active {
-        opacity: 1;
-        animation: gta-police-flash 0.35s infinite alternate;
-      }
-      @keyframes gta-police-flash {
-        0% { filter: hue-rotate(0deg) brightness(1.2); }
-        100% { filter: hue-rotate(180deg) brightness(1.8); }
-      }
       .gta-impact-popup {
         position: fixed;
         left: 50%;
@@ -411,7 +354,7 @@ export class GtaSystems {
       }
       .gta-teleport-bar {
         position: absolute;
-        top: 176px;
+        top: 372px;
         left: 16px;
         width: 152px;
         display: flex;
@@ -425,6 +368,14 @@ export class GtaSystems {
         padding: 8px;
         border-radius: 15px;
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+      }
+      /* Hide the teleport bar while a left-side panel (mixer/settings/yt/soundboard)
+         is open so the two never stack on top of each other. */
+      body:has(#sb-panel:not([hidden])) .gta-teleport-bar,
+      body:has(#audio-mixer-panel:not([hidden])) .gta-teleport-bar,
+      body:has(#settings-panel:not([hidden])) .gta-teleport-bar,
+      body:has(#yt-panel:not([hidden])) .gta-teleport-bar {
+        display: none;
       }
       .gta-tp-btn {
         width: 100%;
@@ -454,16 +405,6 @@ export class GtaSystems {
 
     this.container = document.createElement('div');
     this.container.id = 'gta-hud-overlay';
-
-    this.starsRowEl = document.createElement('div');
-    this.starsRowEl.className = 'gta-wanted-wrap';
-    for (let i = 0; i < 5; i++) {
-      const s = document.createElement('span');
-      s.className = 'gta-star';
-      s.textContent = '★';
-      this.starEls.push(s);
-      this.starsRowEl.appendChild(s);
-    }
 
     this.giantBadgeEl = document.createElement('div');
     this.giantBadgeEl.className = 'gta-giant-badge';
@@ -574,9 +515,6 @@ export class GtaSystems {
     wSub.textContent = 'RESPAWNING AT TAJ PLAZA...';
     this.wastedOverlayEl.append(wTitle, wSub);
 
-    this.policeStrobeEl = document.createElement('div');
-    this.policeStrobeEl.className = 'gta-police-strobe';
-
     this.bloodFlashEl = document.createElement('div');
     this.bloodFlashEl.className = 'gta-blood-flash';
 
@@ -596,9 +534,7 @@ export class GtaSystems {
     }
 
     this.container.append(
-      this.policeStrobeEl,
       this.bloodFlashEl,
-      this.starsRowEl,
       this.giantBadgeEl,
       this.weatherBadgeEl,
       this.zoneBannerEl,
@@ -889,16 +825,6 @@ export class GtaSystems {
       if (this.bloodFlashTimer === 0) {
         this.bloodFlashEl.classList.remove('active');
       }
-    }
-
-    this.wantedStars = Math.ceil(this.wantedHeat);
-    this.starsRowEl.classList.toggle('active', this.wantedStars > 0);
-    this.policeStrobeEl.classList.toggle('active', this.wantedStars > 0);
-    const flashOn = Math.floor(this.elapsed * 4) % 2 === 0;
-    for (let i = 0; i < 5; i++) {
-      const lit = i < this.wantedStars;
-      this.starEls[i].classList.toggle('lit', lit && !flashOn);
-      this.starEls[i].classList.toggle('flash', lit && flashOn);
     }
 
     const zone = this.detectZone(pos);

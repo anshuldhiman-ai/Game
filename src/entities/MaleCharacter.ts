@@ -1,7 +1,41 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { InputState } from '../types';
+
+/** Arcade sprint: 100 km/h on foot (latched with a single Shift press). */
+const SPRINT_SPEED = 100 / 3.6;
+
+/**
+ * The shared character GLB is fetched once and cloned per instance
+ * (SkeletonUtils.clone gives each player their own skeleton) so ten
+ * remotes cost one download, not ten.
+ *
+ * The file is meshopt-compressed (8.6 MB → 2.1 MB), so the loader needs
+ * MeshoptDecoder or it rejects the stream and we fall back to procedural.
+ */
+let characterGlbPromise: Promise<{ scene: THREE.Group; clips: THREE.AnimationClip[] }> | null = null;
+function loadCharacterGlb(): Promise<{ scene: THREE.Group; clips: THREE.AnimationClip[] }> {
+  if (!characterGlbPromise) {
+    characterGlbPromise = new Promise((resolve, reject) => {
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      loader.load(
+        `${import.meta.env.BASE_URL}character.glb`,
+        (gltf) => resolve({ scene: gltf.scene, clips: gltf.animations }),
+        undefined,
+        (err) => {
+          characterGlbPromise = null; // allow a retry on next instance
+          reject(err);
+        },
+      );
+    });
+  }
+  return characterGlbPromise;
+}
 
 /** Jacket colours, so remote players are told apart at a glance. */
 export interface CharacterAppearance {
@@ -54,7 +88,9 @@ function makeFabricTexture(baseHex: string, stripeHex: string): THREE.CanvasText
 
 export class MaleCharacter {
   public readonly group = new THREE.Group();
-  public yaw = 0;
+  // Spawn facing away from the default camera (cameraYaw 0 sits on +z, so
+  // the look direction — and the character's forward — is yaw = π).
+  public yaw = Math.PI;
   public velocityY = 0;
   public speed = 0;
   public isGrounded = true;
@@ -98,12 +134,23 @@ export class MaleCharacter {
   private battleWeapon = new THREE.Group();
 
   private idleTime = 0;
-  private prevYaw = 0;
+  private prevYaw = Math.PI;
   private turnLean = 0;
   private headLookYaw = 0;
   private headLookPitch = 0;
   private prevPos = new THREE.Vector3(3.2, 0.15, 22);
   private physPos = new THREE.Vector3(3.2, 0.15, 22);
+
+  // --- character.glb visual (swaps in over the procedural body when loaded) ---
+  private glbModel: THREE.Group | null = null;
+  private glbMixer: THREE.AnimationMixer | null = null;
+  private glbActions = new Map<string, THREE.AnimationAction>();
+  private glbBones = new Map<string, THREE.Object3D>();
+  private glbCurrent = '';
+  private glbHipsRestY: number | null = null;
+  private appearance: CharacterAppearance;
+  /** Sprint stays latched after one Shift press until pressed again. */
+  private sprintLatched = false;
 
   constructor(physics?: PhysicsWorld, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     if (physics) {
@@ -113,7 +160,216 @@ export class MaleCharacter {
       this.controller = ctrl.controller;
       this.group.position.set(3.2, 0.15, 22);
     }
+    this.appearance = appearance;
     this.buildRealisticHuman(appearance);
+    void this.attachGlbVisual();
+  }
+
+  /**
+   * Swap the procedural body for a cloned character.glb once it arrives.
+   * The procedural tree stays in memory (hidden) so every code path that
+   * touches its joints keeps working; the mixer drives the GLB instead.
+   */
+  private async attachGlbVisual(): Promise<void> {
+    try {
+      const { scene, clips } = await loadCharacterGlb();
+      const model = cloneSkinned(scene) as THREE.Group;
+      model.traverse((obj) => {
+        // Bones first: they are not meshes, so the mesh guard below would
+        // early-return before the registration line ever ran (this left
+        // glbBones empty and every bone-override pose a silent no-op).
+        if ((obj as THREE.Bone).isBone) {
+          this.glbBones.set(obj.name, obj);
+          return;
+        }
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        // Skinned meshes can vanish when frustum-culled on bad bind bounds.
+        mesh.frustumCulled = false;
+        const mat = mesh.material as THREE.Material;
+        // Per-player hoodie tint so friends stay tell-apart with the shared GLB.
+        if (mat && (mat.name === 'Hoodie' || mat.name === 'HoodieRib')) {
+          const tinted = (mat as THREE.MeshStandardMaterial).clone();
+          tinted.color.set(this.appearance.jacket);
+          mesh.material = tinted;
+        }
+      });
+
+      this.rootVisual.visible = false;
+      this.group.add(model);
+      this.glbModel = model;
+      this.glbMixer = new THREE.AnimationMixer(model);
+      for (const clip of clips) {
+        this.glbActions.set(clip.name, this.glbMixer.clipAction(clip));
+      }
+      const hips = this.glbBones.get('Hips');
+      if (hips) this.glbHipsRestY = hips.position.y;
+
+      // The rifle rides the GLB forearm instead of the procedural elbow.
+      const forearm = this.glbBones.get('RightForeArm');
+      if (forearm) {
+        forearm.add(this.battleWeapon);
+        this.battleWeapon.position.set(0.04, -0.16, 0.06);
+        this.battleWeapon.rotation.set(-1.35, 0, 0);
+      }
+
+      this.playGlb('Idle', 0);
+      this.glbMixer.update(0);
+    } catch (err) {
+      console.warn('[character] character.glb unavailable — procedural fallback stays', err);
+    }
+  }
+
+  /** Map a game animation name onto the clips the GLB actually has. */
+  private glbClipFor(name: string): string {
+    if (name === 'Run') return this.glbActions.has('Jog') ? 'Jog' : 'Walk';
+    if (name === 'Crouch') return 'Idle';
+    if (this.glbActions.has(name)) return name;
+    return this.glbActions.has('Idle') ? 'Idle' : name;
+  }
+
+  private playGlb(name: string, fade = 0.16): void {
+    if (!this.glbMixer) return;
+    const key = this.glbClipFor(name);
+    if (key === this.glbCurrent) return;
+    const next = this.glbActions.get(key);
+    if (!next) return;
+    const prev = this.glbActions.get(this.glbCurrent);
+    next.reset().fadeIn(fade).play();
+    if (prev && prev !== next) prev.fadeOut(fade);
+    this.glbCurrent = key;
+  }
+
+  /**
+   * Per-frame GLB animation: clip choice from speed, playback rate scaled to
+   * the actual velocity (so a 100 km/h sprint still turns the legs over),
+   * crouch squash, then optional battle-aim / seated bone overrides applied
+   * AFTER the mixer so they win over the clip.
+   */
+  private updateGlbAnimation(dt: number): void {
+    if (!this.glbMixer || !this.glbModel) return;
+
+    // Leaving a seat: the clip may not animate Hips translation, so restore
+    // the dropped pelvis explicitly.
+    if (!this.isSeated && this.glbHipsRestY !== null) {
+      const hips = this.glbBones.get('Hips');
+      if (hips && hips.position.y < this.glbHipsRestY - 0.01) hips.position.y = this.glbHipsRestY;
+    }
+
+    let desired: string;
+    if (this.slapTimer > 0 && this.glbActions.has('Wave')) {
+      desired = 'Wave';
+    } else if (this.speed < 0.45) {
+      desired = 'Idle';
+    } else if (this.speed < 6.2) {
+      desired = 'Walk';
+    } else {
+      desired = this.glbActions.has('Jog') ? 'Jog' : 'Walk';
+    }
+    this.playGlb(desired);
+
+    const act = this.glbActions.get(this.glbCurrent);
+    if (act) {
+      if (this.glbCurrent === 'Jog') {
+        act.timeScale = THREE.MathUtils.clamp(this.speed / 7, 1, 3.4);
+      } else if (this.glbCurrent === 'Walk') {
+        act.timeScale = THREE.MathUtils.clamp(this.speed / 2.6, 0.6, 1.8);
+      } else {
+        act.timeScale = 1;
+      }
+    }
+
+    // Crouch: squash toward the feet (model origin sits at the floor).
+    const targetScale = this.isCrouching ? 0.72 : 1;
+    this.glbModel.scale.y = THREE.MathUtils.lerp(
+      this.glbModel.scale.y,
+      targetScale,
+      Math.min(1, dt * 12),
+    );
+
+    this.glbMixer.update(dt);
+
+    // Bone overlays run after the mixer so they win over the clip.
+    // Priority matches the procedural path: throw > cooking > aim.
+    if (!this.isSeated) {
+      if (this.throwTimer > 0) this.applyGlbThrowPose();
+      else if (this.isCookingGrenade) this.applyGlbCookPose();
+      else if (this.battleMode) this.applyGlbAimPose();
+    }
+  }
+
+  /** Grenade throw overlay — mirrors the procedural throw angles. */
+  private applyGlbThrowPose(): void {
+    const p = 1 - this.throwTimer / 0.42;
+    const rArm = this.glbBones.get('RightArm');
+    const rFore = this.glbBones.get('RightForeArm');
+    const lArm = this.glbBones.get('LeftArm');
+    const spine = this.glbBones.get('Spine');
+    if (rArm) {
+      rArm.rotation.x = THREE.MathUtils.lerp(-2.35, 0.75, Math.min(1, p * 1.4));
+      rArm.rotation.z = -0.22;
+    }
+    if (rFore) rFore.rotation.x = THREE.MathUtils.lerp(-1.25, -0.15, p);
+    if (lArm) lArm.rotation.x = THREE.MathUtils.lerp(-0.65, 0.25, p);
+    if (spine) spine.rotation.y += (0.5 - p) * 0.65;
+  }
+
+  /** Holding a grenade with the arm cocked back. */
+  private applyGlbCookPose(): void {
+    const rArm = this.glbBones.get('RightArm');
+    const rFore = this.glbBones.get('RightForeArm');
+    const lArm = this.glbBones.get('LeftArm');
+    const spine = this.glbBones.get('Spine');
+    if (rArm) {
+      rArm.rotation.x = -2.25;
+      rArm.rotation.z = -0.25;
+    }
+    if (rFore) rFore.rotation.x = -1.25;
+    if (lArm) lArm.rotation.x = -0.65;
+    if (spine) spine.rotation.y += 0.28;
+  }
+
+  /** Hold the rifle up in aim pose over whatever the clip is doing. */
+  private applyGlbAimPose(): void {
+    const recoilT = this.fireRecoilTimer > 0 ? this.fireRecoilTimer / 0.14 : 0;
+    const kick = Math.sin(THREE.MathUtils.clamp(recoilT, 0, 1) * Math.PI) * 0.28;
+    const sway = Math.sin(this.idleTime * 2.4) * 0.014;
+    const rArm = this.glbBones.get('RightArm');
+    const rFore = this.glbBones.get('RightForeArm');
+    const lArm = this.glbBones.get('LeftArm');
+    const lFore = this.glbBones.get('LeftForeArm');
+    if (rArm) rArm.rotation.x = -1.42 - this.aimPitch - kick + sway;
+    if (rFore) rFore.rotation.x = -0.4 - kick * 0.75;
+    if (lArm) lArm.rotation.x = -1.2 - this.aimPitch * 0.85 - kick * 0.55 + sway;
+    if (lFore) lFore.rotation.x = -0.95;
+    this.battleWeapon.position.z = 0.06 - kick * 0.2;
+    if (this.muzzleFlash) {
+      this.muzzleFlash.visible = this.fireRecoilTimer > 0.07;
+      this.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.75);
+    }
+  }
+
+  /** Sitting in a vehicle: fold the Mixamo-style legs and drop the hips. */
+  private applyGlbSeatedPose(): void {
+    const lu = this.glbBones.get('LeftUpLeg');
+    const ll = this.glbBones.get('LeftLeg');
+    const ru = this.glbBones.get('RightUpLeg');
+    const rl = this.glbBones.get('RightLeg');
+    const spine = this.glbBones.get('Spine');
+    const hips = this.glbBones.get('Hips');
+    if (lu) lu.rotation.x = -1.45;
+    if (ll) ll.rotation.x = 1.45;
+    if (ru) ru.rotation.x = -1.45;
+    if (rl) rl.rotation.x = 1.45;
+    if (spine) spine.rotation.x = 0.16;
+    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY - 0.34;
+  }
+
+  private resetGlbSeatedPose(): void {
+    const hips = this.glbBones.get('Hips');
+    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY;
   }
 
   private buildRealisticHuman(appearance: CharacterAppearance): void {
@@ -490,8 +746,16 @@ export class MaleCharacter {
 
     const len = Math.hypot(moveX, moveZ);
     this.isCrouching = Boolean(input.crouch) && (len > 0 || this.battleMode);
-    this.isSprinting = len > 0 && input.sprint && !this.isCrouching;
-    const targetSpeed = len > 0 ? (this.isCrouching ? 1.8 : this.isSprinting ? 8.4 : 3.6) : 0;
+    // Sprint is a latch: one Shift press keeps it on until pressed again.
+    if (input.sprintPressed) this.sprintLatched = !this.sprintLatched;
+    this.isSprinting = len > 0 && this.sprintLatched && !this.isCrouching;
+    const targetSpeed = len > 0
+      ? this.isCrouching
+        ? 1.8
+        : this.isSprinting
+          ? SPRINT_SPEED
+          : 3.6
+      : 0;
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 14));
 
     let worldMoveX = 0;
@@ -591,6 +855,12 @@ export class MaleCharacter {
     }
     if (this.muzzleFlash) {
       this.muzzleFlash.visible = this.fireRecoilTimer > 0.06 && this.battleWeapon.visible;
+    }
+
+    // GLB active: the mixer drives everything (timers above already ran).
+    if (this.glbMixer) {
+      this.updateGlbAnimation(dt);
+      return;
     }
 
     let desiredHeadYaw = cameraYaw + Math.PI - this.yaw;
@@ -741,6 +1011,18 @@ export class MaleCharacter {
   }
 
   private applyVehicleTransitionPose(dt: number): void {
+    // Keep the GLB mixer alive (and the seat fold easing in) while the
+    // procedural transition plays on the hidden body.
+    if (this.glbMixer) {
+      this.playGlb('Idle');
+      this.glbMixer.update(dt);
+      const folded =
+        this.transitionMode === 'entering'
+          ? this.transitionProgress > 0.45
+          : this.transitionProgress < 0.5;
+      if (folded) this.applyGlbSeatedPose();
+      else this.resetGlbSeatedPose();
+    }
     const t = this.transitionProgress;
     const duck = Math.sin(t * Math.PI);
     const blend = Math.min(1, dt * 16);
@@ -828,6 +1110,15 @@ export class MaleCharacter {
    * real relationship between a car seat and its floor.
    */
   private applySeatedPose(dt: number): void {
+    // GLB path: keep the Idle clip breathing, then fold into the seat.
+    if (this.glbMixer) {
+      this.playGlb('Idle');
+      const act = this.glbActions.get(this.glbCurrent);
+      if (act) act.timeScale = 1;
+      this.glbMixer.update(dt);
+      this.applyGlbSeatedPose();
+      return;
+    }
     const blend = Math.min(1, dt * 14);
 
     this.pelvisGroup.position.y = THREE.MathUtils.lerp(this.pelvisGroup.position.y, 0.05, blend);

@@ -149,6 +149,10 @@ joinForm.addEventListener('submit', async (e) => {
   }
 
   activeGame = game;
+  // Dev-only handle so automated smoke tests can teleport/drive the player.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __game?: GameApp }).__game = game;
+  }
   hudRoomEl.textContent = roomCode;
   lobbyOverlay.hidden = true;
   if (lobbyProgressEl) lobbyProgressEl.hidden = true;
@@ -171,6 +175,7 @@ leaveBtn.addEventListener('click', async () => {
     await activeGame.dispose();
     activeGame = null;
   }
+  delete (window as unknown as { __game?: GameApp }).__game;
   hudEl.hidden = true;
   lobbyOverlay.hidden = false;
 });

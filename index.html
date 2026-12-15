@@ -92,9 +92,11 @@
         <div class="pill">Room <strong id="hud-room">india-1</strong></div>
         <div class="pill">Players <strong id="hud-players">1/10</strong></div>
         <div class="pill">FPS <strong id="hud-fps">60</strong></div>
+        <div class="pill money-pill">💰 <strong id="hud-money">₹500</strong></div>
         <div class="pill">FX <strong id="hud-fx">BALANCED</strong></div>
         <button id="hud-mic-btn" type="button" class="pill mic-btn">🎤 Mic OFF (V)</button>
         <button id="hud-audio-btn" type="button" class="pill mic-btn">🔊 Audio</button>
+        <button id="hud-sb-btn" type="button" class="pill mic-btn" title="Soundboard — plays live for everyone in the room">📣 Soundboard</button>
         <button id="hud-yt-btn" type="button" class="pill mic-btn" title="YouTube Song Player (Y)">🎵 YT Music (Y)</button>
         <button id="hud-battle-btn" type="button" class="pill mic-btn" title="Toggle AK-47 Battle Mode (B)">⚔️ Battle (B)</button>
         <button id="hud-br-btn" type="button" class="pill mic-btn" title="Start Battle Royale Match">🪂 Battle Royale</button>
@@ -113,6 +115,30 @@
           <button id="yt-pause-btn" type="button" class="yt-btn">⏯ Pause/Play</button>
           <button id="yt-stop-btn" type="button" class="yt-btn">⏹ Stop</button>
           <span id="yt-status" class="yt-status">Idle</span>
+        </div>
+      </div>
+
+      <div id="sb-panel" class="audio-mixer-panel sb-panel" hidden>
+        <div class="mixer-title">📣 Soundboard <span class="sb-hint">plays for the whole room</span></div>
+        <div class="sb-grid">
+          <div class="sb-row"><span class="sb-label">FAAAH</span>
+            <button id="sb-play-faah" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-faah" type="button" class="sb-btn sb-stop">⏹</button></div>
+          <div class="sb-row"><span class="sb-label">GOP GOP</span>
+            <button id="sb-play-gop" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-gop" type="button" class="sb-btn sb-stop">⏹</button></div>
+          <div class="sb-row"><span class="sb-label">KYU RE</span>
+            <button id="sb-play-kyure" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-kyure" type="button" class="sb-btn sb-stop">⏹</button></div>
+          <div class="sb-row"><span class="sb-label">MODI JI</span>
+            <button id="sb-play-modi" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-modi" type="button" class="sb-btn sb-stop">⏹</button></div>
+          <div class="sb-row"><span class="sb-label">VASTE GANA</span>
+            <button id="sb-play-vaste1" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-vaste1" type="button" class="sb-btn sb-stop">⏹</button></div>
+          <div class="sb-row"><span class="sb-label">VASTE CHACHA</span>
+            <button id="sb-play-vaste2" type="button" class="sb-btn sb-play">▶</button>
+            <button id="sb-stop-vaste2" type="button" class="sb-btn sb-stop">⏹</button></div>
         </div>
       </div>
 
@@ -172,6 +198,11 @@
           <span>Friends Voice</span>
           <input id="vol-friends" type="range" min="0" max="100" value="100" />
           <strong id="vol-friends-val">100%</strong>
+        </label>
+        <label class="mixer-row">
+          <span>Soundboard</span>
+          <input id="vol-sb" type="range" min="0" max="100" value="100" />
+          <strong id="vol-sb-val">100%</strong>
         </label>
       </div>
 
@@ -301,6 +332,18 @@
         </div>
       </div>
 
+      <!-- Fullscreen explore map (click the minimap to open) -->
+      <div id="map-overlay" class="map-overlay" hidden>
+        <div class="map-panel">
+          <div class="map-bar">
+            <span class="map-title">EXPLORE MAP</span>
+            <span class="map-hint">Drag to pan • Scroll to zoom • Esc to close</span>
+            <button type="button" id="map-close" class="map-close" aria-label="Close map">✕</button>
+          </div>
+          <canvas id="bigmap" class="bigmap-canvas" width="760" height="760"></canvas>
+        </div>
+      </div>
+
       <!-- Mobile Touch Controls -->
       <div id="mobile-controls" class="mobile-controls" hidden>
         <div class="dpad">
@@ -333,6 +376,12 @@
           <p id="ban-reason">Ram Mandir is protected! Do not destroy or attack it.</p>
           <div class="ban-timer">Resuming in <strong id="ban-countdown">20</strong>s</div>
         </div>
+      </div>
+
+      <div id="ram-warning" class="ram-warning" hidden>
+        <span class="ram-warning-icon">⚠️</span>
+        <span id="ram-warning-text">Ram Mandir is protected!</span>
+        <strong id="ram-warning-count" class="ram-warning-count">1/10</strong>
       </div>
 
       <div id="rotate-hint" class="rotate-hint" hidden>

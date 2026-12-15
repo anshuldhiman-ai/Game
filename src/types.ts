@@ -40,7 +40,11 @@ export interface PlayerNetState {
   reversing?: boolean;
   giantScale?: number;
   crouching?: boolean;
+  /** Battle mode (aim pose + rifle) — remotes replay it on their GLB. */
+  battle?: boolean;
   timestamp: number;
+  /** Monotonic per-sender sequence number; ordering authority over `timestamp`. */
+  seq?: number;
 }
 
 export interface InputState {
@@ -49,6 +53,8 @@ export interface InputState {
   left: boolean;
   right: boolean;
   sprint: boolean;
+  /** Edge: Shift was pressed this sample — toggles the sprint latch. */
+  sprintPressed?: boolean;
   crouch: boolean;
   jump: boolean;
   interactPressed: boolean;

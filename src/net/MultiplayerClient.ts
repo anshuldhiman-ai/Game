@@ -16,6 +16,22 @@ const _steerQ = new THREE.Quaternion();
 const _spinQ = new THREE.Quaternion();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 
+/** Render remotes this far in the past so packets can be interpolated, not jumped. */
+const INTERP_DELAY_MS = 120;
+/** Snapshots kept per remote (~0.6s at 25Hz). Bounds memory: O(players × 16). */
+const SNAP_KEEP = 16;
+/** Longest glide after the newest packet (ms) before holding the last pose. */
+const MAX_EXTRAP_MS = 450;
+/** Beyond this error a remote is teleported instead of lerped (respawn/far move). */
+const SNAP_DIST = 25;
+
+/** One received state packet, timestamped locally on arrival. */
+interface Snapshot {
+  t: number;
+  seq: number;
+  state: PlayerNetState;
+}
+
 interface RemoteAvatar {
   character: MaleCharacter;
   vehicleGroup: THREE.Group;
@@ -23,14 +39,17 @@ interface RemoteAvatar {
   vehicleId: string | null;
   vehicleColor?: number;
   vehicleBody?: RAPIER.RigidBody;
-  headlightL?: THREE.SpotLight;
-  headlightR?: THREE.SpotLight;
+  /** Fake additive headlight beams (no real lights — keeps shader cost flat). */
+  headBeam?: THREE.Group;
+  headBeamMat?: THREE.MeshBasicMaterial;
   wheelSpin: number;
+  /** Rendered pose, produced each frame by interpolation over `snaps`. */
   predX: number;
   predY: number;
   predZ: number;
   predYaw: number;
-  packetAge: number;
+  /** Arrival-ordered snapshot ring buffer (sequence-guarded on insert). */
+  snaps: Snapshot[];
   label: THREE.Sprite;
   target: PlayerNetState;
 }
@@ -128,6 +147,14 @@ export class MultiplayerClient {
   private onGrenadeCallback?: (px: number, py: number, pz: number, vx: number, vy: number, vz: number, fuse: number) => void;
   private onCarDamageCallback?: (spawnIndex: number, damageLevel: number) => void;
   private onResetCarsCallback?: () => void;
+  /** Soundboard clip played by a peer at (x, z); `act` is play or stop. */
+  public onSfxCallback?: (clipId: string, act: 'play' | 'stop', x: number, z: number) => void;
+  /** Peer fired a weapon at this world position. */
+  public onShotCallback?: (x: number, y: number, z: number) => void;
+  /** A player was knocked out (1th slap lands). */
+  public onKoCallback?: (attackerName: string, victimName: string, x: number, z: number) => void;
+  /** Bystander witness: someone else got slapped (play it at the victim). */
+  public onSlapWitnessCallback?: (targetId: string, attackerName: string) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -190,9 +217,43 @@ export class MultiplayerClient {
 
     channel.on('broadcast', { event: 'slap' }, ({ payload }) => {
       const data = payload as { targetId?: string; attackerName?: string; attackerId?: string; dirX?: number; dirZ?: number } | undefined;
-      if (data?.targetId === this.localId) {
+      if (!data?.targetId) return;
+      if (data.targetId === this.localId) {
         this.onSlapCallback?.(data.attackerName || 'Another Player', data.dirX ?? 0, data.dirZ ?? 1, data.attackerId);
+      } else {
+        // Third party: let them hear the slap at the victim's position.
+        this.onSlapWitnessCallback?.(data.targetId, data.attackerName || 'Another Player');
       }
+    });
+
+    channel.on('broadcast', { event: 'sfx' }, ({ payload }) => {
+      const d = payload as
+        | { from?: string; clipId?: string; act?: string; x?: number; z?: number }
+        | undefined;
+      if (!d || d.from === this.localId || typeof d.clipId !== 'string') return;
+      if (d.act !== 'play' && d.act !== 'stop') return;
+      if (d.act === 'play' && !Number.isFinite(d.x)) return;
+      this.onSfxCallback?.(d.clipId, d.act, d.x ?? 0, d.z ?? 0);
+    });
+
+    channel.on('broadcast', { event: 'shot' }, ({ payload }) => {
+      const d = payload as { from?: string; x?: number; y?: number; z?: number } | undefined;
+      if (!d || d.from === this.localId) return;
+      if (!Number.isFinite(d.x) || !Number.isFinite(d.z)) return;
+      this.onShotCallback?.(d.x!, d.y ?? 1.2, d.z!);
+    });
+
+    channel.on('broadcast', { event: 'ko' }, ({ payload }) => {
+      const d = payload as
+        | { from?: string; attackerName?: string; victimName?: string; x?: number; z?: number }
+        | undefined;
+      if (!d || d.from === this.localId) return;
+      this.onKoCallback?.(
+        d.attackerName || 'Player',
+        d.victimName || 'Player',
+        Number.isFinite(d.x) ? d.x! : 0,
+        Number.isFinite(d.z) ? d.z! : 0,
+      );
     });
 
     channel.on('broadcast', { event: 'voice' }, ({ payload }) => {
@@ -291,8 +352,10 @@ export class MultiplayerClient {
 
   private lastSentMode: string | null = null;
   private lastSentVehicleIdx: number | undefined = undefined;
+  private localSeq = 0;
+  private sendFailCount = 0;
 
-  public broadcastState(state: Omit<PlayerNetState, 'id' | 'timestamp'>): void {
+  public broadcastState(state: Omit<PlayerNetState, 'id' | 'timestamp' | 'seq'>): void {
     if (!this.channel) return;
     const now = performance.now();
     const stateChanged =
@@ -304,15 +367,52 @@ export class MultiplayerClient {
     this.lastSentMode = state.mode;
     this.lastSentVehicleIdx = state.vehicleSpawnIndex;
 
-    void this.channel.send({
-      type: 'broadcast',
-      event: 'state',
-      payload: {
-        ...state,
-        id: this.localId,
-        timestamp: Date.now(),
-      } satisfies PlayerNetState,
-    });
+    // Quantise floats before they hit the wire: 2dp ≈ cm precision, 3dp for
+    // angles/quaternions. Cuts payload ~30% with no visible difference.
+    const q2 = (v: number | undefined): number | undefined =>
+      typeof v === 'number' ? Math.round(v * 100) / 100 : v;
+    const q3 = (v: number | undefined): number | undefined =>
+      typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
+
+    void this.channel
+      .send({
+        type: 'broadcast',
+        event: 'state',
+        payload: {
+          ...state,
+          px: q2(state.px)!,
+          py: q2(state.py)!,
+          pz: q2(state.pz)!,
+          yaw: q3(state.yaw)!,
+          speed: q2(state.speed)!,
+          vx: q2(state.vx),
+          vy: q2(state.vy),
+          vz: q2(state.vz),
+          yawRate: q3(state.yawRate),
+          rx: q2(state.rx)!,
+          ry: q2(state.ry),
+          rz: q2(state.rz)!,
+          ryaw: q3(state.ryaw)!,
+          rqx: q3(state.rqx),
+          rqy: q3(state.rqy),
+          rqz: q3(state.rqz),
+          rqw: q3(state.rqw),
+          rsteer: q3(state.rsteer)!,
+          id: this.localId,
+          timestamp: Date.now(),
+          seq: ++this.localSeq,
+        } satisfies PlayerNetState,
+      })
+      .then(() => {
+        this.sendFailCount = 0;
+      })
+      .catch(() => {
+        // Supabase realtime can drop under load; surface it instead of failing silently.
+        this.sendFailCount++;
+        if (this.sendFailCount === 5 || this.sendFailCount % 50 === 0) {
+          console.warn(`[net] state broadcast failing (${this.sendFailCount} dropped)`);
+        }
+      });
   }
 
   public sendSlap(targetId: string, attackerName: string, dirX = 0, dirZ = 1): void {
@@ -322,6 +422,61 @@ export class MultiplayerClient {
       event: 'slap',
       payload: { targetId, attackerName, attackerId: this.localId, dirX, dirZ },
     });
+  }
+
+  /** Sync a soundboard clip: everyone in the room hears it at (x, z). */
+  public sendSfx(clipId: string, act: 'play' | 'stop', x: number, z: number): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'sfx',
+      payload: {
+        from: this.localId,
+        clipId,
+        act,
+        x: Math.round(x * 100) / 100,
+        z: Math.round(z * 100) / 100,
+      },
+    });
+  }
+
+  /** Sync a gunshot so remote players hear it at the impact/shot point. */
+  public sendShot(x: number, y: number, z: number): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'shot',
+      payload: {
+        from: this.localId,
+        x: Math.round(x * 100) / 100,
+        y: Math.round(y * 100) / 100,
+        z: Math.round(z * 100) / 100,
+      },
+    });
+  }
+
+  /** Sync a knockout so the attacker and bystanders get the takedown beat. */
+  public sendKo(attackerName: string, victimName: string, x: number, z: number): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'ko',
+      payload: {
+        from: this.localId,
+        attackerName: attackerName.slice(0, 20),
+        victimName: victimName.slice(0, 20),
+        x: Math.round(x * 100) / 100,
+        z: Math.round(z * 100) / 100,
+      },
+    });
+  }
+
+  /** World position of a remote player (foot or vehicle), if present. */
+  public getRemotePosition(id: string): { x: number; y: number; z: number } | null {
+    const remote = this.remotes.get(id);
+    if (!remote) return null;
+    const src = remote.target.mode === 'driving' ? remote.vehicleGroup.position : remote.character.group.position;
+    return { x: src.x, y: src.y, z: src.z };
   }
 
   public getRemoteSpectatePose(peerId: string): { pos: THREE.Vector3; yaw: number; driving: boolean } | null {
@@ -581,12 +736,12 @@ export class MultiplayerClient {
       }
       const label = makeNameLabel(state.name);
 
+      const isDriving = state.mode === 'driving';
       character.group.position.set(state.px, state.py, state.pz);
       this.scene.add(vehicleGroup);
       this.scene.add(character.group);
       this.scene.add(label);
 
-      const isDriving = state.mode === 'driving';
       remote = {
         character,
         vehicleGroup,
@@ -597,22 +752,39 @@ export class MultiplayerClient {
         predY: isDriving ? (state.ry ?? 0) : state.py,
         predZ: isDriving ? state.rz : state.pz,
         predYaw: isDriving ? state.ryaw : state.yaw,
-        packetAge: 0,
+        snaps: [],
         label,
         target: state,
       };
       this.remotes.set(state.id, remote);
+      this.pushSnapshot(remote, state);
       this.onPeerJoinedCallback?.(state.id);
     } else {
-      if (state.timestamp < remote.target.timestamp) return;
+      // Sequence-guarded ordering: drops duplicates & reorders regardless of
+      // wall-clock skew between peers (timestamp is only a fallback now).
+      const last = remote.snaps[remote.snaps.length - 1];
+      if (last) {
+        if (typeof state.seq === 'number' && typeof last.seq === 'number') {
+          if (state.seq <= last.seq) return;
+        } else if (state.timestamp < last.state.timestamp) {
+          return;
+        }
+      } else if (state.timestamp < remote.target.timestamp) {
+        return;
+      }
       remote.target = state;
-      const isDriving = state.mode === 'driving';
-      remote.predX = isDriving ? state.rx : state.px;
-      remote.predY = isDriving ? (state.ry ?? 0) : state.py;
-      remote.predZ = isDriving ? state.rz : state.pz;
-      remote.predYaw = isDriving ? state.ryaw : state.yaw;
-      remote.packetAge = 0;
+      this.pushSnapshot(remote, state);
     }
+  }
+
+  /** Append a snapshot, evicting stale/overflow entries — O(1) amortised. */
+  private pushSnapshot(remote: RemoteAvatar, state: PlayerNetState): void {
+    const t = performance.now();
+    const snaps = remote.snaps;
+    snaps.push({ t, seq: state.seq ?? 0, state });
+    while (snaps.length > SNAP_KEEP) snaps.shift();
+    const newest = snaps[snaps.length - 1].t;
+    while (snaps.length > 1 && newest - snaps[0].t > 800) snaps.shift();
   }
 
   private removeRemote(id: string): void {
@@ -658,20 +830,35 @@ export class MultiplayerClient {
     remote.vehicleId = vehicleId;
     remote.vehicleColor = vehicleColor;
 
-    // Real SpotLight headlights attached in vehicle-local space (+Z forward)
+    // Fake headlight beams instead of real SpotLights: 10 remotes × 2 spots
+    // used to put ~20 extra dynamic lights into every shader. Two additive
+    // cones cost ~nothing and scale to any player count.
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xf4f8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const beams = new THREE.Group();
+    const beamLen = 16;
     const half = def.spec.half;
-    const frontZ = half[2] * 0.96;
-    const sideX = half[0] * 0.64;
     const lampY = def.id === 'bus' ? 1.05 : half[1] * 0.68;
-    const hlL = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
-    const hlR = new THREE.SpotLight(0xf4f8ff, 0, 85, Math.PI / 3.8, 0.72, 1.55);
-    hlL.position.set(-sideX, lampY, frontZ);
-    hlL.target.position.set(-sideX, lampY - 1.6, frontZ + 20);
-    hlR.position.set(sideX, lampY, frontZ);
-    hlR.target.position.set(sideX, lampY - 1.6, frontZ + 20);
-    remote.vehicleGroup.add(hlL, hlL.target, hlR, hlR.target);
-    remote.headlightL = hlL;
-    remote.headlightR = hlR;
+    const lampZ = half[2] * 0.96;
+    const lampX = half[0] * 0.5;
+    for (const side of [-1, 1]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.35, beamLen, 10, 1, true), beamMat);
+      // Apex (+Y) maps to -Z so the tip sits on the lamp and the cone opens forward.
+      cone.rotation.x = -Math.PI / 2;
+      cone.position.set(side * lampX, lampY - 0.2, lampZ + beamLen / 2);
+      beams.add(cone);
+    }
+    beams.visible = false;
+    remote.vehicleGroup.add(beams);
+    remote.headBeam = beams;
+    remote.headBeamMat = beamMat;
 
     if (this.physics) {
       if (remote.vehicleBody) {
@@ -688,37 +875,88 @@ export class MultiplayerClient {
     }
   }
 
-  public updateRemotes(dt: number): void {
-    const posAlpha = 1 - Math.exp(-16 * dt);
-    const rotAlpha = 1 - Math.exp(-18 * dt);
-    for (const remote of this.remotes.values()) {
-      const t = remote.target;
-      remote.packetAge += dt;
+  /**
+   * Interpolate a remote's rendered pose from its snapshot buffer.
+   *
+   * Target render time is `now − INTERP_DELAY_MS`, so late packets still land
+   * inside the buffer and blend instead of snapping. If the buffer runs dry
+   * the pose dead-reckons on velocity for up to MAX_EXTRAP_MS — it never
+   * freezes mid-drive the way the old packetAge cutoff did.
+   * Complexity: O(k) scan of a ≤16-entry ring per remote per frame.
+   */
+  private sampleRemotePose(remote: RemoteAvatar, now: number): void {
+    const snaps = remote.snaps;
+    if (snaps.length === 0) return;
+    const renderT = now - INTERP_DELAY_MS;
+    const newest = snaps[snaps.length - 1];
 
-      // Dead-reckon along velocity between 25Hz network ticks so high-speed
-      // vehicles & walking players glide smoothly without jitter.
-      if (remote.packetAge < 0.25) {
-        const { vx, vy, vz, yawRate } = t;
-        if (
-          typeof vx === 'number' &&
-          Number.isFinite(vx) &&
-          typeof vy === 'number' &&
-          Number.isFinite(vy) &&
-          typeof vz === 'number' &&
-          Number.isFinite(vz)
-        ) {
-          remote.predX += vx * dt;
-          remote.predY += vy * dt;
-          remote.predZ += vz * dt;
-        } else if (Math.abs(t.speed) > 0.15) {
-          const heading = t.mode === 'driving' ? t.ryaw : t.yaw;
-          remote.predX += Math.sin(heading) * t.speed * dt;
-          remote.predZ += Math.cos(heading) * t.speed * dt;
-        }
-        if (typeof yawRate === 'number' && Number.isFinite(yawRate)) {
-          remote.predYaw += yawRate * dt;
+    let a = snaps[0];
+    let b = newest;
+    if (renderT >= newest.t) {
+      a = b = newest;
+    } else if (renderT > snaps[0].t) {
+      for (let i = snaps.length - 1; i >= 1; i--) {
+        if (snaps[i - 1].t <= renderT) {
+          a = snaps[i - 1];
+          b = snaps[i];
+          break;
         }
       }
+    } else {
+      a = b = snaps[0];
+    }
+
+    const sa = a.state;
+    const sb = b.state;
+    const drivingA = sa.mode === 'driving';
+    const drivingB = sb.mode === 'driving';
+    const ax = drivingA ? sa.rx : sa.px;
+    const ay = drivingA ? (sa.ry ?? 0) : sa.py;
+    const az = drivingA ? sa.rz : sa.pz;
+    const ayaw = drivingA ? sa.ryaw : sa.yaw;
+    const bx = drivingB ? sb.rx : sb.px;
+    const by = drivingB ? (sb.ry ?? 0) : sb.py;
+    const bz = drivingB ? sb.rz : sb.pz;
+    const byaw = drivingB ? sb.ryaw : sb.yaw;
+
+    if (a === b) {
+      // Buffer underrun: glide on the newest packet's velocity, clamped.
+      const over = Math.min(Math.max(0, renderT - a.t), MAX_EXTRAP_MS) / 1000;
+      const vx = sa.vx;
+      const vz = sa.vz;
+      if (typeof vx === 'number' && Number.isFinite(vx) && typeof vz === 'number' && Number.isFinite(vz)) {
+        remote.predX = ax + vx * over;
+        remote.predY = ay + (typeof sa.vy === 'number' && Number.isFinite(sa.vy) ? sa.vy : 0) * over;
+        remote.predZ = az + vz * over;
+      } else if (Math.abs(sa.speed) > 0.15) {
+        remote.predX = ax + Math.sin(ayaw) * sa.speed * over;
+        remote.predZ = az + Math.cos(ayaw) * sa.speed * over;
+        remote.predY = ay;
+      } else {
+        remote.predX = ax;
+        remote.predY = ay;
+        remote.predZ = az;
+      }
+      remote.predYaw =
+        ayaw + (typeof sa.yawRate === 'number' && Number.isFinite(sa.yawRate) ? sa.yawRate * over : 0);
+      return;
+    }
+
+    const span = b.t - a.t;
+    const alpha = span > 0 ? Math.min(1, Math.max(0, (renderT - a.t) / span)) : 1;
+    remote.predX = ax + (bx - ax) * alpha;
+    remote.predY = ay + (by - ay) * alpha;
+    remote.predZ = az + (bz - az) * alpha;
+    remote.predYaw = lerpAngle(ayaw, byaw, alpha);
+  }
+
+  public updateRemotes(dt: number): void {
+    const now = performance.now();
+    const posAlpha = 1 - Math.exp(-24 * dt);
+    const rotAlpha = 1 - Math.exp(-20 * dt);
+    for (const remote of this.remotes.values()) {
+      const t = remote.target;
+      this.sampleRemotePose(remote, now);
 
       if (t.mode === 'driving') {
         const vid = t.vehicleId ?? 'auto';
@@ -735,7 +973,7 @@ export class MultiplayerClient {
           remote.predX - remote.vehicleGroup.position.x,
           remote.predZ - remote.vehicleGroup.position.z,
         );
-        if (distJump > 25) {
+        if (distJump > SNAP_DIST) {
           remote.vehicleGroup.position.set(remote.predX, targetY, remote.predZ);
         } else {
           remote.vehicleGroup.position.x = THREE.MathUtils.lerp(remote.vehicleGroup.position.x, remote.predX, posAlpha);
@@ -811,22 +1049,12 @@ export class MultiplayerClient {
         }
 
         // Sync remote vehicle headlights (0 = OFF, 1 = LOW BEAM, 2 = HIGH BEAM)
+        // via the fake additive beams — no real lights, no shader recompiles.
         const hlMode = t.headlightMode ?? 0;
-        if (remote.headlightL && remote.headlightR) {
-          const isHigh = hlMode === 2;
-          const intensity = hlMode === 0 ? 0 : isHigh ? 360 : 155;
-          const dist = isHigh ? 175 : 85;
-          const angle = isHigh ? Math.PI / 5.4 : Math.PI / 3.8;
-          const aimZ = def.spec.half[2] * 0.96 + (isHigh ? 44 : 18);
-          const aimY = (def.id === 'bus' ? 1.05 : def.spec.half[1] * 0.68) + (isHigh ? -0.55 : -1.75);
-          for (const spot of [remote.headlightL, remote.headlightR]) {
-            spot.intensity = intensity;
-            spot.distance = dist;
-            spot.angle = angle;
-            spot.decay = 2.0;
-            spot.target.position.z = aimZ;
-            spot.target.position.y = aimY;
-          }
+        if (remote.headBeam && remote.headBeamMat) {
+          const targetOpacity = hlMode === 0 ? 0 : hlMode === 2 ? 0.24 : 0.13;
+          remote.headBeamMat.opacity += (targetOpacity - remote.headBeamMat.opacity) * Math.min(1, dt * 10);
+          remote.headBeam.visible = remote.headBeamMat.opacity > 0.012;
         }
 
         const gs = Math.max(1, t.giantScale ?? 1);
@@ -880,6 +1108,7 @@ export class MultiplayerClient {
         }
         remote.character.isSeated = false;
         remote.character.isCrouching = Boolean(t.crouching);
+        remote.character.setBattleMode(Boolean(t.battle));
         if (remote.character.group.parent !== this.scene) {
           // The avatar is a child of the seat while driving. Preserve its world
           // pose before detaching or it briefly appears at the world origin.

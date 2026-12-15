@@ -158,6 +158,14 @@ import { wetTag } from './WetSurfaces';
 
 export const WORLD_HALF_SIZE = 440;
 
+/**
+ * Top of the raised Rajasthan desert-road embankments. The deck planes ride
+ * just above this; sand slopes and end wedges fall away to the sand at 0.022.
+ * Kept under the character controller's 0.55 autostep so players walk up
+ * onto it, and low enough that cars bump over the edge like a curb.
+ */
+const DESERT_ROAD_Y = 0.22;
+
 function makeNoiseBumpTexture(size = 256, contrast = 40): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -361,6 +369,8 @@ export class IndiaWorld {
   private grassMaps: SurfaceMaps = makeGrassMaps();
   private junctionMaps: SurfaceMaps = makeJunctionMaps();
   private sandMaps: SurfaceMaps = makeSandMaps();
+  /** Raised desert road segments, recorded by addRoad for the embankment pass. */
+  private desertRoadSegs: Array<{ cx: number; cz: number; w: number; len: number; rotY: number }> = [];
   private lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff0b3,
     emissive: 0xffd570,
@@ -436,7 +446,14 @@ export class IndiaWorld {
     const ROAD_Y = 0.045;
     const TILE = 16; // metres of road covered by one texture tile
 
-    const addRoad = (cx: number, cz: number, width: number, length: number, rotY: number) => {
+    const addRoad = (
+      cx: number,
+      cz: number,
+      width: number,
+      length: number,
+      rotY: number,
+      raised = false,
+    ) => {
       const mat = surfaceMaterial(this.asphaltMaps, {
         repeatX: 1,
         repeatY: Math.max(1, length / TILE),
@@ -445,12 +462,19 @@ export class IndiaWorld {
         normalScale: 1.1,
         wet: 'road',
       });
+      // Depth-win over the desert sand patches (which carry a -1 polygon
+      // offset): without this the sand bias flips the depth test at range
+      // and the asphalt disappears under the sand.
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      mat.polygonOffsetUnits = -2;
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, length), mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.rotation.z = rotY;
-      mesh.position.set(cx, ROAD_Y, cz);
+      mesh.position.set(cx, raised ? DESERT_ROAD_Y + 0.004 : ROAD_Y, cz);
       mesh.receiveShadow = true;
       this.group.add(mesh);
+      if (raised) this.desertRoadSegs.push({ cx, cz, w: width, len: length, rotY });
     };
 
     // Main east-west avenue, split at x = 0 junction so zero planes overlap.
@@ -506,17 +530,35 @@ export class IndiaWorld {
       addRoad(hx, -172.5, 16, 359, 0);
       addRoad(hx, 186.5, 16, 331, 0);
     }
-    // Outer Radial Connectors joining ±180m Expressway to ±360m Heritage Ring
-    addRoad(0, -270, 14, 164, 0); // North Outer Radial (z = -352..-188)
-    addRoad(0, 270, 14, 164, 0); // South Outer Radial (z = 188..352)
-    addRoad(270, 14, 14, 164, Math.PI / 2); // East Outer Radial (x = 188..352)
+    // Outer Radial Connectors joining ±180m Expressway to ±360m Heritage Ring.
+    // Split around every raised crossing so no two road planes share a
+    // height in the same footprint (the crossing road's plane covers the gap).
+    addRoad(0, -329.5, 14, 45, 0, true); // North Outer Radial (z = -352..-307)
+    addRoad(0, -240.5, 14, 109, 0, true); // North Outer Radial (z = -293..-188)
+    addRoad(0, 240.5, 14, 105, 0, true); // South Outer Radial (z = 188..293)
+    addRoad(0, 329.5, 14, 45, 0, true); // South Outer Radial (z = 307..352)
+    addRoad(270, 14, 14, 164, Math.PI / 2, true); // East Desert Boulevard (x = 188..352)
     addRoad(404, 14, 14, 72, Math.PI / 2); // East Gateway Extension (x = 368..440)
     // POI Boulevard Spurs connecting Hawa Mahal (-260,-260), Charminar (260,-240), and Cricket Stadium (265,250)
-    addRoad(-270, -236, 13, 164, Math.PI / 2); // Hawa Mahal Boulevard (x = -352..-188)
-    addRoad(-260, -208.75, 13, 41.5, 0); // Hawa Mahal North-South Link (z = -229.5..-188)
-    addRoad(270, -215, 13, 164, Math.PI / 2); // Charminar Boulevard (x = 188..352)
-    addRoad(260, -201.5, 13, 14, 0); // Charminar Spur
-    addRoad(270, 202, 13, 164, Math.PI / 2); // Cricket Stadium North Plaza Boulevard (x = 188..352)
+    addRoad(-270, -236, 13, 164, Math.PI / 2, true); // Hawa Mahal Boulevard (x = -352..-188)
+    addRoad(-260, -208.75, 13, 41.5, 0, true); // Hawa Mahal North-South Link (z = -229.5..-188)
+    addRoad(270, -215, 13, 164, Math.PI / 2, true); // Charminar Boulevard (x = 188..352)
+    addRoad(260, -201.5, 13, 14, 0, true); // Charminar Spur
+    addRoad(270, 202, 13, 164, Math.PI / 2, true); // Cricket Stadium North Plaza Boulevard (x = 188..352)
+
+    // ---- Rajasthan Thar Desert road network -------------------------------
+    // Four highways crossing the sand patches, edge-matched to the ring
+    // roads so no asphalt overlaps another plane. All desert-network roads
+    // ride the raised embankment (DESERT_ROAD_Y) built in the desert pass.
+    addRoad(0, -300, 14, 700, Math.PI / 2, true); // Thar Desert Highway (E-W, z=-300)
+    addRoad(-115, 300, 14, 470, Math.PI / 2, true); // South Desert Highway (E-W, z=300)
+    // Desert links split around the Thar Highway and the POI boulevards.
+    addRoad(-240, -329.5, 12, 45, 0, true); // West Desert Link (z = -352..-307)
+    addRoad(-240, -267.75, 12, 50.5, 0, true); // West Desert Link (z = -293..-242.5)
+    addRoad(-240, -208.75, 12, 41.5, 0, true); // West Desert Link (z = -229.5..-188)
+    addRoad(240, -329.5, 12, 45, 0, true); // East Desert Link (z = -352..-307)
+    addRoad(240, -257.25, 12, 71.5, 0, true); // East Desert Link (z = -293..-221.5)
+    addRoad(240, -198.25, 12, 13.5, 0, true); // East Desert Link (z = -208.5..-188)
 
     // Junction pads with zebra crossings, lifted slightly so they never Z-fight.
     const junctionMat = surfaceMaterial(this.junctionMaps, {
@@ -648,6 +690,52 @@ export class IndiaWorld {
       edgeStuds.setMatrixAt(idx, sDummy.matrix);
     });
     this.group.add(housings, centerStuds, edgeStuds);
+
+    // ---- Potholes: broken, sunken asphalt along the Rajasthan desert roads
+    // Deterministic scatter (LCG) so every client/world build matches. Visual
+    // decals only — they ride just above the road plane (polygon-offset so they
+    // never z-fight) and merge into a single draw call.
+    const potholeMat = new THREE.MeshStandardMaterial({
+      color: 0x17130f,
+      roughness: 0.96,
+      metalness: 0,
+    });
+    potholeMat.polygonOffset = true;
+    potholeMat.polygonOffsetFactor = -2;
+    potholeMat.polygonOffsetUnits = -2;
+    const potholeGeo = new THREE.CircleGeometry(1, 14);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    // [axis, fixedCoord, from, to, raised] corridors: axis 'x' = road runs E-W at z=fixed
+    const potholeCorridors: Array<['x' | 'z', number, number, number, boolean]> = [
+      ['x', -300, -335, 335, true], // Thar Desert Highway
+      ['x', 300, -335, 115, true], // South Desert Highway
+      ['z', -240, -340, -196, true], // West Desert Link
+      ['z', 240, -340, -196, true], // East Desert Link
+      ['x', -180, -165, -20, false], // North Outer Ring (desert stretch)
+      ['x', -360, -300, -60, false], // Heritage Ring (Rajasthan stretch)
+    ];
+    for (const [axis, fixed, from, to, raised] of potholeCorridors) {
+      const count = 4 + Math.floor(rand() * 4);
+      // Raised decks carry the decal just above their own plane, not ROAD_Y.
+      const y = raised ? DESERT_ROAD_Y + 0.008 : ROAD_Y + 0.004;
+      for (let i = 0; i < count; i++) {
+        const along = from + rand() * (to - from);
+        const lateral = (rand() - 0.5) * 7.5;
+        const px = axis === 'x' ? along : fixed + lateral;
+        const pz = axis === 'x' ? fixed + lateral : along;
+        const r = 0.45 + rand() * 0.75;
+        const hole = new THREE.Mesh(potholeGeo, potholeMat);
+        hole.rotation.x = -Math.PI / 2;
+        hole.rotation.z = rand() * Math.PI * 2;
+        hole.position.set(px, y, pz);
+        hole.scale.set(r * (1.1 + rand() * 0.5), r, 1);
+        this.group.add(hole);
+      }
+    }
   }
 
   private build3DRoadDetailsAndRoundabout(): void {
@@ -2551,9 +2639,13 @@ export class IndiaWorld {
     const desertGroup = new THREE.Group();
     this.group.add(desertGroup);
 
-    // 1. Golden Thar Desert sand ground planes (outside the ±200m city & waterfront)
-    // Share ONE material + anisotropy=4 across all sand patches & dunes so
-    // mergeStaticMeshesByMaterial batches them into a single draw call & shader.
+    // 1. Golden Thar Desert sand ground planes.
+    //
+    // The old patches sat at y=0.015 on the grass with straight overlaps
+    // between neighbours, which z-fought (shimmering sand-on-grass) at range.
+    // Now: every patch butts exactly against the next (zero overlaps), sits at
+    // y=0.022 below the roads (0.045), and uses a polygon offset so it always
+    // depth-wins over the grass plane no matter how far the camera is.
     const sandMat = surfaceMaterial(this.sandMaps, {
       repeatX: 1,
       repeatY: 1,
@@ -2561,6 +2653,9 @@ export class IndiaWorld {
       envMapIntensity: 0.5,
       normalScale: 0.85,
     });
+    sandMat.polygonOffset = true;
+    sandMat.polygonOffsetFactor = -1;
+    sandMat.polygonOffsetUnits = -1;
     for (const tex of [sandMat.map, sandMat.normalMap, sandMat.roughnessMap]) {
       if (tex) tex.anisotropy = 4;
     }
@@ -2578,43 +2673,102 @@ export class IndiaWorld {
       scaleUv(geo, Math.max(1, w / 15), Math.max(1, d / 15));
       const patch = new THREE.Mesh(geo, sandMat);
       patch.rotation.x = -Math.PI / 2;
-      patch.position.set(cx, 0.015, cz);
+      patch.position.set(cx, 0.022, cz);
       patch.receiveShadow = true;
       patch.castShadow = false;
       desertGroup.add(patch);
     };
 
-    // North Thar Desert (z = -330..-202)
-    addSandPatch(0, -266, 660, 128);
-    // West Thar Desert (west of Marine Drive Sea x = -246)
-    addSandPatch(-289, 8, 82, 420);
-    // South-West & South-Central Desert (clear of Airport Runway at x = 135)
-    addSandPatch(-104, 267.5, 452, 125);
-    // East Outer Desert (x = 202..330)
-    addSandPatch(266, 64, 128, 532);
+    // Four patches, edge-to-edge: no overlap, no thin grass slivers left
+    // between the sand and the surrounding ring/desert roads.
+    // North: x ±352, z -352..-188 (meets Heritage Ring at z=-352 & North Ring at -188)
+    addSandPatch(0, -270, 704, 164);
+    // South: x -352..122, z 188..352 (meets South Ring at z=188 & Heritage at 352)
+    addSandPatch(-115, 270, 474, 164);
+    // West: x -352..-233, z -188..188 (meets Marine Drive sea road at x=-233)
+    addSandPatch(-292.5, 0, 119, 376);
+    // East: x 188..352, z -188..352 (meets East Ring at x=188 & Heritage at 352)
+    addSandPatch(270, 82, 164, 540);
 
-    // 2. Sculpted Golden Sand Dunes
-    const duneGeo = new THREE.SphereGeometry(1, 12, 8);
+    // 2. Sculpted Golden Sand Dunes — tall ridges that never swallow the road.
+    const duneGeo = new THREE.SphereGeometry(1, 16, 10);
     scaleUv(duneGeo, 4, 3);
-    const dunes: Array<[number, number, number, number, number, number]> = [
-      // [x, z, sx, sy, sz, rotY]
-      [-315, -310, 38, 4.4, 24, 0.3],
-      [-185, -275, 44, 5.0, 26, -0.25],
-      [-30, -285, 42, 4.8, 25, 0.15],
-      [45, -265, 34, 3.8, 22, -0.4],
-      [185, -280, 40, 4.6, 26, 0.35],
-      [315, -305, 36, 4.2, 24, -0.2],
-      [-288, -120, 28, 3.5, 38, 0.1],
-      [-286, 95, 26, 3.2, 34, -0.15],
-      [-275, 235, 36, 4.2, 24, 0.45],
-      [-160, 278, 42, 4.8, 26, -0.2],
-      [-45, 270, 38, 4.0, 24, 0.25],
-      [55, 282, 34, 3.8, 22, -0.35],
-      [265, -90, 32, 3.8, 28, 0.2],
-      [275, 130, 36, 4.4, 28, -0.25],
-      [325, 315, 38, 4.5, 24, 0.3],
+    // Road corridors as infinite lines [axis, fixed, halfWidth + margin].
+    // Each dune is auto-shoved off these so no dune ever covers the asphalt.
+    const roadCorridors: Array<['x' | 'z', number, number]> = [
+      ['x', -300, 11], // Thar Desert Highway
+      ['x', 300, 11], // South Desert Highway
+      ['x', 14, 11], // Main avenue / East Desert Boulevard
+      ['x', -180, 12], ['x', 180, 12], // Outer Ring
+      ['x', -360, 12], ['x', 360, 12], // Heritage Ring
+      ['x', -236, 10], ['x', -215, 10], ['x', 202, 10], // POI boulevards
+      ['z', 0, 11], // India Gate avenue / radials
+      ['z', -240, 10], ['z', 240, 10], // Desert links
+      ['z', -260, 10], ['z', 260, 10], // Hawa Mahal / Charminar spurs
+      ['z', -180, 12], ['z', 180, 12], ['z', -360, 12], ['z', 360, 12], // rings N-S
     ];
-    for (const [dx, dz, sx, sy, sz, rotY] of dunes) {
+    const clearOfRoads = (x: number, z: number, rx: number, rz: number): boolean =>
+      roadCorridors.every(([axis, fixed, hw]) =>
+        axis === 'x' ? Math.abs(z - fixed) >= hw + rz : Math.abs(x - fixed) >= hw + rx,
+      );
+    const shoveOffRoads = (d: [number, number, number, number, number, number]): void => {
+      const rx = d[2] / 2;
+      const rz = d[4] / 2;
+      for (let i = 0; i < 8 && !clearOfRoads(d[0], d[1], rx, rz); i++) {
+        for (const [axis, fixed, hw] of roadCorridors) {
+          if (axis === 'x') {
+            if (Math.abs(d[1] - fixed) < hw + rz + 3) {
+              d[1] = fixed + Math.sign(d[1] - fixed || 1) * (hw + rz + 3);
+            }
+          } else if (Math.abs(d[0] - fixed) < hw + rx + 3) {
+            d[0] = fixed + Math.sign(d[0] - fixed || 1) * (hw + rx + 3);
+          }
+        }
+      }
+    };
+    const dunes: Array<[number, number, number, number, number, number]> = [
+      // [x, z, sx, sy, sz, rotY] — in-patch ridges (sy ~2× the old dunes)
+      [-315, -310, 38, 7.4, 24, 0.3],
+      [-185, -275, 44, 8.5, 26, -0.25],
+      [-30, -285, 42, 8.0, 25, 0.15],
+      [45, -265, 34, 6.4, 22, -0.4],
+      [185, -280, 40, 7.8, 26, 0.35],
+      [315, -305, 36, 7.0, 24, -0.2],
+      [-288, -120, 28, 6.0, 38, 0.1],
+      [-286, 95, 26, 5.6, 34, -0.15],
+      [-275, 235, 36, 7.0, 24, 0.45],
+      [-160, 278, 42, 8.2, 26, -0.2],
+      [-45, 270, 38, 6.8, 24, 0.25],
+      [55, 282, 34, 6.4, 22, -0.35],
+      [265, -90, 32, 6.4, 28, 0.2],
+      [275, 130, 36, 7.4, 28, -0.25],
+      [325, 315, 38, 7.6, 24, 0.3],
+      // New dramatic ridges
+      [-140, -330, 50, 11, 30, 0.2],
+      [95, -338, 46, 10, 28, -0.3],
+      [-330, -215, 40, 9, 34, 0.15],
+      [150, -330, 44, 10, 26, -0.2],
+      [330, -55, 40, 9, 44, 0.1],
+      [-330, 55, 38, 9, 40, -0.1],
+      [-60, 332, 48, 11, 30, 0.25],
+      [62, 248, 42, 10, 28, -0.15],
+      [-205, 245, 44, 10, 30, 0.3],
+      [120, -240, 36, 8, 24, 0.2],
+      // Backdrop ridges along the boundary walls (outside the heritage ring)
+      [-320, -412, 80, 13, 40, 0.1],
+      [-80, -418, 90, 15, 44, -0.15],
+      [160, -412, 84, 14, 42, 0.2],
+      [-415, -150, 44, 12, 80, 0.1],
+      [-418, 130, 44, 13, 84, -0.1],
+      [415, -140, 44, 12, 78, -0.1],
+      [418, 150, 44, 13, 84, 0.1],
+      [-300, 414, 84, 14, 42, 0.15],
+      [-40, 418, 92, 15, 44, -0.2],
+      [240, 414, 78, 13, 40, 0.1],
+    ];
+    for (const d of dunes) {
+      shoveOffRoads(d);
+      const [dx, dz, sx, sy, sz, rotY] = d;
       const dune = new THREE.Mesh(duneGeo, sandMat);
       dune.scale.set(sx, sy, sz);
       dune.rotation.y = rotY;
@@ -2622,6 +2776,147 @@ export class IndiaWorld {
       dune.receiveShadow = true;
       dune.castShadow = false;
       desertGroup.add(dune);
+    }
+
+    // 2b. Raised desert-road embankments: dark deck sides, sand slopes down
+    // to the patches, end wedges where a segment is open, and physics boxes
+    // so players/cars ride on top instead of sinking through the deck.
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x272c35, roughness: 0.95 });
+    const makeQuad = (
+      p: Array<[number, number, number]>,
+      uRep: number,
+      vRep: number,
+    ): THREE.BufferGeometry => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute(
+        'position',
+        new THREE.BufferAttribute(
+          new Float32Array([...p[0], ...p[1], ...p[2], ...p[0], ...p[2], ...p[3]]),
+          3,
+        ),
+      );
+      g.setAttribute(
+        'uv',
+        new THREE.BufferAttribute(
+          new Float32Array([0, 0, uRep, 0, uRep, vRep, 0, 0, uRep, vRep, 0, vRep]),
+          2,
+        ),
+      );
+      g.computeVertexNormals();
+      return g;
+    };
+    // Does another raised segment butt against this world-space end point?
+    // (Two raised roads joining at the same deck height need no end wedge.)
+    const endsButtJoint = (
+      seg: { cx: number; cz: number; w: number; len: number; rotY: number },
+      ex: number,
+      ez: number,
+    ): boolean =>
+      this.desertRoadSegs.some((o) => {
+        if (o === seg) return false;
+        const dx = ex - o.cx;
+        const dz = ez - o.cz;
+        const along = Math.abs(dx * Math.sin(o.rotY) + dz * Math.cos(o.rotY));
+        const perp = Math.abs(dx * Math.cos(o.rotY) - dz * Math.sin(o.rotY));
+        return along <= o.len / 2 + 1 && perp <= o.w / 2 + 1;
+      });
+
+    const RUN = 1.9; // horizontal run of the sand slope
+    const BASE_Y = 0.022; // sand patch height
+    for (const seg of this.desertRoadSegs) {
+      const g = new THREE.Group();
+      g.position.set(seg.cx, 0, seg.cz);
+      g.rotation.y = seg.rotY;
+      const hw = seg.w / 2;
+      const hl = seg.len / 2;
+      const vRep = Math.max(1, seg.len / 15);
+
+      // Deck skirt (visible asphalt edge) + matching physics box.
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(seg.w, DESERT_ROAD_Y, seg.len), deckMat);
+      skirt.position.y = DESERT_ROAD_Y / 2;
+      skirt.receiveShadow = true;
+      g.add(skirt);
+      this.physics.addStaticBoxYaw(
+        seg.cx,
+        DESERT_ROAD_Y / 2,
+        seg.cz,
+        seg.w,
+        DESERT_ROAD_Y,
+        seg.len,
+        seg.rotY,
+      );
+
+      // Side sand slopes: top edge meets the deck rim, bottom on the sand.
+      const sideQuads = [
+        makeQuad(
+          [
+            [hw, DESERT_ROAD_Y, -hl],
+            [hw, DESERT_ROAD_Y, hl],
+            [hw + RUN, BASE_Y, hl],
+            [hw + RUN, BASE_Y, -hl],
+          ],
+          Math.max(1, RUN / 15),
+          vRep,
+        ),
+        makeQuad(
+          [
+            [-hw, DESERT_ROAD_Y, hl],
+            [-hw, DESERT_ROAD_Y, -hl],
+            [-hw - RUN, BASE_Y, -hl],
+            [-hw - RUN, BASE_Y, hl],
+          ],
+          Math.max(1, RUN / 15),
+          vRep,
+        ),
+      ];
+      for (const geo of sideQuads) {
+        const m = new THREE.Mesh(geo, sandMat);
+        m.receiveShadow = true;
+        g.add(m);
+      }
+
+      // End wedges — only on open ends (no raised road butting this one).
+      const sin = Math.sin(seg.rotY);
+      const cos = Math.cos(seg.rotY);
+      const openPlus = !endsButtJoint(seg, seg.cx + sin * hl, seg.cz + cos * hl);
+      const openMinus = !endsButtJoint(seg, seg.cx - sin * hl, seg.cz - cos * hl);
+      const uRep = Math.max(1, seg.w / 15);
+      if (openPlus) {
+        const wedge = new THREE.Mesh(
+          makeQuad(
+            [
+              [-hw, DESERT_ROAD_Y, hl],
+              [-hw, BASE_Y, hl + RUN],
+              [hw, BASE_Y, hl + RUN],
+              [hw, DESERT_ROAD_Y, hl],
+            ],
+            uRep,
+            Math.max(1, RUN / 15),
+          ),
+          sandMat,
+        );
+        wedge.receiveShadow = true;
+        g.add(wedge);
+      }
+      if (openMinus) {
+        const wedge = new THREE.Mesh(
+          makeQuad(
+            [
+              [hw, DESERT_ROAD_Y, -hl],
+              [hw, BASE_Y, -hl - RUN],
+              [-hw, BASE_Y, -hl - RUN],
+              [-hw, DESERT_ROAD_Y, -hl],
+            ],
+            uRep,
+            Math.max(1, RUN / 15),
+          ),
+          sandMat,
+        );
+        wedge.receiveShadow = true;
+        g.add(wedge);
+      }
+
+      desertGroup.add(g);
     }
 
     // 3. Rajasthan Sandstone Fort Gates (Pol) & Haveli

@@ -3,6 +3,32 @@ import { EngineModel, type EngineProfile } from './EngineModel';
 
 export type CrashMaterial = 'metal' | 'stone' | 'soft';
 
+/**
+ * Optional spatialisation for world-positioned one-shots (remote players,
+ * soundboard playback at a spot). `gain` scales loudness by camera distance
+ * in the caller; `pan` is −1 (left) … +1 (right).
+ */
+export interface AtOpts {
+  gain?: number;
+  pan?: number;
+}
+
+/** Soundboard meme/voice clips shipped in `public/audio/sb`. */
+export interface SoundboardClip {
+  id: string;
+  label: string;
+  file: string;
+}
+
+export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
+  { id: 'faah', label: 'FAAAH', file: 'faaah.mp3' },
+  { id: 'gop', label: 'GOP GOP', file: 'gopgopgop.mp3' },
+  { id: 'kyure', label: 'KYU RE', file: 'kyu-re-madharchod.mp3' },
+  { id: 'modi', label: 'MODI JI', file: 'modi-ji-bhojyam.mp3' },
+  { id: 'vaste1', label: 'VASTE GANA', file: 'vaste-gana-hoiyeinnn.mp3' },
+  { id: 'vaste2', label: 'VASTE CHACHA', file: 'vastegana-huyee-chacha.mp3' },
+];
+
 /** Everything the engine sound needs from the vehicle, once per frame. */
 export interface EngineAudioInput {
   profile: EngineProfile;
@@ -163,7 +189,126 @@ export class SoundManager {
 
   public unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx) void this.assets.load(ctx);
+    if (ctx) {
+      void this.assets.load(ctx);
+      void this.preloadSoundboard(ctx);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Soundboard (user-picked clips, live-synced across the room)
+  // -------------------------------------------------------------------------
+
+  private sbBuffers = new Map<string, AudioBuffer>();
+  private sbLoading = new Map<string, Promise<AudioBuffer | null>>();
+  private sbActive = new Map<string, AudioBufferSourceNode>();
+  private sbVolume = 1;
+
+  /** Soundboard gain (0..1) — same style of control as the voice mixer. */
+  public setSbVolume(v: number): void {
+    this.sbVolume = Math.max(0, Math.min(1, v));
+  }
+
+  public getSbVolume(): number {
+    return this.sbVolume;
+  }
+
+  /** Warm every clip in the background; failures leave a lazy retry on play. */
+  private async preloadSoundboard(ctx: BaseAudioContext): Promise<void> {
+    await Promise.all(SOUNDBOARD_CLIPS.map((c) => this.loadClip(ctx, c.id, c.file)));
+  }
+
+  private loadClip(ctx: BaseAudioContext, id: string, file: string): Promise<AudioBuffer | null> {
+    const existing = this.sbBuffers.get(id);
+    if (existing) return Promise.resolve(existing);
+    const pending = this.sbLoading.get(id);
+    if (pending) return pending;
+    const promise = fetch(`${AUDIO_BASE}/sb/${file}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((audio) => {
+        this.sbBuffers.set(id, audio);
+        this.sbLoading.delete(id);
+        return audio;
+      })
+      .catch((err) => {
+        this.sbLoading.delete(id);
+        console.warn(`[audio] soundboard clip ${id} failed to load`, err);
+        return null;
+      });
+    this.sbLoading.set(id, promise);
+    return promise;
+  }
+
+  private clipInfo(id: string): SoundboardClip | undefined {
+    return SOUNDBOARD_CLIPS.find((c) => c.id === id);
+  }
+
+  /**
+   * Play a soundboard clip (retriggering the same id restarts it).
+   * `opts.pan`/`opts.gain` place it in the stereo field for remote playback.
+   */
+  public async playClip(id: string, opts?: AtOpts): Promise<void> {
+    const info = this.clipInfo(id);
+    if (!info) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const buffer = await this.loadClip(ctx, id, info.file);
+    if (!buffer) return;
+    const gain = (opts?.gain ?? 1) * this.sbVolume;
+    const dest = this.out({ gain, pan: opts?.pan });
+    if (!dest) return;
+    this.stopClip(id);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(dest);
+    src.onended = () => {
+      if (this.sbActive.get(id) === src) this.sbActive.delete(id);
+    };
+    src.start();
+    this.sbActive.set(id, src);
+  }
+
+  /** Cut a playing clip immediately (soundboard stop button / remote stop). */
+  public stopClip(id: string): void {
+    const src = this.sbActive.get(id);
+    if (!src) return;
+    this.sbActive.delete(id);
+    try {
+      src.stop();
+    } catch {
+      // Already stopped
+    }
+  }
+
+  public isClipPlaying(id: string): boolean {
+    return this.sbActive.has(id);
+  }
+
+  /**
+   * Destination for a one-shot: the shared sfx bus, or a per-call gain/pan
+   * chain when the sound is placed at a world position.
+   */
+  private out(opts?: AtOpts): AudioNode | null {
+    const bus = this.sfxBus;
+    if (!bus || !this.ctx) return null;
+    const gain = opts?.gain;
+    const pan = opts?.pan;
+    if ((gain === undefined || gain === 1) && (pan === undefined || pan === 0)) return bus;
+    const g = this.ctx.createGain();
+    g.gain.value = Math.max(0, Math.min(4, gain ?? 1));
+    if (pan !== undefined && pan !== 0) {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      g.connect(p);
+      p.connect(bus);
+    } else {
+      g.connect(bus);
+    }
+    return g;
   }
 
   // -------------------------------------------------------------------------
@@ -441,9 +586,11 @@ export class SoundManager {
     this.playSynthHorn(ctx, vehicle);
   }
 
-  public playGunshot(): void {
+  public playGunshot(opts?: AtOpts): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const dest = this.out(opts);
+    if (!dest) return;
     const t = ctx.currentTime;
 
     if (this.noiseBuffer) {
@@ -459,7 +606,7 @@ export class SoundManager {
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       src.connect(filter);
       filter.connect(g);
-      g.connect(this.sfxBus as GainNode);
+      g.connect(dest);
       src.start(t);
       src.stop(t + 0.13);
     }
@@ -472,7 +619,7 @@ export class SoundManager {
     tg.gain.setValueAtTime(0.42, t);
     tg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
     thump.connect(tg);
-    tg.connect(this.sfxBus as GainNode);
+    tg.connect(dest);
     thump.start(t);
     thump.stop(t + 0.1);
   }
@@ -514,9 +661,11 @@ export class SoundManager {
     }
   }
 
-  public playSlap(): void {
+  public playSlap(opts?: AtOpts): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const dest = this.out(opts);
+    if (!dest) return;
 
     if (this.noiseBuffer) {
       const src = ctx.createBufferSource();
@@ -530,7 +679,7 @@ export class SoundManager {
       g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
       src.connect(filter);
       filter.connect(g);
-      g.connect(this.sfxBus as GainNode);
+      g.connect(dest);
       src.start();
       src.stop(ctx.currentTime + 0.12);
     }
@@ -543,7 +692,7 @@ export class SoundManager {
     pGain.gain.setValueAtTime(0.24, ctx.currentTime);
     pGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
     pop.connect(pGain);
-    pGain.connect(this.sfxBus as GainNode);
+    pGain.connect(dest);
     pop.start();
     pop.stop(ctx.currentTime + 0.1);
   }

@@ -171,13 +171,16 @@ export class CityLandmarks {
   private metroTrain!: THREE.Group;
   private metroTime = 0;
 
-  // NHAI FASTag Toll Plaza state
-  private tollLanes: Array<{
+  // NHAI FASTag Toll Plaza state — multiple plazas, each with its own lanes.
+  // Only the single nearest approached lane ever opens at a plaza.
+  private tollPlazas: Array<{
+    x: number;
     z: number;
-    pivot: THREE.Group;
-    angle: number;
+    lanes: Array<{ z: number; pivot: THREE.Group; angle: number }>;
+    beacons: THREE.Mesh[];
   }> = [];
-  private tollBeacons: THREE.Mesh[] = [];
+  /** World positions of every plaza — GameApp charges FASTag tolls here. */
+  public readonly tollPositions: Array<{ x: number; z: number }> = [];
 
   // Indian Railway Fatak & Express Train state
   private expressTrain!: THREE.Group;
@@ -198,7 +201,9 @@ export class CityLandmarks {
     this.buildMarineDriveWaterfront(physics);
     this.buildAirportSpeedTrack(physics);
     this.buildAirportComplex(physics);
-    this.buildTollPlaza(physics);
+    this.buildTollPlaza(physics, -90, -180, 'toll-plaza');
+    this.buildTollPlaza(physics, 60, 180, 'toll-plaza-south');
+    this.buildTollPlaza(physics, 240, -360, 'toll-plaza-heritage');
     this.buildRailwayFatak(physics);
     this.buildNhaiGantries(physics);
 
@@ -208,9 +213,9 @@ export class CityLandmarks {
     const skipSet = new Set<THREE.Object3D>([
       this.metroTrain,
       this.expressTrain,
-      ...this.tollLanes.map((l) => l.pivot),
+      ...this.tollPlazas.flatMap((p) => p.lanes.map((l) => l.pivot)),
       ...this.fatakBarriers,
-      ...this.tollBeacons,
+      ...this.tollPlazas.flatMap((p) => p.beacons),
       ...this.fatakLights,
       ...this.destructibles.map((d) => d.mesh),
     ]);
@@ -1739,11 +1744,12 @@ export class CityLandmarks {
   // ---------------------------------------------------------------------------
   // 10. NHAI FASTag Toll Plaza (x = -90, z = -180 on North Outer Expressway)
   // ---------------------------------------------------------------------------
-  private buildTollPlaza(physics: PhysicsWorld): void {
-    const tollX = -90;
-    const tollZ = -180;
+  private buildTollPlaza(physics: PhysicsWorld, tollX: number, tollZ: number, id: string): void {
     const plaza = new THREE.Group();
     this.group.add(plaza);
+    const plazaRecord = { x: tollX, z: tollZ, lanes: [] as Array<{ z: number; pivot: THREE.Group; angle: number }>, beacons: [] as THREE.Mesh[] };
+    this.tollPlazas.push(plazaRecord);
+    this.tollPositions.push({ x: tollX, z: tollZ });
 
     // Widened asphalt apron covering 4 toll lanes cleanly at ROAD_Y
     const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 2 });
@@ -1768,11 +1774,11 @@ export class CityLandmarks {
     const boomRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
     const boomWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
 
-    // 5 Toll Islands separating 4 wide lanes (z = -187.5, -182.5, -177.5, -172.5)
+    // 5 Toll Islands separating 4 wide lanes (offsets ±10..±5 from plaza centre)
     const tollStruct = new THREE.Group();
     plaza.add(tollStruct);
     const tollBodies: RAPIER.RigidBody[] = [];
-    const islandZs = [-190, -185, -180, -175, -170];
+    const islandZs = [-10, -5, 0, 5, 10].map((o) => tollZ + o);
     for (const [idx, iz] of islandZs.entries()) {
       const island = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.36, 0.82), concreteMat);
       island.position.set(tollX, 0.18, iz);
@@ -1812,8 +1818,8 @@ export class CityLandmarks {
       }
     }
     this.destructibles.push({
-      id: 'toll-plaza',
-      name: 'NHAI Toll Plaza',
+      id,
+      name: id === 'toll-plaza' ? 'NHAI Toll Plaza' : id === 'toll-plaza-south' ? 'South Ring Toll Plaza' : 'Heritage Ring Toll Plaza',
       mesh: tollStruct,
       bodies: tollBodies,
       cx: tollX,
@@ -1854,18 +1860,19 @@ export class CityLandmarks {
     }
 
     // Amber warning beacons on top of canopy
-    for (const bz of [-189, -183, -177, -171]) {
+    for (const bzOff of [-9, -3, 3, 9]) {
+      const bz = tollZ + bzOff;
       const beacon = new THREE.Mesh(
         new THREE.CylinderGeometry(0.22, 0.26, 0.45, 10),
         new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
       );
       beacon.position.set(tollX, 6.2, bz);
       plaza.add(beacon);
-      this.tollBeacons.push(beacon);
+      plazaRecord.beacons.push(beacon);
     }
 
     // 4 Animated Boom Barriers (no blocking collider on arm so cars pass freely when open)
-    const laneZs = [-187.5, -182.5, -177.5, -172.5];
+    const laneZs = [-7.5, -2.5, 2.5, 7.5].map((o) => tollZ + o);
     for (const lz of laneZs) {
       const pivotZ = lz - 2.05;
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), nhaiOrangeMat);
@@ -1888,58 +1895,66 @@ export class CityLandmarks {
         pivot.add(seg);
       }
 
-      this.tollLanes.push({ z: lz, pivot, angle: 0 });
+      plazaRecord.lanes.push({ z: lz, pivot, angle: 0 });
     }
   }
 
   private updateTollPlaza(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
-    const tollX = -90;
     const triggerDistSq = 14 * 14;
-
-    // Gather nearby dynamic/kinematic body positions once per frame
-    const nearby: Array<{ x: number; z: number }> = [];
-    if (focusPos && Math.abs(focusPos.x - tollX) <= 16 && Math.abs(focusPos.z - -180) <= 24) {
-      nearby.push({ x: focusPos.x, z: focusPos.z });
-    }
-    if (remotePositions) {
-      for (const rp of remotePositions) {
-        if (Math.abs(rp.x - tollX) <= 16 && Math.abs(rp.z - -180) <= 24) {
-          nearby.push({ x: rp.x, z: rp.z });
-        }
-      }
-    }
-    this.physics.world.forEachRigidBody((body) => {
-      if (!body.isDynamic() && !body.isKinematic()) return;
-      const t = body.translation();
-      if (t.y < -0.5 || t.y > 6.5) return;
-      if (Math.abs(t.x - tollX) <= 16 && Math.abs(t.z - -180) <= 24) {
-        nearby.push({ x: t.x, z: t.z });
-      }
-    });
-
     const openAngle = Math.PI * 0.46;
     const speed = 3.8;
-    for (const lane of this.tollLanes) {
-      let approached = false;
-      for (const p of nearby) {
-        const dx = p.x - tollX;
-        const dz = p.z - lane.z;
-        if (dx * dx + dz * dz <= triggerDistSq) {
-          approached = true;
-          break;
+
+    for (const plaza of this.tollPlazas) {
+      // Gather bodies near THIS plaza once per frame.
+      const nearby: Array<{ x: number; z: number }> = [];
+      if (focusPos && Math.abs(focusPos.x - plaza.x) <= 16 && Math.abs(focusPos.z - plaza.z) <= 24) {
+        nearby.push({ x: focusPos.x, z: focusPos.z });
+      }
+      if (remotePositions) {
+        for (const rp of remotePositions) {
+          if (Math.abs(rp.x - plaza.x) <= 16 && Math.abs(rp.z - plaza.z) <= 24) {
+            nearby.push({ x: rp.x, z: rp.z });
+          }
         }
       }
-      const target = approached ? openAngle : 0;
-      const diff = target - lane.angle;
-      const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
-      lane.angle += step;
-      lane.pivot.rotation.x = -lane.angle;
-    }
+      this.physics.world.forEachRigidBody((body) => {
+        if (!body.isDynamic() && !body.isKinematic()) return;
+        const t = body.translation();
+        if (t.y < -0.5 || t.y > 6.5) return;
+        if (Math.abs(t.x - plaza.x) <= 16 && Math.abs(t.z - plaza.z) <= 24) {
+          nearby.push({ x: t.x, z: t.z });
+        }
+      });
 
-    // Pulse amber beacons
-    const pulse = 0.5 + 0.5 * Math.sin(this.metroTime * 6.0);
-    for (const b of this.tollBeacons) {
-      (b.material as THREE.MeshBasicMaterial).color.setRGB(1.0, 0.55 + pulse * 0.35, 0.05);
+      // Only ONE lane opens at a time: the lane nearest any approacher.
+      let openLane = -1;
+      let bestDist = triggerDistSq;
+      for (const p of nearby) {
+        for (let li = 0; li < plaza.lanes.length; li++) {
+          const dx = p.x - plaza.x;
+          const dz = p.z - plaza.lanes[li].z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= triggerDistSq && d2 < bestDist) {
+            bestDist = d2;
+            openLane = li;
+          }
+        }
+      }
+
+      for (let li = 0; li < plaza.lanes.length; li++) {
+        const lane = plaza.lanes[li];
+        const target = li === openLane ? openAngle : 0;
+        const diff = target - lane.angle;
+        const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
+        lane.angle += step;
+        lane.pivot.rotation.x = -lane.angle;
+      }
+
+      // Pulse amber beacons
+      const pulse = 0.5 + 0.5 * Math.sin(this.metroTime * 6.0);
+      for (const b of plaza.beacons) {
+        (b.material as THREE.MeshBasicMaterial).color.setRGB(1.0, 0.55 + pulse * 0.35, 0.05);
+      }
     }
   }
 

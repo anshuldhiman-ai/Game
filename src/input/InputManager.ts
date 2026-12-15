@@ -2,6 +2,8 @@ import type { InputState } from '../types';
 
 export class InputManager {
   public cameraYaw = 0;
+  /** True while a fullscreen UI (explore map) is open — blocks game input. */
+  public uiBlocked = false;
   public cameraPitch = 0.24;
   public cameraDistance = 6.5;
   public cameraSensitivity = 1.0;
@@ -26,6 +28,7 @@ export class InputManager {
   private fireHeld = false;
   private adsHeld = false;
   private battleToggleQueued = false;
+  private sprintToggleQueued = false;
   private ytToggleQueued = false;
   private battleMode = false;
   private lastSpeedCheatDigitAt = 0;
@@ -46,6 +49,7 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.uiBlocked) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
@@ -89,6 +93,10 @@ export class InputManager {
       this.ytToggleQueued = true;
     }
     if (!e.repeat && e.code === 'KeyB') this.battleToggleQueued = true;
+    // Shift is a sprint TOGGLE: one press latches sprint on, next press off.
+    if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) {
+      this.sprintToggleQueued = true;
+    }
     if (!e.repeat && (e.code === 'Digit6' || e.code === 'Numpad6')) {
       this.lastSpeedCheatDigitAt = performance.now();
     } else if (!e.repeat && (e.code === 'Digit9' || e.code === 'Numpad9')) {
@@ -111,6 +119,7 @@ export class InputManager {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.uiBlocked) return;
     if (e.button === 2 && this.battleMode) {
       this.adsHeld = true;
       return;
@@ -135,6 +144,7 @@ export class InputManager {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.uiBlocked) return;
     if (!this.isDragging && document.pointerLockElement !== this.domElement) return;
     const locked = document.pointerLockElement === this.domElement;
     const dx = locked ? e.movementX : e.clientX - this.lastPointerX;
@@ -165,6 +175,7 @@ export class InputManager {
   };
 
   private onWheel = (e: WheelEvent): void => {
+    if (this.uiBlocked) return;
     this.cameraDistance = Math.max(4.5, Math.min(18, this.cameraDistance + e.deltaY * 0.008));
   };
 
@@ -228,6 +239,58 @@ export class InputManager {
   }
 
   public sample(): InputState {
+    // Fullscreen UI open: return a neutral frame and drop any presses that
+    // were queued just before it opened so nothing fires on close.
+    if (this.uiBlocked) {
+      this.interactQueued = false;
+      this.cameraSwitchQueued = false;
+      this.hornQueued = false;
+      this.timeToggleQueued = false;
+      this.radioQueued = false;
+      this.giantToggleQueued = false;
+      this.weatherToggleQueued = false;
+      this.postQualityQueued = false;
+      this.headlightToggleQueued = false;
+      this.slapQueued = false;
+      this.voiceToggleQueued = false;
+      this.speedCheatToggleQueued = false;
+      this.resetCarsQueued = false;
+      this.fireQueued = false;
+      this.fireHeld = false;
+      this.adsHeld = false;
+      this.battleToggleQueued = false;
+      this.sprintToggleQueued = false;
+      this.ytToggleQueued = false;
+      return {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        sprint: false,
+        sprintPressed: false,
+        crouch: false,
+        jump: false,
+        interactPressed: false,
+        cameraSwitchPressed: false,
+        hornPressed: false,
+        timeTogglePressed: false,
+        radioPressed: false,
+        giantTogglePressed: false,
+        weatherTogglePressed: false,
+        postQualityPressed: false,
+        headlightTogglePressed: false,
+        slapPressed: false,
+        voiceTogglePressed: false,
+        speedCheatTogglePressed: false,
+        resetCarsPressed: false,
+        grenadeHeld: false,
+        firePressed: false,
+        fireHeld: false,
+        adsHeld: false,
+        battleTogglePressed: false,
+        ytTogglePressed: false,
+      };
+    }
     const interactPressed = this.interactQueued;
     this.interactQueued = false;
     const cameraSwitchPressed = this.cameraSwitchQueued;
@@ -260,6 +323,8 @@ export class InputManager {
     this.battleToggleQueued = false;
     const ytTogglePressed = this.ytToggleQueued;
     this.ytToggleQueued = false;
+    const sprintPressed = this.sprintToggleQueued;
+    this.sprintToggleQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -267,6 +332,7 @@ export class InputManager {
       left: this.keys.has('KeyA') || this.keys.has('ArrowLeft'),
       right: this.keys.has('KeyD') || this.keys.has('ArrowRight'),
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      sprintPressed,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
       jump: this.keys.has('Space'),
       interactPressed,

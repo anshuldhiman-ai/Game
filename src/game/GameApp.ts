@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
-import { SoundManager } from '../audio/SoundManager';
+import { SoundManager, SOUNDBOARD_CLIPS } from '../audio/SoundManager';
 import { YouTubePlayer } from '../audio/YouTubePlayer';
-import { AutoRickshaw } from '../entities/AutoRickshaw';
 import { MaleCharacter } from '../entities/MaleCharacter';
 import { PedestrianCrowd, type VehicleProbe } from '../entities/PedestrianCrowd';
 import { Vehicle, type VehicleDefinition } from '../entities/Vehicle';
-import { VEHICLE_CATALOGUE, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
+import { buildVehicleVisual } from '../entities/vehicle/VehicleBuilders';
+import { findVehicle, VEHICLE_CATALOGUE, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
 import { InputManager } from '../input/InputManager';
 import { MAX_PLAYERS_PER_ROOM, MultiplayerClient } from '../net/MultiplayerClient';
 import { VoiceChat } from '../net/VoiceChat';
@@ -33,6 +33,14 @@ function engineProfileFor(v: Vehicle | null): EngineProfile {
   if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
   if (v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'bulldozer') return 'bus';
   return 'car';
+}
+
+/** Shape the AI traffic loop needs — currently visual-only cars (no physics). */
+interface AiMesh {
+  group: THREE.Group;
+  yaw: number;
+  speed: number;
+  applyVisualWheels(dt: number): void;
 }
 
 export class GameApp {
@@ -69,7 +77,7 @@ export class GameApp {
   private timeOfDayIndex = 0; // 0: Morning East, 1: Noon South, 2: Sunset West, 3: Night North
   private sound = new SoundManager();
   private aiTraffic: Array<{
-    mesh: AutoRickshaw;
+    mesh: AiMesh;
     progress: number;
     speed: number;
     baseSpeed: number;
@@ -164,11 +172,22 @@ export class GameApp {
   private banTimer = 0;
   private fireCooldown = 0;
   private fuelStationCooldown = 0;
+  /** Cash earned by destroying things; spent on FASTag tolls & fuel refills. */
+  private money = 500;
+  private moneyCache = -1;
+  private tollChargeCooldown = 0;
+  private hudMoneyEl = document.getElementById('hud-money');
   private ytPlayer!: YouTubePlayer;
   private ytStatusEl = document.getElementById('yt-status');
   private banOverlayEl = document.getElementById('ban-overlay');
   private banReasonEl = document.getElementById('ban-reason');
   private banCountdownEl = document.getElementById('ban-countdown');
+  /** Ram Mandir protection: non-blocking warnings; the 10th triggers a 10s timeout. */
+  private ramWarnings = 0;
+  private ramWarningEl = document.getElementById('ram-warning');
+  private ramWarningTextEl = document.getElementById('ram-warning-text');
+  private ramWarningCountEl = document.getElementById('ram-warning-count');
+  private ramWarningHideTimer: number | null = null;
   private grenadeHudEl = document.getElementById('grenade-hud');
   private grenadeTimerEl = document.getElementById('grenade-timer');
   private aimLine!: THREE.Line;
@@ -193,6 +212,10 @@ export class GameApp {
   private hudSpeedEl = document.getElementById('hud-speed')!;
   private hudFpsEl = document.getElementById('hud-fps')!;
   private hudGearEl = document.getElementById('hud-gear');
+  /** Last values written to the HUD — skip DOM writes when unchanged. */
+  private hudSpeedCache = -1;
+  private hudModeCache = '';
+  private hudGearCache = '';
   private touchDescendBtn = document.getElementById('touch-descend');
   private hudNitroEl = document.getElementById('hud-nitro');
   private hudRpmBarEl = document.getElementById('hud-rpm-bar');
@@ -211,6 +234,14 @@ export class GameApp {
   private crosshairEl = document.getElementById('crosshair');
   private minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
   private minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
+  /** Fullscreen explore map — click the minimap to open, wheel to zoom, drag to pan. */
+  private bigMapOpen = false;
+  private bigMapCanvas = document.getElementById('bigmap') as HTMLCanvasElement | null;
+  private bigMapCtx = this.bigMapCanvas ? this.bigMapCanvas.getContext('2d') : null;
+  private bigMapZoom = 1;
+  private bigMapCX = 0;
+  private bigMapCZ = 0;
+  private bigMapDrag: { x: number; y: number; cx: number; cz: number } | null = null;
   private hudPlayersEl = document.getElementById('hud-players')!;
   private hudNetStatusEl = document.getElementById('hud-net-status')!;
   private hudFxEl = document.getElementById('hud-fx');
@@ -266,7 +297,11 @@ export class GameApp {
     this.driftMarks = new DriftMarks();
     this.scene.add(this.driftMarks.group);
 
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 2600);
+    // near=0.5 (was 0.1): the depth buffer's precision at 300-800m scales with
+    // near², so a tighter near plane kills the long-range z-fighting between
+    // coplanar-ish ground layers (sand/grass/roads) without clipping anything —
+    // the third-person camera never gets closer than ~2m to geometry.
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 2600);
     this.camera.updateProjectionMatrix();
     this.setupSkyAndLighting();
 
@@ -283,6 +318,7 @@ export class GameApp {
     this.gta = new GtaSystems((spot) => this.teleportTo(spot));
     this.input = new InputManager(this.renderer.domElement);
     this.input.setBattleMode(false);
+    this.setupBigMap();
     const mouseModeBtn = document.getElementById('hud-mouse-btn');
     mouseModeBtn?.addEventListener('click', () => void this.input.toggleMouseMode());
     document.addEventListener('pointerlockchange', () => {
@@ -322,6 +358,13 @@ export class GameApp {
         this.player.launch(dirX * 9.5, 8.8, dirZ * 9.5);
         this.gta.triggerBloodFlash(`KNOCKED OUT! SPECTATING ${attackerName.toUpperCase()}`);
         this.gta.triggerWasted();
+        // Room-wide takedown beat: attacker + bystanders hear it and see a toast.
+        this.mp.sendKo(
+          attackerName,
+          this.playerName,
+          this.player.group.position.x,
+          this.player.group.position.z,
+        );
       },
       (env) => {
         void this.voice?.handleSignal(env);
@@ -357,6 +400,26 @@ export class GameApp {
         this.resetAllCars(false);
       },
     );
+
+    // ---- Live room audio: everyone hears these at the event's world position
+    this.mp.onSfxCallback = (clipId, act, x, z) => {
+      if (act === 'stop') {
+        this.sound.stopClip(clipId);
+        return;
+      }
+      void this.sound.playClip(clipId, this.spatialOpts(x, 1.4, z));
+    };
+    this.mp.onShotCallback = (x, y, z) => {
+      this.sound.playGunshot(this.spatialOpts(x, y, z));
+    };
+    this.mp.onKoCallback = (attackerName, victimName, x, z) => {
+      this.sound.playSlap(this.spatialOpts(x, 1.3, z, 1.5));
+      this.showHudToast(`${victimName.toUpperCase()} KNOCKED OUT BY ${attackerName.toUpperCase()}!`, 3.5);
+    };
+    this.mp.onSlapWitnessCallback = (targetId) => {
+      const pos = this.mp.getRemotePosition(targetId);
+      if (pos) this.sound.playSlap(this.spatialOpts(pos.x, pos.y + 1.2, pos.z));
+    };
 
     this.voice = new VoiceChat(
       this.mp.localId,
@@ -405,6 +468,13 @@ export class GameApp {
       const pct = Number(this.volFriendsInput!.value);
       this.voice.setRemoteVolume(pct / 100);
       if (this.volFriendsVal) this.volFriendsVal.textContent = `${pct}%`;
+    });
+    const volSbInput = document.getElementById('vol-sb') as HTMLInputElement | null;
+    const volSbVal = document.getElementById('vol-sb-val');
+    volSbInput?.addEventListener('input', () => {
+      const pct = Number(volSbInput.value);
+      this.sound.setSbVolume(pct / 100);
+      if (volSbVal) volSbVal.textContent = `${pct}%`;
     });
     this.speedCheatAccelerationInput?.addEventListener('input', () => {
       const value = Number(this.speedCheatAccelerationInput!.value);
@@ -602,12 +672,14 @@ export class GameApp {
       metroTrain?: THREE.Object3D;
       expressTrain?: THREE.Object3D;
       tollLanes?: Array<{ pivot: THREE.Object3D }>;
+      tollPlazas?: Array<{ lanes: Array<{ pivot: THREE.Object3D }> }>;
       fatakBarriers?: THREE.Object3D[];
     };
     const landmarkExcludes = new Set<THREE.Object3D>();
     if (lm.metroTrain) landmarkExcludes.add(lm.metroTrain);
     if (lm.expressTrain) landmarkExcludes.add(lm.expressTrain);
     lm.tollLanes?.forEach((l) => landmarkExcludes.add(l.pivot));
+    lm.tollPlazas?.forEach((p) => p.lanes.forEach((l) => landmarkExcludes.add(l.pivot)));
     lm.fatakBarriers?.forEach((b) => landmarkExcludes.add(b));
     this.freezeStaticMatrices(this.world.group);
     this.freezeStaticMatrices(this.landmarks.group, landmarkExcludes);
@@ -631,6 +703,8 @@ export class GameApp {
       return res;
     }
     onProgress?.(100, 'Entering world!');
+    this.addMoney(0); // paint the starting balance into the HUD pill
+    this.sound.unlock(); // join click is a user gesture — resume audio & warm caches
     this.lastTime = performance.now();
     this.fpsLastUpdate = this.lastTime;
     this.drsLastEval = this.lastTime;
@@ -640,18 +714,35 @@ export class GameApp {
   }
 
   private spawnAITraffic(): void {
-    const configs: Array<{ route: 'inner' | 'outer' | 'rajpath'; progress: number; speed: number }> = [
-      { route: 'inner', progress: 0.15, speed: 11 },
-      { route: 'inner', progress: 0.65, speed: 11 },
-      { route: 'outer', progress: 0.12, speed: 15 },
-      { route: 'outer', progress: 0.58, speed: 15 },
-      { route: 'rajpath', progress: 0.25, speed: 13 },
+    // A full mixed fleet on three loops — cars replace the old auto-rickshaws.
+    const configs: Array<{
+      route: 'inner' | 'outer' | 'rajpath';
+      progress: number;
+      speed: number;
+      defId: string;
+      color: number;
+    }> = [
+      // Inner city perimeter
+      { route: 'inner', progress: 0.08, speed: 11, defId: 'hatchback', color: 0xef4444 },
+      { route: 'inner', progress: 0.32, speed: 13, defId: 'sedan', color: 0x1e3a8a },
+      { route: 'inner', progress: 0.58, speed: 10, defId: 'boxy-suv', color: 0xf8fafc },
+      { route: 'inner', progress: 0.81, speed: 12, defId: 'hatchback', color: 0x16a34a },
+      // Outer ring expressway
+      { route: 'outer', progress: 0.06, speed: 16, defId: 'sedan', color: 0x111827 },
+      { route: 'outer', progress: 0.31, speed: 15, defId: 'premium-suv', color: 0x7c3aed },
+      { route: 'outer', progress: 0.55, speed: 17, defId: 'hatchback', color: 0xf59e0b },
+      { route: 'outer', progress: 0.79, speed: 14, defId: 'boxy-suv', color: 0x0891b2 },
+      // Rajpath loop
+      { route: 'rajpath', progress: 0.12, speed: 12, defId: 'sedan', color: 0x9f1239 },
+      { route: 'rajpath', progress: 0.37, speed: 11, defId: 'hatchback', color: 0x4b5563 },
+      { route: 'rajpath', progress: 0.62, speed: 13, defId: 'premium-suv', color: 0xb45309 },
+      { route: 'rajpath', progress: 0.86, speed: 12, defId: 'sedan', color: 0x065f46 },
     ];
     for (const cfg of configs) {
-      const rickshaw = new AutoRickshaw(0, 0);
-      this.scene.add(rickshaw.group);
+      const mesh = this.makeAiCar(cfg.defId, cfg.color);
+      this.scene.add(mesh.group);
       this.aiTraffic.push({
-        mesh: rickshaw,
+        mesh,
         progress: cfg.progress,
         speed: cfg.speed,
         baseSpeed: cfg.speed,
@@ -663,6 +754,56 @@ export class GameApp {
         vYaw: 0,
       });
     }
+  }
+
+  /**
+   * Visual-only traffic car: full vehicle meshes from the shared builder with
+   * rolling wheels and no Rapier body — the AI loop drives the group directly.
+   */
+  private makeAiCar(defId: string, color: number): AiMesh {
+    const def = findVehicle(defId);
+    const visual = buildVehicleVisual(def.id, def.spec, color);
+    visual.root.position.y = visual.groundDropY ?? 0;
+    const holder = new THREE.Group();
+    holder.add(visual.root);
+    if (!visual.wheelsAreInPlace) {
+      for (const w of visual.wheels) holder.add(w);
+    }
+    const radius = def.spec.wheels[0]?.radius ?? 0.33;
+    const state = { yaw: 0, speed: 0, wheelSpin: 0 };
+    const axleQ = new THREE.Quaternion();
+    return {
+      group: holder,
+      get yaw() {
+        return state.yaw;
+      },
+      set yaw(v: number) {
+        state.yaw = v;
+      },
+      get speed() {
+        return state.speed;
+      },
+      set speed(v: number) {
+        state.speed = v;
+      },
+      applyVisualWheels(dt: number): void {
+        state.wheelSpin += (state.speed / Math.max(0.15, radius)) * dt;
+        if (visual.wheelsAreInPlace && visual.inPlaceWheels) {
+          for (const w of visual.inPlaceWheels) {
+            axleQ.setFromAxisAngle(w.axle, state.wheelSpin);
+            w.object.quaternion.copy(w.rest).multiply(axleQ);
+          }
+        } else {
+          for (let i = 0; i < visual.wheels.length && i < def.spec.wheels.length; i++) {
+            const spec = def.spec.wheels[i];
+            const wm = visual.wheels[i];
+            wm.position.set(spec.mount[0], spec.mount[1] - spec.suspensionRest, spec.mount[2]);
+            wm.rotation.order = 'YXZ';
+            wm.rotation.set(state.wheelSpin, 0, 0);
+          }
+        }
+      },
+    };
   }
 
   private spawnVehicles(): void {
@@ -978,8 +1119,13 @@ export class GameApp {
           ? Math.abs(ridingBusPose.speed)
           : this.player.speed;
     const kmh = Math.round(speedMps * 3.6);
-    this.hudSpeedEl.textContent = String(kmh);
-    this.hudModeEl.textContent =
+    // Only touch the DOM when the displayed value actually changes — writing
+    // identical textContent every frame forces needless layout invalidation.
+    if (kmh !== this.hudSpeedCache) {
+      this.hudSpeedCache = kmh;
+      this.hudSpeedEl.textContent = String(kmh);
+    }
+    const modeText =
       this.battleMode && this.mode === 'foot'
         ? `BATTLE • AK-47${this.player.isCrouching ? ' • CROUCH' : ''}`
         : this.mode === 'driving' && av
@@ -995,6 +1141,10 @@ export class GameApp {
             : this.player.isSprinting
               ? 'SPRINTING'
               : 'ON FOOT';
+    if (modeText !== this.hudModeCache) {
+      this.hudModeCache = modeText;
+      this.hudModeEl.textContent = modeText;
+    }
     if (this.speedArcEl) {
       const maxKmh = this.speedCheatEnabled
         ? this.speedCheatTuning.maxSpeedMps * 3.6
@@ -1005,16 +1155,20 @@ export class GameApp {
       this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
     }
     if (this.hudGearEl) {
-      this.hudGearEl.textContent =
+      const gearText =
         this.mode === 'driving' && av
           ? av.isAircraft
             ? `ALT ${Math.max(0, Math.round(av.group.position.y))}m`
-            : av.physics.gear
+            : String(av.physics.gear)
           : ridingBusPose
             ? ridingBusPose.speed < -0.5
               ? 'R'
               : 'D'
             : 'P';
+      if (gearText !== this.hudGearCache) {
+        this.hudGearCache = gearText;
+        this.hudGearEl.textContent = gearText;
+      }
     }
     if (this.touchDescendBtn) {
       this.touchDescendBtn.hidden = !(this.mode === 'driving' && av?.isAircraft);
@@ -1107,14 +1261,19 @@ export class GameApp {
         vy < 3.5
       ) {
         if (needsService || this.fuelStationCooldown <= 0) {
-          (av as unknown as { refuel?: () => void }).refuel?.();
-          av.setDamageLevel(0);
-          this.mp.sendCarDamage(this.activeIndex, 0);
-          this.fuelStationCooldown = 6;
-          this.lowFuelWarned = false;
-          this.outOfFuelWarned = false;
-          this.showHudToast('⛽ Refueled & Repaired at Bharat Petroleum!');
-          this.sound.playHorn('car');
+          if (this.money < 100) {
+            this.showHudToast('⛔ NEED ₹100 FOR FUEL — destroy things to earn cash!');
+          } else {
+            this.addMoney(-100);
+            (av as unknown as { refuel?: () => void }).refuel?.();
+            av.setDamageLevel(0);
+            this.mp.sendCarDamage(this.activeIndex, 0);
+            this.fuelStationCooldown = 6;
+            this.lowFuelWarned = false;
+            this.outOfFuelWarned = false;
+            this.showHudToast('⛽ Refueled & Repaired — ₹100 paid');
+            this.sound.playHorn('car');
+          }
         }
       } else if (av.isAircraft && Math.abs(av.speed) < 10) {
         const atApron = Math.hypot(vx - 162, vz - 80) < 38 && vy < 5.5;
@@ -1132,6 +1291,20 @@ export class GameApp {
           this.showHudToast(
             atApron ? '⛽ Refueled & Repaired at Airport Apron!' : '⛽ Refueled & Repaired at Helipad!',
           );
+        }
+      }
+    }
+
+    // ---- FASTag toll charge: passing any plaza costs ₹50 (20s cooldown) ----
+    if (this.tollChargeCooldown > 0) this.tollChargeCooldown = Math.max(0, this.tollChargeCooldown - frameDt);
+    if (this.mode === 'driving' && av && this.tollChargeCooldown <= 0) {
+      for (const tp of this.landmarks.tollPositions) {
+        if (Math.abs(av.group.position.x - tp.x) < 12 && Math.abs(av.group.position.z - tp.z) < 13) {
+          this.tollChargeCooldown = 20;
+          this.addMoney(-50);
+          this.showHudToast('🛣️ FASTAG TOLL — ₹50 paid');
+          this.sound.playHorn('car');
+          break;
         }
       }
     }
@@ -1203,22 +1376,31 @@ export class GameApp {
       const bladeX = av.group.position.x + fwdX * 3.0;
       const bladeZ = av.group.position.z + fwdZ * 3.0;
 
-      // Ram Mandir is strictly protected: touching/deforming it causes an immediate 20s ban!
+      // Ram Mandir is protected: each offense shows a warning; the 10th bans for 10s.
       const rm = this.world.ramMandirBounds;
       if (Math.hypot(bladeX - rm.cx, bladeZ - rm.cz) < rm.radius + 2.6) {
-        this.triggerBan(20, 'Ram Mandir is protected! You cannot destroy or deform it.');
+        this.warnRamMandir('Do not destroy or deform it.');
         return;
       }
 
+      // Demolish reach: the blade point OR the dozer's body counts, with a
+      // generous margin — works on elevated/below-grade structures too (the
+      // check is horizontal, so height never blocks a demolition).
+      const bodyX = av.group.position.x;
+      const bodyZ = av.group.position.z;
+      const reach = (d: { cx: number; cz: number; radius: number }): boolean =>
+        Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 3.4 ||
+        Math.hypot(bodyX - d.cx, bodyZ - d.cz) < d.radius + 2.6;
+
       for (const d of this.world.destructibles) {
         if (d.destroyed) continue;
-        if (Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 2.4) {
+        if (reach(d)) {
           this.demolishStructure(d.id, true);
         }
       }
       for (const d of this.landmarks.destructibles) {
         if (d.destroyed) continue;
-        if (Math.hypot(bladeX - d.cx, bladeZ - d.cz) < d.radius + 2.4) {
+        if (reach(d)) {
           this.demolishStructure(d.id, true);
         }
       }
@@ -1364,6 +1546,7 @@ export class GameApp {
     if (this.minimapAccum >= 0.066) {
       this.minimapAccum = 0;
       this.updateMinimap();
+      if (this.bigMapOpen) this.renderBigMap();
     }
 
     // Suspension thud on touchdown. Deliberately not routed through
@@ -1462,6 +1645,7 @@ export class GameApp {
       reversing: av ? av.physics.isReversing : false,
       giantScale: this.currentGiantScale,
       crouching: this.mode === 'foot' && this.player.isCrouching,
+      battle: this.battleMode && this.mode === 'foot',
     };
     if (av) {
       netPayload.rqx = av.group.quaternion.x;
@@ -1537,10 +1721,10 @@ export class GameApp {
       probes.push({
         pos: ai.mesh.group.position,
         yaw: ai.mesh.yaw,
-        halfWidth: 0.7,
-        halfLength: 1.15,
+        halfWidth: 0.85,
+        halfLength: 1.9,
         speed: ai.speed,
-        mass: 380,
+        mass: 1300,
         speedLoss: 0,
       });
     }
@@ -1629,10 +1813,13 @@ export class GameApp {
     if (projRm > 0 && projRm < 75) {
       const closestRm = muzzlePos.clone().addScaledVector(direction, projRm);
       if (Math.hypot(closestRm.x - rm.cx, closestRm.z - rm.cz) < rm.radius) {
-        this.triggerBan(20, 'Ram Mandir is protected! Firing at it is banned.');
+        this.warnRamMandir('Do not fire at it.');
         return;
       }
     }
+
+    // Everyone in the room hears this shot at the crosshair impact point.
+    this.mp.sendShot(crosshairPoint.x, crosshairPoint.y, crosshairPoint.z);
 
     // Check vehicle hit along ray
     let hitPos: THREE.Vector3 | null = null;
@@ -1734,10 +1921,24 @@ export class GameApp {
     if (!d) return;
     if (broadcast) {
       this.mp.sendDemolish(structureId);
+      // Earn cash for destruction; houses bring down the faah sound for the room.
+      const isTree = /tree/i.test(d.name);
+      const reward = isTree ? 50 : d.radius >= 10 ? 400 : 250;
+      this.addMoney(reward);
+      if (!isTree && d.radius >= 4) {
+        void this.sound.playClip('faah');
+        this.mp.sendSfx('faah', 'play', d.cx, d.cz);
+      }
     }
     this.sound.playCrash(1.0, 'stone');
     this.gta.reportCrash(0.85);
-    this.gta.triggerBloodFlash(`DEMOLISHED ${d.name.toUpperCase()}!`);
+    const earnLine =
+      broadcast && /tree/i.test(d.name)
+        ? ' +₹50'
+        : broadcast
+          ? ` +₹${d.radius >= 10 ? 400 : 250}`
+          : '';
+    this.gta.triggerBloodFlash(`DEMOLISHED ${d.name.toUpperCase()}!${earnLine}`);
 
     const mat = new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.85 });
     const count = d.id === 'taj-mahal' ? 32 : 18;
@@ -2096,7 +2297,7 @@ export class GameApp {
   private triggerExplosion(pos: THREE.Vector3, blastRadius = 13.5): void {
     const rm = this.world.ramMandirBounds;
     if (Math.hypot(pos.x - rm.cx, pos.z - rm.cz) < rm.radius + 6) {
-      this.triggerBan(20, 'Ram Mandir is protected! Explosives are banned near it.');
+      this.warnRamMandir('Do not use explosives near it.');
       return;
     }
     this.sound.playCrash(1.0, 'stone');
@@ -2559,6 +2760,38 @@ export class GameApp {
     this.postfx.setSize(window.innerWidth, window.innerHeight);
   };
 
+  /** Move cash (negative = spend); HUD pill updates only when the value changes. */
+  private addMoney(delta: number): void {
+    this.money = Math.max(0, this.money + delta);
+    if (this.hudMoneyEl && this.money !== this.moneyCache) {
+      this.moneyCache = this.money;
+      this.hudMoneyEl.textContent = `₹${this.money.toLocaleString('en-IN')}`;
+    }
+  }
+
+  /**
+   * World position → listener options for remote one-shots: distance falloff
+   * against the camera plus a stereo pan from the camera's right vector.
+   */
+  private spatialOpts(
+    x: number,
+    y: number,
+    z: number,
+    gainScale = 1,
+  ): { gain: number; pan: number } {
+    const cam = this.camera.position;
+    const dx = x - cam.x;
+    const dy = y - cam.y;
+    const dz = z - cam.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const gain = gainScale * Math.max(0.07, Math.min(1, 1 - dist / 85));
+    const e = this.camera.matrixWorld.elements;
+    const inv = dist > 0.001 ? 1 / dist : 0;
+    const panRaw = (dx * e[0] + dy * e[1] + dz * e[2]) * inv;
+    const pan = panRaw * Math.min(1, dist / 8);
+    return { gain, pan: Math.max(-1, Math.min(1, pan)) };
+  }
+
   private triggerBan(seconds: number, reason: string): void {
     this.banTimer = Math.max(this.banTimer, seconds);
     if (this.mode === 'driving') {
@@ -2568,6 +2801,33 @@ export class GameApp {
     if (this.banReasonEl) this.banReasonEl.textContent = reason;
     if (this.banCountdownEl) this.banCountdownEl.textContent = String(Math.ceil(this.banTimer));
     if (this.banOverlayEl) this.banOverlayEl.hidden = false;
+  }
+
+  /**
+   * Ram Mandir protection without an instant ban: every offense shows a
+   * transient warning toast with a live counter. Reaching 10 warnings resets
+   * the counter and applies a 10-second timeout instead.
+   */
+  private warnRamMandir(detail: string): void {
+    this.ramWarnings++;
+    if (this.ramWarnings >= 10) {
+      this.ramWarnings = 0;
+      if (this.ramWarningEl) this.ramWarningEl.hidden = true;
+      if (this.ramWarningHideTimer !== null) {
+        window.clearTimeout(this.ramWarningHideTimer);
+        this.ramWarningHideTimer = null;
+      }
+      this.triggerBan(10, `Ram Mandir is protected! ${detail} 10 warnings reached — 10s timeout.`);
+      return;
+    }
+    if (this.ramWarningTextEl) this.ramWarningTextEl.textContent = `Ram Mandir is protected! ${detail}`;
+    if (this.ramWarningCountEl) this.ramWarningCountEl.textContent = `${this.ramWarnings}/10`;
+    if (this.ramWarningEl) this.ramWarningEl.hidden = false;
+    if (this.ramWarningHideTimer !== null) window.clearTimeout(this.ramWarningHideTimer);
+    this.ramWarningHideTimer = window.setTimeout(() => {
+      if (this.ramWarningEl) this.ramWarningEl.hidden = true;
+      this.ramWarningHideTimer = null;
+    }, 3200);
   }
 
   private startBattleRoyaleMatch(): void {
@@ -2694,6 +2954,34 @@ export class GameApp {
       (e.currentTarget as HTMLButtonElement).blur();
       this.toggleBattleMode();
     });
+
+    // ---- Soundboard: play/stop meme clips, live-synced to the whole room ----
+    const sbBtn = document.getElementById('hud-sb-btn') as HTMLButtonElement | null;
+    const sbPanel = document.getElementById('sb-panel');
+    sbBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sbBtn.blur();
+      // Close the sibling panels so they don't stack on top of each other.
+      for (const id of ['settings-panel', 'audio-mixer-panel', 'yt-panel']) {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+      }
+      if (sbPanel) sbPanel.hidden = !sbPanel.hidden;
+    });
+    for (const clip of SOUNDBOARD_CLIPS) {
+      document.getElementById(`sb-play-${clip.id}`)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.sound.unlock();
+        void this.sound.playClip(clip.id);
+        const p = this.player.group.position;
+        this.mp.sendSfx(clip.id, 'play', p.x, p.z);
+      });
+      document.getElementById(`sb-stop-${clip.id}`)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.sound.stopClip(clip.id);
+        this.mp.sendSfx(clip.id, 'stop', 0, 0);
+      });
+    }
 
     // Portrait mobile rotate hint
     const rotateHint = document.getElementById('rotate-hint');
@@ -3140,38 +3428,64 @@ export class GameApp {
   private updateMinimap(): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
-
-    const size = 176;
-    const scale = size / 210; // Player-centered 210m x 210m high-detail GTA radar
     const av = this.activeVehicle;
     const focus = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    this.renderRadar(ctx, 176, focus.x, focus.z, 176 / 210);
+  }
+
+  /**
+   * Shared radar painter for the HUD minimap and the fullscreen explore
+   * map: draws the world at `scale` px/m centred on (viewX, viewZ).
+   */
+  private renderRadar(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    viewX: number,
+    viewZ: number,
+    scale: number,
+  ): void {
+    const u = size / 176; // UI-scale factor for fonts / pins / rings
+    const lw = (w: number) => (w * scale * 210) / 176; // road stroke width
     const toMap = (wx: number, wz: number): [number, number] => [
-      size / 2 + (wx - focus.x) * scale,
-      size / 2 + (wz - focus.z) * scale,
+      size / 2 + (wx - viewX) * scale,
+      size / 2 + (wz - viewZ) * scale,
     ];
 
     ctx.clearRect(0, 0, size, size);
-    const bgGrad = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size * 0.72);
+    const bgGrad = ctx.createRadialGradient(size / 2, size / 2, 10 * u, size / 2, size / 2, size * 0.72);
     bgGrad.addColorStop(0, '#102038');
     bgGrad.addColorStop(1, '#060c18');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, size, size);
 
+    // Thar Desert sand patches under the road network
+    ctx.fillStyle = 'rgba(194, 158, 96, 0.22)';
+    const sandPatches: Array<[number, number, number, number]> = [
+      [0, -270, 704, 164],
+      [-115, 270, 474, 164],
+      [-292.5, 0, 119, 376],
+      [270, 82, 164, 540],
+    ];
+    for (const [cx, cz, w, d] of sandPatches) {
+      const [mx, my] = toMap(cx, cz);
+      ctx.fillRect(mx - (w * scale) / 2, my - (d * scale) / 2, w * scale, d * scale);
+    }
+
     // Subtle radar rings & grid
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = Math.max(1, u);
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 42, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, 42 * u, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 76, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, 76 * u, 0, Math.PI * 2);
     ctx.stroke();
 
     const drawRoad = (x1: number, z1: number, x2: number, z2: number, w: number, color = '#475569') => {
       const [mx1, my1] = toMap(x1, z1);
       const [mx2, my2] = toMap(x2, z2);
       ctx.strokeStyle = color;
-      ctx.lineWidth = w;
+      ctx.lineWidth = lw(w);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(mx1, my1);
@@ -3209,28 +3523,33 @@ export class GameApp {
     drawRoad(135, 0, 135, 2000, 13, '#64748b'); // 2 km Airport Runway
     drawRoad(100, -110, 100, 110, 4.5, '#0284c7'); // Metro Train Viaduct
     drawRoad(108, 54, 108, 96, 4.5, '#f59e0b'); // Metro Flyover Access Ramp
+    // Rajasthan Thar Desert raised highways (sandy tint)
+    drawRoad(-350, -300, 350, -300, 8, '#8a7a5c'); // Thar Desert Highway
+    drawRoad(-350, 300, 120, 300, 8, '#8a7a5c'); // South Desert Highway
+    drawRoad(-240, -352, -240, -188, 6.5, '#8a7a5c'); // West Desert Link
+    drawRoad(240, -352, 240, -188, 6.5, '#8a7a5c'); // East Desert Link
 
     // Landmarks & Buildings Silhouettes
     const [tx, ty] = toMap(0, -64);
     ctx.fillStyle = 'rgba(248, 250, 252, 0.24)';
-    ctx.fillRect(tx - 15, ty - 15, 30, 30);
+    ctx.fillRect(tx - 15 * u, ty - 15 * u, 30 * u, 30 * u);
     const [pkx, pky] = toMap(31, 104);
     ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
-    ctx.fillRect(pkx - 15, pky - 12, 30, 24);
+    ctx.fillRect(pkx - 15 * u, pky - 12 * u, 30 * u, 24 * u);
 
     // Landmark Pins
     const drawPin = (wx: number, wz: number, bg: string, label: string) => {
       const [mx, my] = toMap(wx, wz);
-      if (mx < -10 || mx > size + 10 || my < -10 || my > size + 10) return;
+      if (mx < -10 * u || mx > size + 10 * u || my < -10 * u || my > size + 10 * u) return;
       ctx.fillStyle = bg;
       ctx.beginPath();
-      ctx.arc(mx, my, 7.5, 0, Math.PI * 2);
+      ctx.arc(mx, my, 7.5 * u, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 8px sans-serif';
+      ctx.font = `bold ${Math.max(8, 8 * u)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, mx, my + 0.5);
+      ctx.fillText(label, mx, my + 0.5 * u);
     };
     drawPin(0, -64, '#e2e8f0', 'TAJ');
     drawPin(0, 114, '#fb923c', 'GATE');
@@ -3257,10 +3576,10 @@ export class GameApp {
 
     const drawDot = (wx: number, wz: number, color: string, r: number) => {
       const [mx, my] = toMap(wx, wz);
-      if (mx < 2 || mx > size - 2 || my < 2 || my > size - 2) return;
+      if (mx < 2 * u || mx > size - 2 * u || my < 2 * u || my > size - 2 * u) return;
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.arc(mx, my, r * u, 0, Math.PI * 2);
       ctx.fill();
     };
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -3288,32 +3607,32 @@ export class GameApp {
     const friends = this.mp.getRemoteMapPositions();
     for (const f of friends) {
       const [fx, fy] = toMap(f.x, f.z);
-      const pad = 12;
+      const pad = 12 * u;
       const inBounds = fx >= pad && fx <= size - pad && fy >= pad && fy <= size - pad;
-      const distM = Math.round(Math.hypot(f.x - focus.x, f.z - focus.z));
+      const distM = Math.round(Math.hypot(f.x - viewX, f.z - viewZ));
       const shortName = f.name.slice(0, 8);
 
       if (inBounds) {
         ctx.fillStyle = 'rgba(236, 72, 153, 0.38)';
         ctx.beginPath();
-        ctx.arc(fx, fy, 9.5, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 9.5 * u, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#f472b6';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.8 * u;
         ctx.beginPath();
-        ctx.arc(fx, fy, 5.0, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 5.0 * u, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = 'bold 12px sans-serif';
+        ctx.font = `bold ${Math.max(10, 12 * u)}px sans-serif`;
         const tw = ctx.measureText(shortName).width;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.fillRect(fx - tw / 2 - 4, fy - 22, tw + 8, 15);
+        ctx.fillRect(fx - tw / 2 - 4 * u, fy - 22 * u, tw + 8 * u, 15 * u);
         ctx.fillStyle = '#fde047';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(shortName, fx, fy - 14.5);
+        ctx.fillText(shortName, fx, fy - 14.5 * u);
       } else {
         const cx = Math.max(pad, Math.min(size - pad, fx));
         const cy = Math.max(pad, Math.min(size - pad, fy));
@@ -3321,6 +3640,7 @@ export class GameApp {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(ang);
+        ctx.scale(u, u);
         ctx.fillStyle = '#f472b6';
         ctx.beginPath();
         ctx.moveTo(7, 0);
@@ -3331,11 +3651,11 @@ export class GameApp {
         ctx.restore();
 
         const edgeLabel = `${shortName} ${distM}m`;
-        ctx.font = 'bold 11px sans-serif';
+        ctx.font = `bold ${Math.max(10, 11 * u)}px sans-serif`;
         const tw = ctx.measureText(edgeLabel).width;
-        const ly = cy + (cy > size / 2 ? -14 : 14);
+        const ly = cy + (cy > size / 2 ? -14 * u : 14 * u);
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.fillRect(cx - tw / 2 - 4, ly - 7.5, tw + 8, 15);
+        ctx.fillRect(cx - tw / 2 - 4 * u, ly - 7.5 * u, tw + 8 * u, 15 * u);
         ctx.fillStyle = '#fde047';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -3343,11 +3663,16 @@ export class GameApp {
       }
     }
 
-    // Player directional heading arrow (centered)
+    // Player directional heading arrow (at the player/vehicle position —
+    // which is the centre of the HUD radar and a marker on the big map)
+    const av = this.activeVehicle;
+    const marker = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
     const heading = this.mode === 'driving' && av ? av.yaw : this.player.yaw;
+    const [ax, ay] = toMap(marker.x, marker.z);
     ctx.save();
-    ctx.translate(size / 2, size / 2);
+    ctx.translate(ax, ay);
     ctx.rotate(-heading + Math.PI);
+    ctx.scale(u, u);
     ctx.fillStyle = '#38bdf8';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5;
@@ -3363,13 +3688,122 @@ export class GameApp {
 
     // N / S / E / W Compass
     ctx.fillStyle = 'rgba(255, 153, 51, 0.9)';
-    ctx.font = 'bold 9px sans-serif';
+    ctx.font = `bold ${Math.max(9, 9 * u)}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText('N', size / 2, 9);
+    ctx.fillText('N', size / 2, 9 * u);
     ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
-    ctx.fillText('S', size / 2, size - 7);
-    ctx.fillText('W', 8, size / 2 + 3);
-    ctx.fillText('E', size - 8, size / 2 + 3);
+    ctx.fillText('S', size / 2, size - 7 * u);
+    ctx.fillText('W', 8 * u, size / 2 + 3 * u);
+    ctx.fillText('E', size - 8 * u, size / 2 + 3 * u);
+  }
+
+  /** Wire up the fullscreen explore map: minimap click opens it. */
+  private setupBigMap(): void {
+    const overlay = document.getElementById('map-overlay');
+    const closeBtn = document.getElementById('map-close');
+    if (!overlay || !this.bigMapCanvas) return;
+
+    this.minimapCanvas?.classList.add('clickable');
+    this.minimapCanvas?.addEventListener('click', () => this.openBigMap());
+    closeBtn?.addEventListener('click', () => this.closeBigMap());
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) this.closeBigMap();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.bigMapOpen) this.closeBigMap();
+    });
+
+    const canvas = this.bigMapCanvas;
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (!this.bigMapOpen) return;
+        const rect = canvas.getBoundingClientRect();
+        const mx = ((e.clientX - rect.left) * canvas.width) / rect.width;
+        const my = ((e.clientY - rect.top) * canvas.height) / rect.height;
+        this.zoomBigMap(Math.exp(-e.deltaY * 0.0012), mx, my);
+      },
+      { passive: false },
+    );
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!this.bigMapOpen) return;
+      canvas.setPointerCapture(e.pointerId);
+      this.bigMapDrag = { x: e.clientX, y: e.clientY, cx: this.bigMapCX, cz: this.bigMapCZ };
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const d = this.bigMapDrag;
+      if (!d || !this.bigMapOpen) return;
+      const rect = canvas.getBoundingClientRect();
+      const k = canvas.width / rect.width;
+      const scale = this.bigMapScale();
+      this.bigMapCX = d.cx - ((e.clientX - d.x) * k) / scale;
+      this.bigMapCZ = d.cz - ((e.clientY - d.y) * k) / scale;
+      this.clampBigMapView();
+      this.renderBigMap();
+    });
+    const endDrag = () => {
+      this.bigMapDrag = null;
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+  }
+
+  private bigMapScale(): number {
+    // Fit the whole ±440m world (plus margin) at zoom 1.
+    return (this.bigMapCanvas ? this.bigMapCanvas.width : 760) * (this.bigMapZoom / 960);
+  }
+
+  private clampBigMapView(): void {
+    const scale = this.bigMapScale();
+    const half = this.bigMapCanvas ? this.bigMapCanvas.width / 2 / scale : 480;
+    const lim = Math.max(0, 470 - half);
+    this.bigMapCX = THREE.MathUtils.clamp(this.bigMapCX, -lim, lim);
+    this.bigMapCZ = THREE.MathUtils.clamp(this.bigMapCZ, -lim, lim);
+  }
+
+  private openBigMap(): void {
+    const overlay = document.getElementById('map-overlay');
+    if (!overlay || !this.bigMapCanvas) return;
+    this.bigMapOpen = true;
+    overlay.hidden = false;
+    const av = this.activeVehicle;
+    const p = this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    this.bigMapCX = p.x;
+    this.bigMapCZ = p.z;
+    this.bigMapZoom = 1;
+    this.clampBigMapView();
+    this.input.uiBlocked = true;
+    this.renderBigMap();
+  }
+
+  private closeBigMap(): void {
+    const overlay = document.getElementById('map-overlay');
+    this.bigMapOpen = false;
+    if (overlay) overlay.hidden = true;
+    this.bigMapDrag = null;
+    this.input.uiBlocked = false;
+  }
+
+  private zoomBigMap(factor: number, mx: number, my: number): void {
+    const canvas = this.bigMapCanvas;
+    if (!canvas) return;
+    // Keep the world point under the cursor pinned while zooming.
+    const s0 = this.bigMapScale();
+    const wx = this.bigMapCX + (mx - canvas.width / 2) / s0;
+    const wz = this.bigMapCZ + (my - canvas.height / 2) / s0;
+    this.bigMapZoom = THREE.MathUtils.clamp(this.bigMapZoom * factor, 1, 8);
+    const s1 = this.bigMapScale();
+    this.bigMapCX = wx - (mx - canvas.width / 2) / s1;
+    this.bigMapCZ = wz - (my - canvas.height / 2) / s1;
+    this.clampBigMapView();
+    this.renderBigMap();
+  }
+
+  private renderBigMap(): void {
+    const ctx = this.bigMapCtx;
+    if (!ctx || !this.bigMapCanvas || !this.bigMapOpen) return;
+    this.renderRadar(ctx, this.bigMapCanvas.width, this.bigMapCX, this.bigMapCZ, this.bigMapScale());
   }
 
   public async dispose(): Promise<void> {
