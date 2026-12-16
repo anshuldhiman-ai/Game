@@ -1044,12 +1044,12 @@ export class RapierVehicle {
     // True aerodynamic lift proportional to vForward^2 (below stall speed 12 m/s, lift < weight -> gravity pulls down)
     const ceilingFade = pos.y > 220 ? THREE.MathUtils.clamp(1 - (pos.y - 220) / 30, 0, 1) : 1;
     const stallSpeed = 12;
-    const cruiseSpeed = 16;
+    const cruiseSpeed = 18;
     const speedRatio = Math.max(0, vForward) / cruiseSpeed;
-    const baseLiftFactor = Math.min(speedRatio * speedRatio, 1.06);
+    const baseLiftFactor = Math.min(speedRatio * speedRatio, 1.08);
     const aoaAuthority = THREE.MathUtils.clamp(vForward / stallSpeed, 0, 1);
-    const aoaBonus = (climb - dive) * 0.55 * aoaAuthority;
-    const totalLiftFactor = Math.max(0, Math.min(baseLiftFactor + aoaBonus, 1.45));
+    const aoaBonus = (climb - dive) * 0.52 * aoaAuthority;
+    const totalLiftFactor = Math.max(0, Math.min(baseLiftFactor + aoaBonus, 1.42));
     const liftMag = mass * GRAVITY * totalLiftFactor * ceilingFade;
 
     if (airborne) {
@@ -1058,27 +1058,37 @@ export class RapierVehicle {
         true,
       );
       if (vForward >= stallSpeed && climb < 0.05 && dive < 0.05) {
-        const vertDamp = -vel.y * mass * 1.1 * dt;
+        const vertDamp = -vel.y * mass * 1.15 * dt;
         this.body.applyImpulse({ x: 0, y: vertDamp, z: 0 }, true);
       }
-    } else if (vForward > stallSpeed && climb > 0.05) {
-      // Runway takeoff lift once above stall speed
+    } else if (vForward > stallSpeed && (climb > 0.05 || vForward > 22)) {
+      // Smooth runway rotation & natural wing un-stick above Vr
+      const groundLift = climb > 0.05 ? liftMag : Math.min(liftMag, mass * GRAVITY * 1.06);
       this.body.applyImpulse(
-        { x: up.x * liftMag * dt, y: up.y * liftMag * dt, z: up.z * liftMag * dt },
+        { x: up.x * groundLift * dt, y: up.y * groundLift * dt, z: up.z * groundLift * dt },
         true,
       );
     }
 
-    // Flight attitude, coordinated banking, stall nose-drop & landing stabilization
+    // Touchdown landing gear damping: absorb vertical sink smoothly without bouncing
+    if (!airborne && this.justLanded && vel.y < -0.5) {
+      this.body.applyImpulse({ x: 0, y: -vel.y * mass * 0.45, z: 0 }, true);
+    }
+
+    // Flight attitude, coordinated banking, landing flare & touchdown leveling
     if (airborne) {
-      const targetFwdY =
+      let targetFwdY =
         vForward < stallSpeed
           ? -0.25
           : climb > 0.05 || dive > 0.05
             ? THREE.MathUtils.clamp((climb - dive) * 0.48, -0.45, 0.5)
             : vForward > 35 && controls.throttle > 0.01
-              ? 0.03
-              : 0.0;
+              ? 0.025
+              : -0.04; // gentle glide slope when throttle cut
+      // Automatic landing flare near runway when descending gently
+      if (pos.y < 9 && vel.y < -1.2 && dive < 0.05 && vForward >= stallSpeed) {
+        targetFwdY = Math.max(targetFwdY, 0.07);
+      }
       const targetRightY = -controls.steer * 0.52; // ~31° coordinated bank; auto-levels when released
       const targetYawRate = controls.steer * 1.35 - right.y * 0.35;
 

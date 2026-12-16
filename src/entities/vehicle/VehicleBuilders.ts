@@ -270,7 +270,12 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
     root.add(rev);
   }
 
-  const glbScale = spec.label === 'Scania Touring' ? 1.0 : 1.22;
+  const glbScale =
+    spec.label === 'Scania Touring'
+      ? 1.0
+      : spec.label === 'Bhima Off-Roader'
+        ? 1.38
+        : 1.22;
   const susp = spec.wheels[0].suspensionRest;
   const sagComp = Math.min(0.12, susp * 0.36);
   const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
@@ -2994,7 +2999,7 @@ export function buildVehicleVisual(
     }
     case 'b2-bomber': {
       const entry = (carsManifest as Record<string, GlbCarEntry>)['b2-bomber'];
-      visual = entry ? buildGlbJet(spec, entry, false, 0.92) : buildB2Bomber(spec, color);
+      visual = entry ? buildGlbJet(spec, entry, false, 1.65) : buildB2Bomber(spec, color);
       break;
     }
     case 'helicopter':

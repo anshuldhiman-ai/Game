@@ -252,6 +252,7 @@ export class GameApp {
   private drsScale = 1.0;
   private drsFrames = 0;
   private drsLastEval = 0;
+  private shadowFrameToggle = 0;
   private speedArcEl = document.getElementById('speed-arc') as SVGPathElement | null;
   private minimapAccum = 0;
   private interactPromptEl = document.getElementById('interact-prompt')!;
@@ -312,6 +313,8 @@ export class GameApp {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     // KTX2/Meshopt car GLBs need the renderer to pick a transcode path.
@@ -720,15 +723,20 @@ export class GameApp {
     this.scene.add(this.player.group);
 
     this.spawnVehicles();
-    this.spawnAITraffic();
+    // AI auto-moving traffic disabled per user request
+    void this.spawnAITraffic;
 
     onProgress?.(74, 'Decoding 3D vehicle models...');
     await awaitAllVehicleModels((done, total) => {
-      const pct = 74 + Math.round((done / Math.max(1, total)) * 14);
+      const pct = 74 + Math.round((done / Math.max(1, total)) * 12);
       onProgress?.(pct, `Preparing 3D models (${done}/${total})...`);
     });
 
-    onProgress?.(88, 'Connecting to multiplayer room...');
+    onProgress?.(86, 'Pre-compiling GPU shaders...');
+    await yieldFrame();
+    this.renderer.compile(this.scene, this.camera);
+
+    onProgress?.(90, 'Connecting to multiplayer room...');
     await yieldFrame();
     const res = await this.mp.connect(roomCode, this.playerName);
     if (!res.ok) {
@@ -907,7 +915,11 @@ export class GameApp {
         if (this.banOverlayEl) this.banOverlayEl.hidden = true;
         this.player.teleport(0, 0.5, 14);
       }
-      this.postfx.render(frameDt);
+      this.shadowFrameToggle = (this.shadowFrameToggle + 1) & 1;
+    if (this.shadowFrameToggle === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.postfx.render(frameDt);
       return;
     }
 
@@ -1038,6 +1050,8 @@ export class GameApp {
         const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
         this.ridingBusRemoteId = null;
         this.player.isSeated = false;
+        this.player.setPhysicsEnabled(true);
+        this.player.group.scale.setScalar(this.currentGiantScale);
         this.player.group.quaternion.set(0, 0, 0, 1);
         if (busPose) {
           this.player.teleport(busPose.pos.x + 2.4, Math.max(0.15, busPose.pos.y - 0.5), busPose.pos.z);
@@ -1045,11 +1059,12 @@ export class GameApp {
       } else if (this.mode === 'foot') {
         if (nearBus) {
           if (nearBus.full) {
-            this.showHudToast('Helicopter / Vehicle full (4/4)!');
+            this.showHudToast('Vehicle full!');
           } else {
             this.ridingBusRemoteId = nearBus.id;
             this.ridingSeatIndex = nearBus.freeSeatIndex;
             this.player.isSeated = true;
+            this.player.setPhysicsEnabled(false);
           }
         } else if (nearVehicle) {
           this.beginEnter(nearVehicle);
@@ -1074,24 +1089,7 @@ export class GameApp {
       }
 
       if (this.ridingBusRemoteId) {
-        const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
-        if (!busPose) {
-          this.ridingBusRemoteId = null;
-          this.player.isSeated = false;
-          this.player.group.quaternion.set(0, 0, 0, 1);
-        } else {
-          const seatLocal = this._scratchVecA
-            .set(busPose.seatLocal[0], busPose.seatLocal[1] - 0.38, busPose.seatLocal[2])
-            .applyQuaternion(busPose.quat);
-          const wx = busPose.pos.x + seatLocal.x;
-          const wy = busPose.pos.y + seatLocal.y;
-          const wz = busPose.pos.z + seatLocal.z;
-          this.player.group.position.set(wx, wy, wz);
-          this.player.yaw = busPose.yaw;
-          this.player.group.quaternion.copy(busPose.quat);
-          this.player.group.scale.setScalar(0.76);
-          this.player.playAnimation('Idle', FIXED_DT);
-        }
+        // Passenger pose is synced once per render frame AFTER interpolateVisual(alpha)
       } else if (this.mode === 'foot') {
         if (this.battleMode && this.player.transitionMode === 'none') {
           this.player.setAimPitch(THREE.MathUtils.clamp(0.18 - Math.sin(this.input.cameraPitch) * 0.9, -0.65, 0.65));
@@ -1114,7 +1112,31 @@ export class GameApp {
 
     // Smooth render interpolation
     const alpha = this.physicsAccumulator / FIXED_DT;
-    this.player.interpolateVisual(alpha);
+    if (this.ridingBusRemoteId) {
+      const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
+      if (!busPose) {
+        this.ridingBusRemoteId = null;
+        this.player.isSeated = false;
+        this.player.setPhysicsEnabled(true);
+        this.player.group.scale.setScalar(this.currentGiantScale);
+        this.player.group.quaternion.set(0, 0, 0, 1);
+      } else {
+        const seatLocal = this._scratchVecA
+          .set(busPose.seatLocal[0], busPose.seatLocal[1] - 0.38, busPose.seatLocal[2])
+          .applyQuaternion(busPose.quat);
+        this.player.group.position.set(
+          busPose.pos.x + seatLocal.x,
+          busPose.pos.y + seatLocal.y,
+          busPose.pos.z + seatLocal.z,
+        );
+        this.player.yaw = busPose.yaw;
+        this.player.group.quaternion.copy(busPose.quat);
+        this.player.group.scale.setScalar(0.76);
+        this.player.playAnimation('Idle', frameDt);
+      }
+    } else {
+      this.player.interpolateVisual(alpha);
+    }
     for (const v of this.vehicles) v.interpolate(alpha);
     if (this.mode === 'driving' && this.activeVehicle) {
       this.driftMarks.update(this.activeVehicle);
@@ -1384,7 +1406,7 @@ export class GameApp {
           (activeFocusPos.z > 460 && !inRunwayCorridor) ||
           activeFocusPos.y < -4 ||
           activeFocusPos.y > 265);
-    if (outOfMap) {
+    if (outOfMap && !this.ridingBusRemoteId) {
       if (this.mode === 'driving' && av) {
         av.stopImmediate();
         const nearRunway = av.isAircraft || (activeFocusPos.z > 335 && activeFocusPos.x >= 100 && activeFocusPos.x <= 175);
@@ -1791,6 +1813,10 @@ export class GameApp {
     // Speed-driven smear and lens vignette, then the post chain itself (or the
     // plain forward render when post-processing is switched off).
     this.postfx.updateSpeedFx(speedMps / 45);
+    this.shadowFrameToggle = (this.shadowFrameToggle + 1) & 1;
+    if (this.shadowFrameToggle === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.postfx.render(frameDt);
   };
 
@@ -2788,6 +2814,11 @@ export class GameApp {
     const giantMult = Math.max(1, this.currentGiantScale);
     const av = this.activeVehicle;
 
+    const passengerPose = this.ridingBusRemoteId
+      ? this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex)
+      : null;
+    const passengerSpec = passengerPose ? findVehicle(passengerPose.vehicleId).spec : null;
+
     if (this.mode === 'driving' && av) {
       const half = av.definition.spec.half;
       const heightOffset = (half[1] + 0.7) * giantMult;
@@ -2801,6 +2832,27 @@ export class GameApp {
         const hoodFwd = (isBus ? half[2] + 0.15 : half[2] * 0.35) * giantMult;
         const camPos = this._camDesired
           .copy(av.group.position)
+          .add(this._camOffset.set(0, hoodY, 0))
+          .addScaledVector(fwd, hoodFwd);
+        const lookAtPos = this._camLookAt
+          .copy(camPos)
+          .addScaledVector(fwd, 18 * giantMult)
+          .add(this._camOffset.set(0, -0.4 * giantMult, 0));
+        this.camera.position.lerp(camPos, 1 - Math.exp(-28 * dt));
+        this.camera.lookAt(lookAtPos);
+        return;
+      }
+    } else if (passengerPose && passengerSpec) {
+      const heightOffset = (passengerSpec.half[1] + 0.7) * giantMult;
+      target.copy(passengerPose.pos).add(this._camOffset.set(0, heightOffset, 0));
+
+      if (this.cameraViewIndex === 2) {
+        const fwd = this._camFwd.set(Math.sin(passengerPose.yaw), 0, Math.cos(passengerPose.yaw));
+        const isBus = passengerPose.vehicleId === 'bus' || passengerPose.vehicleId === 'bus-v2' || passengerPose.vehicleId === 'scania';
+        const hoodY = (isBus ? 1.25 : passengerSpec.half[1] + 0.35) * giantMult;
+        const hoodFwd = (isBus ? passengerSpec.half[2] + 0.15 : passengerSpec.half[2] * 0.35) * giantMult;
+        const camPos = this._camDesired
+          .copy(passengerPose.pos)
           .add(this._camOffset.set(0, hoodY, 0))
           .addScaledVector(fwd, hoodFwd);
         const lookAtPos = this._camLookAt
@@ -2843,10 +2895,18 @@ export class GameApp {
 
     // View distances scale with the vehicle so the bus is not seen from
     // hatchback range.
-    const halfLong = this.mode === 'driving' && av ? av.definition.spec.half[2] : 1.4;
+    const activeSpec =
+      this.mode === 'driving' && av
+        ? av.definition.spec
+        : passengerSpec;
+    const activeVid =
+      this.mode === 'driving' && av
+        ? av.definition.id
+        : passengerPose?.vehicleId;
+    const halfLong = activeSpec ? activeSpec.half[2] : 1.4;
     let viewDistOffset =
       halfLong *
-      (av?.definition.id === 'b2-bomber' ? 3.2 : av?.isAircraft ? 1.85 : 1.15);
+      (activeVid === 'b2-bomber' ? 3.2 : activeSpec?.flightMode ? 1.85 : 1.15);
     let effectivePitch = this.input.cameraPitch;
     if (this.cameraViewIndex === 1) {
       viewDistOffset -= 2.6;
@@ -2857,7 +2917,7 @@ export class GameApp {
     }
 
     const baseDist =
-      this.mode === 'driving'
+      this.mode === 'driving' || passengerPose
         ? Math.max(4.0, (this.input.cameraDistance + viewDistOffset) * giantMult)
         : this.battleMode
           ? this.lastAdsHeld ? 2.5 : 3.6

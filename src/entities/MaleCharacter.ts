@@ -300,6 +300,10 @@ export class MaleCharacter {
     }
   }
 
+  public setPhysicsEnabled(enabled: boolean): void {
+    this.body?.setEnabled(enabled);
+  }
+
   /** Grenade throw overlay — mirrors the procedural throw angles. */
   private applyGlbThrowPose(): void {
     const p = 1 - this.throwTimer / 0.42;
