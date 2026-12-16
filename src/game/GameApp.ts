@@ -887,7 +887,7 @@ export class GameApp {
       this.drsLastEval = now;
       let nextDrs = this.drsScale;
       if (avgFps < 52) {
-        nextDrs = Math.max(0.78, Math.round((this.drsScale - 0.06) * 100) / 100);
+        nextDrs = Math.max(0.84, Math.round((this.drsScale - 0.06) * 100) / 100);
       } else if (avgFps >= 58 && this.drsScale < 1.0) {
         nextDrs = Math.min(1.0, Math.round((this.drsScale + 0.04) * 100) / 100);
       }
@@ -1761,6 +1761,21 @@ export class GameApp {
         v.physics.body.setEnabled(true);
       }
       if (!claim) this.pendingParkPose.delete(i);
+    }
+
+    // Distance LOD culling for parked high-poly vehicles (>165m away)
+    const camPos = this.camera.position;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (!v.group.visible) continue;
+      if (v === av || v.isAircraft || v.isBurning || Math.abs(v.speed) > 0.5) {
+        if (!v.driveGroup.visible) v.driveGroup.visible = true;
+        continue;
+      }
+      const dx = v.group.position.x - camPos.x;
+      const dz = v.group.position.z - camPos.z;
+      const near = dx * dx + dz * dz < 165 * 165;
+      if (v.driveGroup.visible !== near) v.driveGroup.visible = near;
     }
 
     // Speed-driven smear and lens vignette, then the post chain itself (or the
@@ -2819,7 +2834,9 @@ export class GameApp {
     // View distances scale with the vehicle so the bus is not seen from
     // hatchback range.
     const halfLong = this.mode === 'driving' && av ? av.definition.spec.half[2] : 1.4;
-    let viewDistOffset = halfLong * (av?.isAircraft ? 1.85 : 1.15);
+    let viewDistOffset =
+      halfLong *
+      (av?.definition.id === 'b2-bomber' ? 3.2 : av?.isAircraft ? 1.85 : 1.15);
     let effectivePitch = this.input.cameraPitch;
     if (this.cameraViewIndex === 1) {
       viewDistOffset -= 2.6;

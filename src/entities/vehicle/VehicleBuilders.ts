@@ -171,10 +171,24 @@ function loadGlbCar(file: string): Promise<THREE.Group | null> {
         const skipShadow = /glass|window|interior|seat|lamp|light|badge|logo/i.test(
           `${mesh.name} ${(mesh.material as THREE.Material | undefined)?.name ?? ''}`,
         );
-        mesh.castShadow = !skipShadow;
+        // GLB cars carry 95k-590k tris each; a lightweight 12-tri shadow hull
+        // casts the ground shadow while GLB meshes keep crisp receiveShadow.
+        mesh.castShadow = false;
         mesh.receiveShadow = !skipShadow;
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
+        if (mesh.geometry?.attributes?.tangent) {
+          mesh.geometry.deleteAttribute('tangent');
+        }
+        const mat = mesh.material as THREE.MeshStandardMaterial & { clearcoatRoughness?: number };
+        if (mat) {
+          if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.08, mat.roughness);
+          if (typeof mat.clearcoatRoughness === 'number') {
+            mat.clearcoatRoughness = Math.max(0.08, mat.clearcoatRoughness);
+          }
+          if (typeof mat.emissiveIntensity === 'number') {
+            mat.emissiveIntensity = Math.min(2.5, mat.emissiveIntensity);
+          }
+          if ('envMapIntensity' in mat) mat.envMapIntensity = 1.0;
+        }
       });
       return root;
     })
@@ -236,6 +250,15 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
   box(placeholder, spec.half[0] * 1.9, spec.half[1] * 1.4, spec.half[2] * 1.9, paint, 0, 0.62, 0, 0.16);
   root.add(placeholder);
 
+  // Lightweight 12-triangle shadow-caster hull tucked inside the GLB body
+  const shadowHull = new THREE.Mesh(
+    new THREE.BoxGeometry(spec.half[0] * 1.45, spec.half[1] * 1.15, spec.half[2] * 1.65),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+  );
+  shadowHull.position.set(0, spec.half[1] * 0.85, 0);
+  shadowHull.castShadow = true;
+  root.add(shadowHull);
+
   // Dynamic rear brake / reverse bars (kept procedural so they can glow).
   const barY = Math.max(0.3, Math.min(spec.half[1] * 1.05, 1.1));
   for (const side of [-1, 1]) {
@@ -265,6 +288,7 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
     brakeLightMat: brakeMat,
     reverseLightMat: reverseMat,
     groundDropY,
+    modelScale: glbScale,
     wheelsAreInPlace: true,
     inPlaceWheels: [],
   };
@@ -328,8 +352,6 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
 export function buildGlbJet(spec: VehicleSpec, entry: GlbCarEntry, addAfterburners = false, jetScale = 1.3): VehicleVisual {
   const root = new THREE.Group();
   const brakeMat = VEHICLE_MATERIALS.brake();
-  const tireMat = VEHICLE_MATERIALS.tyre();
-  const rimMat = VEHICLE_MATERIALS.chrome();
 
   const placeholder = new THREE.Group();
   box(
@@ -345,13 +367,9 @@ export function buildGlbJet(spec: VehicleSpec, entry: GlbCarEntry, addAfterburne
   );
   root.add(placeholder);
 
-  const wheels: THREE.Group[] = spec.wheels.map((w) => {
+  const wheels: THREE.Group[] = spec.wheels.map(() => {
     const wg = new THREE.Group();
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(w.radius, w.radius, 0.22, 14), tireMat);
-    tire.rotation.z = Math.PI / 2;
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(w.radius * 0.55, w.radius * 0.55, 0.24, 10), rimMat);
-    hub.rotation.z = Math.PI / 2;
-    wg.add(tire, hub);
+    wg.visible = false;
     return wg;
   });
 
@@ -433,6 +451,8 @@ export interface VehicleVisual {
    * radius above the ground, which the builders do not know about.
    */
   groundDropY?: number;
+  /** Visual scale applied to the loaded GLB inside `root`. */
+  modelScale?: number;
   /** True when the wheels belong to the model and must only be rotated. */
   wheelsAreInPlace?: boolean;
   inPlaceWheels?: InPlaceWheel[];
@@ -1949,6 +1969,15 @@ function buildGlbVehicle(
   box(placeholder, spec.half[0] * 1.9, spec.half[1] * 1.4, spec.half[2] * 1.9, paint, 0, 0.62, 0, 0.16);
   root.add(placeholder);
 
+  // Lightweight 12-triangle shadow-caster hull tucked inside the GLB body
+  const shadowHull = new THREE.Mesh(
+    new THREE.BoxGeometry(spec.half[0] * 1.45, spec.half[1] * 1.15, spec.half[2] * 1.65),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+  );
+  shadowHull.position.set(0, spec.half[1] * 0.85, 0);
+  shadowHull.castShadow = true;
+  root.add(shadowHull);
+
   // Dynamic rear brake & reverse LED bars
   for (const side of [-1, 1]) {
     const brk = roundedBox(0.32, 0.06, 0.06, brakeMat, 0.015);
@@ -2949,7 +2978,7 @@ export function buildVehicleVisual(
     }
     case 'b2-bomber': {
       const entry = (carsManifest as Record<string, GlbCarEntry>)['b2-bomber'];
-      visual = entry ? buildGlbJet(spec, entry, false, 1.28) : buildB2Bomber(spec, color);
+      visual = entry ? buildGlbJet(spec, entry, false, 0.92) : buildB2Bomber(spec, color);
       break;
     }
     case 'helicopter':

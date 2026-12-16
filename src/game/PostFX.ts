@@ -51,7 +51,7 @@ interface Preset {
 
 const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
   performance: {
-    renderScale: 0.78,
+    renderScale: 0.82,
     msaa: 0,
     bloom: { strength: 0, radius: 0, threshold: 2.0 },
     ao: null,
@@ -65,7 +65,7 @@ const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
     sharpness: 0,
   },
   high: {
-    renderScale: 0.96,
+    renderScale: 1.0,
     msaa: 2,
     bloom: { strength: 0.44, radius: 0.54, threshold: 0.94 },
     ao: null,
@@ -73,9 +73,9 @@ const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
   },
   quality: {
     renderScale: 1.0,
-    msaa: 4,
+    msaa: 2,
     bloom: { strength: 0.50, radius: 0.60, threshold: 0.90 },
-    ao: { radius: 0.45, blend: 0.52 },
+    ao: { radius: 0.42, blend: 0.48 },
     sharpness: 0.26,
   },
 };
@@ -116,6 +116,7 @@ const SpeedFXShader = {
       float dist2 = dot( dir, dir );
 
       vec3 col = texture2D( tDiffuse, vUv ).rgb;
+      col = clamp( col, vec3( 0.0 ), vec3( 24.0 ) );
 
       if ( uSharpness > 0.001 ) {
         vec3 n = texture2D( tDiffuse, vUv + vec2( 0.0, uTexelSize.y ) ).rgb;
@@ -129,10 +130,10 @@ const SpeedFXShader = {
       if ( uIntensity > 0.002 ) {
         vec3 sum = col;
         float total = 1.0;
-        for ( int i = 1; i <= 5; i ++ ) {
-          float t = float( i ) / 5.0;
+        for ( int i = 1; i <= 3; i ++ ) {
+          float t = float( i ) / 3.0;
           float w = 1.0 - t * 0.55;
-          vec2 offset = dir * dist2 * uIntensity * 0.32 * t;
+          vec2 offset = dir * dist2 * uIntensity * 0.30 * t;
           sum += texture2D( tDiffuse, vUv - offset ).rgb * w;
           total += w;
         }

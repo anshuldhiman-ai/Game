@@ -9,6 +9,9 @@ import {
 import type { InputState } from '../types';
 import { buildVehicleVisual, type VehicleVisual } from './vehicle/VehicleBuilders';
 
+const _wheelSteerQ = new THREE.Quaternion();
+const _wheelSpinQ = new THREE.Quaternion();
+
 export interface VehicleDefinition {
   id: string;
   name: string;
@@ -95,7 +98,7 @@ export class Vehicle {
 
   private visual: VehicleVisual;
   public readonly color?: number;
-  private driveGroup = new THREE.Group();
+  public readonly driveGroup = new THREE.Group();
   private prevPos = new THREE.Vector3();
   private physPos = new THREE.Vector3();
   private prevQuat = new THREE.Quaternion();
@@ -119,6 +122,7 @@ export class Vehicle {
   /** Which side's door is open: +1 right, -1 left, 0 none. */
   private openSide = 1;
   private wheelSpin: number[] = [];
+  private wheelSuspSmooth: number[] = [];
   private readonly rearWheelIndices: [number, number];
   private readonly driftWheelPositions = [new THREE.Vector3(), new THREE.Vector3()];
   private readonly driftBodyPosition = new THREE.Vector3();
@@ -170,6 +174,7 @@ export class Vehicle {
     this.driveGroup.add(built.root);
     this.seatAnchor = built.seatAnchor;
     this.wheelSpin = spec.wheels.map(() => 0);
+    this.wheelSuspSmooth = spec.wheels.map((w) => w.suspensionRest);
 
     if (!built.wheelsAreInPlace) {
       // Generated wheels live in chassis space, outside the shifted body, so
@@ -308,6 +313,8 @@ export class Vehicle {
     // Wheels that are part of a loaded model only rotate; they are already
     // modelled in the right place, so repositioning them would tear the car
     // apart or double them up.
+    const scale = this.visual.modelScale ?? 1;
+
     if (this.visual.wheelsAreInPlace) {
       const inPlace = this.visual.inPlaceWheels;
       if (!inPlace) return;
@@ -321,11 +328,21 @@ export class Vehicle {
               (this.physics.forwardSpeed / spec.wheels[specIdx].radius) * dt)
           : state.rotation;
         if (!tuned) this.wheelSpin[specIdx] = state.rotation;
-        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, 0, spec.maxSuspensionTravel * 0.75);
+        const smoothSusp = THREE.MathUtils.lerp(
+          this.wheelSuspSmooth[specIdx] ?? w.restLen,
+          state.suspension,
+          Math.min(1, dt * 26),
+        );
+        this.wheelSuspSmooth[specIdx] = smoothSusp;
+        const travel = THREE.MathUtils.clamp(
+          (w.restLen - smoothSusp) / scale,
+          -0.04,
+          (spec.maxSuspensionTravel * 0.72) / scale,
+        );
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
-        const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
-        const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, rotation);
-        w.object.quaternion.copy(w.rest).multiply(steerQ).multiply(spinQ);
+        _wheelSteerQ.setFromAxisAngle(w.up, state.steer);
+        _wheelSpinQ.setFromAxisAngle(w.axle, rotation);
+        w.object.quaternion.copy(w.rest).multiply(_wheelSteerQ).multiply(_wheelSpinQ);
       }
       return;
     }
@@ -337,8 +354,14 @@ export class Vehicle {
       const rotation = tuned
         ? (this.wheelSpin[i] += (this.physics.forwardSpeed / w.radius) * dt)
         : state.rotation;
-      const minSusp = w.suspensionRest - spec.maxSuspensionTravel * 0.55;
-      const clampedSusp = Math.max(minSusp, state.suspension);
+      const smoothSusp = THREE.MathUtils.lerp(
+        this.wheelSuspSmooth[i] ?? w.suspensionRest,
+        state.suspension,
+        Math.min(1, dt * 26),
+      );
+      this.wheelSuspSmooth[i] = smoothSusp;
+      const minSusp = w.suspensionRest - spec.maxSuspensionTravel * 0.65;
+      const clampedSusp = THREE.MathUtils.clamp(smoothSusp, minSusp, w.suspensionRest + 0.04);
 
       wheel.position.set(w.mount[0], w.mount[1] - clampedSusp, w.mount[2]);
       wheel.rotation.order = 'YXZ';

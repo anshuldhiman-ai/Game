@@ -1474,11 +1474,9 @@ export class CityLandmarks {
       [rx - rw / 2 - 5.5, -2, 1.2, 8],
       [rx - rw / 2 - 5.5, 98.5, 1.2, 145],
       [rx - rw / 2 - 5.5, 1103.5, 1.2, 1829],
-      // East side curb (x = 151.5) split around z = 2..26 East Ave, z = 44..76 taxiway & z = 171..189 South Outer Ring
+      // East side curb (x = 151.5) starts south of the expanded airport apron/heliport (z >= 256)
       [rx + rw / 2 + 5.5, -2, 1.2, 8],
-      [rx + rw / 2 + 5.5, 35, 1.2, 18],
-      [rx + rw / 2 + 5.5, 123.5, 1.2, 95],
-      [rx + rw / 2 + 5.5, 1103.5, 1.2, 1829],
+      [rx + rw / 2 + 5.5, 1138, 1.2, 1760],
     ];
     for (const [wx, wz, ww, wd] of sideCurbs) {
       const curb = new THREE.Mesh(new THREE.BoxGeometry(ww, 0.45, wd), wallMat);
@@ -1530,18 +1528,14 @@ export class CityLandmarks {
     apron.receiveShadow = true;
     complex.add(apron);
 
-    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(18, 28), apronMat);
+    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(18, 224), apronMat);
     taxiway.rotation.x = -Math.PI / 2;
-    taxiway.position.set(146, 0.042, 64);
+    taxiway.position.set(146, 0.042, 130);
     taxiway.receiveShadow = true;
     complex.add(taxiway);
 
-    // 5 Spacious Aircraft Parking Bays (z = 34, 64, 96, 130, 160) — roomy for B-2 & Rafale wingspans
+    // 5 Spacious Aircraft Parking Bays (z = 34, 64, 96, 130, 160) — completely open front to runway
     const bayLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-    const apronCenterLine = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 160), bayLineMat);
-    apronCenterLine.rotation.x = -Math.PI / 2;
-    apronCenterLine.position.set(154.5, 0.048, 98);
-    complex.add(apronCenterLine);
 
     const bayBoundaryGeo = new THREE.PlaneGeometry(26, 0.32);
     const bayBackGeo = new THREE.PlaneGeometry(0.32, 26);
