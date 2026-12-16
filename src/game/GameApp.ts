@@ -14,7 +14,7 @@ import { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { PlayerMode } from '../types';
 import { CityLandmarks } from '../world/CityLandmarks';
 import { CloudLayer } from '../world/CloudLayer';
-import { IndiaWorld } from '../world/IndiaWorld';
+import { IndiaWorld, type DestructibleStructure } from '../world/IndiaWorld';
 import { MonsoonWeather } from '../world/MonsoonWeather';
 import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
@@ -183,6 +183,11 @@ export class GameApp {
   private banTimer = 0;
   private fireCooldown = 0;
   private fuelStationCooldown = 0;
+  private emaFrameMs = 16.6;
+  private spatialCells = new Map<string, DestructibleStructure[]>();
+  private allDestructibles: DestructibleStructure[] = [];
+  private lastSpatialCellKey = '';
+  private lastSpatialAirborne = false;
   /** Cash earned by destroying things; spent on FASTag tolls & fuel refills. */
   private money = 500;
   private moneyCache = -1;
@@ -252,7 +257,6 @@ export class GameApp {
   private drsScale = 1.0;
   private drsFrames = 0;
   private drsLastEval = 0;
-  private shadowFrameToggle = 0;
   private speedArcEl = document.getElementById('speed-arc') as SVGPathElement | null;
   private minimapAccum = 0;
   private interactPromptEl = document.getElementById('interact-prompt')!;
@@ -313,8 +317,6 @@ export class GameApp {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     // KTX2/Meshopt car GLBs need the renderer to pick a transcode path.
@@ -343,6 +345,7 @@ export class GameApp {
     this.postfx = new PostFX(this.renderer, this.scene, this.camera, startQuality);
     this.postfx.setSize(window.innerWidth, window.innerHeight);
     this.updateFxHud();
+    this.initHdrDetection();
 
     this.gta = new GtaSystems((spot) => this.teleportTo(spot));
     this.input = new InputManager(this.renderer.domElement);
@@ -600,7 +603,7 @@ export class GameApp {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1536, 1536);
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 200;
+    this.sunLight.shadow.camera.far = 155;
     const d = 24;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -725,6 +728,7 @@ export class GameApp {
     this.spawnVehicles();
     // AI auto-moving traffic disabled per user request
     void this.spawnAITraffic;
+    this.buildSpatialCullingIndex();
 
     onProgress?.(74, 'Decoding 3D vehicle models...');
     await awaitAllVehicleModels((done, total) => {
@@ -886,18 +890,18 @@ export class GameApp {
       this.fpsLastUpdate = now;
     }
 
-    // Rolling DRS Frame-Time Governor (evaluates every 1.0s)
+    // EMA Frame-Time Governor (smooth, oscillation-free GPU load balancing)
+    this.emaFrameMs = THREE.MathUtils.lerp(this.emaFrameMs, frameDt * 1000, 0.08);
     this.drsFrames++;
     const drsElapsed = now - this.drsLastEval;
-    if (drsElapsed >= 1000) {
-      const avgFps = (this.drsFrames * 1000) / drsElapsed;
+    if (drsElapsed >= 800) {
       this.drsFrames = 0;
       this.drsLastEval = now;
       let nextDrs = this.drsScale;
-      if (avgFps < 52) {
-        nextDrs = Math.max(0.84, Math.round((this.drsScale - 0.06) * 100) / 100);
-      } else if (avgFps >= 58 && this.drsScale < 1.0) {
-        nextDrs = Math.min(1.0, Math.round((this.drsScale + 0.04) * 100) / 100);
+      if (this.emaFrameMs > 19.2) {
+        nextDrs = Math.max(0.84, Math.round((this.drsScale - 0.04) * 100) / 100);
+      } else if (this.emaFrameMs < 17.0 && this.drsScale < 1.0) {
+        nextDrs = Math.min(1.0, Math.round((this.drsScale + 0.03) * 100) / 100);
       }
       if (nextDrs !== this.drsScale) {
         this.drsScale = nextDrs;
@@ -915,11 +919,7 @@ export class GameApp {
         if (this.banOverlayEl) this.banOverlayEl.hidden = true;
         this.player.teleport(0, 0.5, 14);
       }
-      this.shadowFrameToggle = (this.shadowFrameToggle + 1) & 1;
-    if (this.shadowFrameToggle === 0) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    this.postfx.render(frameDt);
+      this.postfx.render(frameDt);
       return;
     }
 
@@ -995,6 +995,7 @@ export class GameApp {
     if (sampled.postQualityPressed) {
       this.postfx.cycleQuality();
       this.updateFxHud();
+    this.initHdrDetection();
     }
     if (sampled.resetCarsPressed) {
       this.resetAllCars(true);
@@ -1136,6 +1137,7 @@ export class GameApp {
       }
     } else {
       this.player.interpolateVisual(alpha);
+      this.player.updateVisualAnimation(frameDt, this.input.cameraYaw);
     }
     for (const v of this.vehicles) v.interpolate(alpha);
     if (this.mode === 'driving' && this.activeVehicle) {
@@ -1810,15 +1812,54 @@ export class GameApp {
       if (v.driveGroup.visible !== near) v.driveGroup.visible = near;
     }
 
+    // Skip GPU render when browser tab is hidden (0% background GPU load)
+    if (document.hidden) return;
+
+    // 2D Spatial Hash Cell Visibility Culling (culls distant props/trees/houses)
+    this.updateSpatialCulling(camPos.x, camPos.z, isAirborneAircraft);
+
     // Speed-driven smear and lens vignette, then the post chain itself (or the
     // plain forward render when post-processing is switched off).
     this.postfx.updateSpeedFx(speedMps / 45);
-    this.shadowFrameToggle = (this.shadowFrameToggle + 1) & 1;
-    if (this.shadowFrameToggle === 0) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
     this.postfx.render(frameDt);
   };
+
+  private buildSpatialCullingIndex(): void {
+    this.spatialCells.clear();
+    this.allDestructibles = [...this.world.destructibles, ...this.landmarks.destructibles];
+    for (const d of this.allDestructibles) {
+      const cx = Math.floor(d.cx / 64);
+      const cz = Math.floor(d.cz / 64);
+      const key = `${cx},${cz}`;
+      let list = this.spatialCells.get(key);
+      if (!list) {
+        list = [];
+        this.spatialCells.set(key, list);
+      }
+      list.push(d);
+    }
+  }
+
+  private updateSpatialCulling(px: number, pz: number, airborne: boolean): void {
+    const cx = Math.floor(px / 64);
+    const cz = Math.floor(pz / 64);
+    const key = `${cx},${cz}`;
+    if (key === this.lastSpatialCellKey && airborne === this.lastSpatialAirborne) return;
+    this.lastSpatialCellKey = key;
+    this.lastSpatialAirborne = airborne;
+
+    const smallDistSq = (airborne ? 360 : 210) ** 2;
+    const largeDistSq = (airborne ? 520 : 340) ** 2;
+    for (let i = 0; i < this.allDestructibles.length; i++) {
+      const d = this.allDestructibles[i];
+      if (d.destroyed) continue;
+      const dx = d.cx - px;
+      const dz = d.cz - pz;
+      const maxSq = d.radius >= 16 ? largeDistSq : smallDistSq;
+      const vis = dx * dx + dz * dz <= maxSq;
+      if (d.mesh.visible !== vis) d.mesh.visible = vis;
+    }
+  }
 
   /**
    * Find the closest drivable vehicle by distance to the driver's door.
@@ -3380,6 +3421,7 @@ export class GameApp {
       fxSel.addEventListener('change', () => {
         this.postfx.setQuality(fxSel.value as 'performance' | 'balanced' | 'high' | 'quality');
         this.updateFxHud();
+    this.initHdrDetection();
       });
     }
   }
@@ -3392,6 +3434,57 @@ export class GameApp {
       kbd,
       document.createTextNode(` to ${actionLabel}`),
     );
+  }
+
+  private initHdrDetection(): void {
+    const supportsHdr =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      (window.matchMedia('(dynamic-range: high)').matches ||
+        window.matchMedia('(color-gamut: p3)').matches ||
+        window.matchMedia('(color-gamut: rec2020)').matches);
+    if (!supportsHdr) return;
+
+    const banner = document.getElementById('hdr-banner');
+    const enableBtn = document.getElementById('hdr-enable-btn');
+    const dismissBtn = document.getElementById('hdr-dismiss-btn');
+    const toggleBtn = document.getElementById('hdr-toggle-btn');
+
+    const applyHdr = (enabled: boolean, notify = false) => {
+      this.postfx.setHdrMode(enabled);
+      this.scene.environmentIntensity = enabled ? 1.25 : 1.0;
+      localStorage.setItem('mi_hdr_enabled', enabled ? '1' : '0');
+      if (toggleBtn) {
+        toggleBtn.hidden = false;
+        toggleBtn.textContent = enabled ? '✨ HDR Display: ON' : '✨ HDR Display: OFF';
+      }
+      if (enabled && banner) banner.hidden = true;
+      if (notify) {
+        this.showHudToast(enabled ? '✨ HDR Mode Enabled — Rich Highlights & Contrast!' : 'HDR Mode Disabled');
+      }
+    };
+
+    const saved = localStorage.getItem('mi_hdr_enabled');
+    if (saved === '1') {
+      applyHdr(true, false);
+    } else {
+      if (toggleBtn) {
+        toggleBtn.hidden = false;
+        toggleBtn.textContent = '✨ HDR Display: OFF';
+      }
+      if (saved !== '0' && banner) {
+        banner.hidden = false;
+      }
+    }
+
+    enableBtn?.addEventListener('click', () => applyHdr(true, true));
+    dismissBtn?.addEventListener('click', () => {
+      if (banner) banner.hidden = true;
+      localStorage.setItem('mi_hdr_enabled', '0');
+    });
+    toggleBtn?.addEventListener('click', () => {
+      applyHdr(!this.postfx.isHdrMode, true);
+    });
   }
 
   private updateFxHud(): void {

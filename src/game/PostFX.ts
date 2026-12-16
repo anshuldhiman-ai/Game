@@ -192,6 +192,7 @@ export class PostFX {
   private basePixelRatio: number;
   private cssWidth = 1;
   private cssHeight = 1;
+  private hdrMode = false;
 
   /** 0 = broad daylight, 1 = night. Drives how eagerly bright things bloom. */
   private glow = 0.25;
@@ -311,22 +312,34 @@ export class PostFX {
     this.applyGlow();
   }
 
+  public setHdrMode(enabled: boolean): void {
+    this.hdrMode = enabled;
+    this.renderer.toneMappingExposure = enabled ? 1.12 : 0.95;
+    this.speedPass.uniforms.uSharpness.value = this.preset.sharpness + (enabled ? 0.05 : 0);
+    this.applyGlow();
+  }
+
+  public get isHdrMode(): boolean {
+    return this.hdrMode;
+  }
+
   private applyGlow(): void {
     const preset = this.preset;
     const g = this.glow;
+    const hdrMult = this.hdrMode ? 1.24 : 1.0;
 
     // Daylight bloom is deliberately restrained: the sky shader sits well above
     // 1.0 in linear HDR, so a low threshold made the whole upper half of the
     // frame haze over. At night the threshold drops back so lamps and lamps'
     // reflections glow, which is where the effect earns its cost.
-    this.bloomPass.strength = preset.bloom.strength * THREE.MathUtils.lerp(0.45, 1.38, g);
+    this.bloomPass.strength = preset.bloom.strength * hdrMult * THREE.MathUtils.lerp(0.45, 1.38, g);
     this.bloomPass.radius = preset.bloom.radius;
     this.bloomPass.threshold = THREE.MathUtils.lerp(
       preset.bloom.threshold + 1.65,
       preset.bloom.threshold,
       Math.pow(g, 0.85),
     );
-    this.speedPass.uniforms.uGlow.value = g;
+    this.speedPass.uniforms.uGlow.value = Math.min(1.2, g * hdrMult);
   }
 
   /** `speed01` is 0 when parked and 1 at top speed. */

@@ -837,7 +837,11 @@ export class MaleCharacter {
       THREE.MathUtils.clamp(-yawDelta * 2.5, -0.14, 0.14),
       Math.min(1, dt * 10),
     );
+  }
 
+  /** Advance skeletal/procedural walk animation once per render frame for zero beat jitter. */
+  public updateVisualAnimation(dt: number, cameraYaw: number): void {
+    this.group.rotation.y = this.yaw;
     this.updateHumanAnimation(dt, cameraYaw);
   }
 

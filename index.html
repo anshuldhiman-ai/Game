@@ -18,6 +18,11 @@
       <span>🚀 New update deployed!</span>
       <button id="update-now-btn" type="button">Update Now</button>
     </div>
+    <div id="hdr-banner" class="update-banner hdr-banner" hidden>
+      <span>✨ HDR Display Detected! Turn on HDR for richer graphics</span>
+      <button id="hdr-enable-btn" type="button">Turn On HDR</button>
+      <button id="hdr-dismiss-btn" type="button" class="hdr-dismiss-btn" aria-label="Dismiss HDR prompt">✕</button>
+    </div>
     <div id="app"></div>
 
     <!-- Lobby Overlay -->
@@ -146,6 +151,7 @@
         <div class="mixer-title">Controls &amp; Display</div>
         <button id="btn-fullscreen-rotate" type="button" class="settings-action-btn">⛶ Fullscreen &amp; Rotate Landscape</button>
         <button id="hud-install-btn" type="button" class="settings-action-btn" hidden>📲 Install App on Phone</button>
+        <button id="hdr-toggle-btn" type="button" class="settings-action-btn" hidden>✨ HDR Display: OFF</button>
         <label class="mixer-row">
           <span>Touch Controls</span>
           <select id="touch-mode-select" class="settings-select">

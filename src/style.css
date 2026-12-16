@@ -1652,6 +1652,22 @@ input[type='range'] {
   cursor: pointer;
 }
 
+.hdr-banner {
+  bottom: 66px;
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.hdr-banner button {
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+  color: #090d16;
+}
+
+.hdr-banner .hdr-dismiss-btn {
+  background: rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  padding: 5px 9px;
+}
+
 @media (max-width: 900px) {
   .hud-top-left {
     top: 10px;
@@ -1872,6 +1888,22 @@ input[type='range'] {
   color: #0b0f18;
   background: linear-gradient(135deg, #ff9933, #facc15);
   cursor: pointer;
+}
+
+.hdr-banner {
+  bottom: 66px;
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.hdr-banner button {
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+  color: #090d16;
+}
+
+.hdr-banner .hdr-dismiss-btn {
+  background: rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  padding: 5px 9px;
 }
 
 @media (max-width: 900px) {
