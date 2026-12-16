@@ -123,9 +123,17 @@ export function isSupabaseConfigured(): boolean {
 }
 
 const HELI_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
-  [0.34, 0.72, 0.88],   // Seat 1: Co-pilot (front right)
-  [-0.38, 0.68, -0.05], // Seat 2: Rear left
-  [0.38, 0.68, -0.05],  // Seat 3: Rear right (max 4 total including pilot)
+  [0.34, 0.56, 0.88],   // Seat 1: Co-pilot (front right)
+  [-0.38, 0.52, -0.05], // Seat 2: Rear left
+  [0.38, 0.52, -0.05],  // Seat 3: Rear right (max 4 total including pilot)
+];
+const RAFALE_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
+  [0, 0.72, 1.35],      // Seat 1: Tandem rear WSO cockpit (max 2 total including pilot)
+];
+const B2_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
+  [0.44, 0.42, 1.55],   // Seat 1: Co-pilot (front right)
+  [-0.44, 0.42, 0.75],  // Seat 2: Rear left crew
+  [0.44, 0.42, 0.75],   // Seat 3: Rear right crew (max 4 total including pilot)
 ];
 const BUS_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
   [0.62, 0.42, 1.2],
@@ -135,15 +143,31 @@ const BUS_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
 ];
 
 function isMultiSeatVehicle(id?: string): boolean {
-  return id === 'bus' || id === 'bus-v2' || id === 'helicopter' || id === 'chopper-rudra' || id === 'chopper-vip';
+  return (
+    id === 'bus' ||
+    id === 'bus-v2' ||
+    id === 'scania' ||
+    id === 'helicopter' ||
+    id === 'chopper-rudra' ||
+    id === 'chopper-vip' ||
+    id === 'rafale' ||
+    id === 'b2-bomber'
+  );
 }
 
 function isHelicopterVehicle(id?: string): boolean {
   return id === 'helicopter' || id === 'chopper-rudra' || id === 'chopper-vip';
 }
 
+function getPassengerSeatList(id?: string): ReadonlyArray<[number, number, number]> {
+  if (id === 'rafale') return RAFALE_PASSENGER_SEATS;
+  if (id === 'b2-bomber') return B2_PASSENGER_SEATS;
+  if (isHelicopterVehicle(id)) return HELI_PASSENGER_SEATS;
+  return BUS_PASSENGER_SEATS;
+}
+
 export function getMultiSeatOffset(vehicleId: string | undefined, seatIndex: number): [number, number, number] {
-  const list = isHelicopterVehicle(vehicleId) ? HELI_PASSENGER_SEATS : BUS_PASSENGER_SEATS;
+  const list = getPassengerSeatList(vehicleId);
   return list[Math.max(0, Math.min(list.length - 1, seatIndex - 1))] ?? list[0];
 }
 
@@ -732,9 +756,9 @@ export class MultiplayerClient {
       const vid = remote.target.vehicleId;
       if (remote.target.mode !== 'driving' || !isMultiSeatVehicle(vid)) continue;
       const dist = pos.distanceTo(remote.vehicleGroup.position);
-      const maxRange = isHelicopterVehicle(vid) ? 6.2 : 6.8;
+      const maxRange = isHelicopterVehicle(vid) || vid === 'rafale' || vid === 'b2-bomber' ? 7.8 : 6.8;
       if (dist < maxRange && (!best || dist < best.dist)) {
-        const seats = isHelicopterVehicle(vid) ? HELI_PASSENGER_SEATS : BUS_PASSENGER_SEATS;
+        const seats = getPassengerSeatList(vid);
         const used = new Set<number>();
         for (const r of this.remotes.values()) {
           if (r.target.ridingVehiclePeerId === id && typeof r.target.ridingSeatIndex === 'number') {
@@ -1189,9 +1213,9 @@ export class MultiplayerClient {
           remote.character.steerInput = t.rsteer;
           if (remote.character.group.parent !== vis.seatAnchor) {
             vis.seatAnchor.add(remote.character.group);
-            remote.character.group.position.set(0, 0, 0);
+            remote.character.group.position.set(0, -0.14, 0);
             remote.character.group.rotation.set(0, 0, 0);
-            remote.character.group.scale.setScalar(1);
+            remote.character.group.scale.setScalar(0.76);
           }
           remote.character.playAnimation('Idle', dt);
 
@@ -1266,7 +1290,7 @@ export class MultiplayerClient {
           const seatWorld = _seatWorld.set(sx, sy - 0.38, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
           remote.character.group.position.copy(hostPeer.vehicleGroup.position).add(seatWorld);
           remote.character.group.quaternion.copy(hostPeer.vehicleGroup.quaternion);
-          remote.character.group.scale.setScalar(1);
+          remote.character.group.scale.setScalar(0.76);
           remote.character.playAnimation('Idle', dt);
           remote.label.position.set(
             remote.character.group.position.x,

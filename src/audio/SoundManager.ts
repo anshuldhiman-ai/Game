@@ -946,6 +946,10 @@ export class SoundManager {
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.loop = true;
+        if (decoded.duration > 2.0) {
+          src.loopStart = decoded.duration * 0.22;
+          src.loopEnd = decoded.duration * 0.78;
+        }
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.value = 320;
@@ -954,7 +958,7 @@ export class SoundManager {
         src.connect(filter);
         filter.connect(gain);
         gain.connect(this.sfxBus as GainNode);
-        src.start();
+        src.start(0, src.loopStart || 0);
         this.heliRealSource = src;
         this.heliRealFilter = filter;
         this.heliRealGain = gain;
@@ -976,6 +980,10 @@ export class SoundManager {
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.loop = true;
+        if (decoded.duration > 2.0) {
+          src.loopStart = decoded.duration * 0.22;
+          src.loopEnd = decoded.duration * 0.78;
+        }
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.value = 450;
@@ -984,7 +992,7 @@ export class SoundManager {
         src.connect(filter);
         filter.connect(gain);
         gain.connect(this.sfxBus as GainNode);
-        src.start();
+        src.start(0, src.loopStart || 0);
         this.jetRealSource = src;
         this.jetRealFilter = filter;
         this.jetRealGain = gain;

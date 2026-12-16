@@ -1041,10 +1041,10 @@ export class RapierVehicle {
       }
     }
 
-    // True aerodynamic lift proportional to vForward^2 (below stall speed 14 m/s, lift < weight -> gravity pulls down)
+    // True aerodynamic lift proportional to vForward^2 (below stall speed 12 m/s, lift < weight -> gravity pulls down)
     const ceilingFade = pos.y > 220 ? THREE.MathUtils.clamp(1 - (pos.y - 220) / 30, 0, 1) : 1;
-    const stallSpeed = 14;
-    const cruiseSpeed = 20;
+    const stallSpeed = 12;
+    const cruiseSpeed = 16;
     const speedRatio = Math.max(0, vForward) / cruiseSpeed;
     const baseLiftFactor = Math.min(speedRatio * speedRatio, 1.06);
     const aoaAuthority = THREE.MathUtils.clamp(vForward / stallSpeed, 0, 1);
@@ -1102,7 +1102,7 @@ export class RapierVehicle {
       const vLat = vel.x * right.x + vel.y * right.y + vel.z * right.z;
       const latDamp = -vLat * mass * 3.4 * dt;
       this.body.applyImpulse({ x: right.x * latDamp, y: right.y * latDamp, z: right.z * latDamp }, true);
-    } else if (vForward > 14 && climb > 0.05) {
+    } else if (vForward > 12 && climb > 0.05) {
       // Safe takeoff pitch rotation (~11°) without tail-strike
       this.applyAircraftAttitudeTorque(
         dt,

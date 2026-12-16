@@ -265,18 +265,12 @@ export class PostFX {
   private applyPreset(): void {
     const preset = this.preset;
 
-    // Changing the sample count only rebuilds the framebuffer, never a shader,
-    // so it is safe to switch with the quality level.
-    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
-      if (rt.samples !== preset.msaa) {
-        rt.samples = preset.msaa;
-        rt.dispose();
-      }
-    }
-
+    // Keep renderTarget MSAA samples stable after first allocation so switching
+    // FX presets (P key) never disposes or stalls the WebGL framebuffer.
     const scale = this.basePixelRatio * preset.renderScale;
     const ao = preset.ao;
     this.gtaoPass.enabled = ao !== null;
+    this.bloomPass.enabled = preset.bloom.strength > 0;
 
     if (this.usesComposerChain) {
       this.composer.setPixelRatio(scale);
@@ -299,16 +293,9 @@ export class PostFX {
           distanceExponent: 1.0,
           distanceFallOff: 1.0,
         });
-      } else {
-        // Disabled AO should not keep a full-resolution target alive; the
-        // composer's setSize cascade resizes every pass, so shrink after it.
-        this.gtaoPass.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
       }
     } else {
-      // Direct forward render: the composer never draws, so collapse the whole
-      // offscreen chain (HDR scene buffers + bloom mips + GTAO) to free VRAM.
-      this.composer.setPixelRatio(1);
-      this.composer.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
+      // Keep composer targets allocated (only toggle pass enable) for instant FX switch.
       this.speedPass.uniforms.uSharpness.value = preset.sharpness;
     }
 

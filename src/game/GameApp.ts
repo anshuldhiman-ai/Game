@@ -31,7 +31,7 @@ type EngineProfile = 'rickshaw' | 'car' | 'bus' | null;
 function engineProfileFor(v: Vehicle | null): EngineProfile {
   if (!v) return null;
   if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
-  if (v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'bulldozer') return 'bus';
+  if (v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'scania' || v.definition.id === 'bulldozer') return 'bus';
   return 'car';
 }
 
@@ -1089,6 +1089,7 @@ export class GameApp {
           this.player.group.position.set(wx, wy, wz);
           this.player.yaw = busPose.yaw;
           this.player.group.quaternion.copy(busPose.quat);
+          this.player.group.scale.setScalar(0.76);
           this.player.playAnimation('Idle', FIXED_DT);
         }
       } else if (this.mode === 'foot') {
@@ -1618,7 +1619,16 @@ export class GameApp {
             boosting: av.isBoosting,
             lateralSpeed: av.physics.lateralSpeed,
             grounded: av.physics.groundedFraction > 0.1,
-            pitchScale: av.definition.id === 'bulldozer' ? 0.72 : 1.0,
+            pitchScale:
+              av.definition.id === 'bulldozer'
+                ? 0.72
+                : av.definition.id.startsWith('f1-')
+                  ? 1.78
+                  : av.definition.id === 'supercar'
+                    ? 1.32
+                    : av.definition.id === 'scania'
+                      ? 0.92
+                      : 1.0,
           }
         : null,
     );
@@ -2676,11 +2686,11 @@ export class GameApp {
         this.mode = 'driving';
         this.player.isSeated = true;
         vehicle.seatAnchor.add(this.player.group);
-        this.player.group.position.set(0, 0, 0);
+        const isTightCabin =
+          vehicle.isAircraft || vehicle.definition.spec.label === 'F1 Racer';
+        this.player.group.position.set(0, isTightCabin ? -0.18 : -0.14, 0);
         this.player.group.rotation.set(0, 0, 0);
-        // Full scale: the seated pose fits because the joints bend, not
-        // because the character has been shrunk.
-        this.player.group.scale.setScalar(1);
+        this.player.group.scale.setScalar(0.76);
       } else {
         this.activeIndex = -1;
         this.player.group.scale.setScalar(this.currentGiantScale);
@@ -3355,7 +3365,9 @@ export class GameApp {
       this.drsScale = 1.0;
       this.renderer.setPixelRatio(this.baseDpr * this.drsScale);
       this.postfx?.setSize(window.innerWidth, window.innerHeight);
-      const sm = q === 'quality' ? 2048 : q === 'high' ? 1536 : q === 'balanced' ? 1024 : 512;
+      // Keep one crisp 1536px shadow map across Medium/High/Ultra so toggling FX (P)
+      // never disposes and reallocates the GPU shadow framebuffer mid-frame.
+      const sm = q === 'performance' ? 1024 : 1536;
       if (this.sunLight.shadow.mapSize.x !== sm) {
         this.sunLight.shadow.mapSize.set(sm, sm);
         this.sunLight.shadow.map?.dispose();

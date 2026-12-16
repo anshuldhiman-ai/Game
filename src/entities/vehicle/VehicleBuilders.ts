@@ -276,7 +276,12 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
   const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
 
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(entry.seat[0] * glbScale, entry.seat[1] * glbScale, entry.seat[2] * glbScale);
+  const seatDrop = spec.label === 'F1 Racer' ? 0.30 : 0.24;
+  seatAnchor.position.set(
+    entry.seat[0] * glbScale,
+    Math.max(0.12, entry.seat[1] * glbScale - seatDrop),
+    entry.seat[2] * glbScale,
+  );
   root.add(seatAnchor);
 
   const visual: VehicleVisual = {
@@ -349,7 +354,13 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
 /**
  * Build a normalized GLB aircraft (nose +Z, grounded on y = 0) from `public/models/cars/`.
  */
-export function buildGlbJet(spec: VehicleSpec, entry: GlbCarEntry, addAfterburners = false, jetScale = 1.3): VehicleVisual {
+export function buildGlbJet(
+  spec: VehicleSpec,
+  entry: GlbCarEntry,
+  addAfterburners = false,
+  jetScale = 1.3,
+  yawOffset = 0,
+): VehicleVisual {
   const root = new THREE.Group();
   const brakeMat = VEHICLE_MATERIALS.brake();
 
@@ -387,13 +398,18 @@ export function buildGlbJet(spec: VehicleSpec, entry: GlbCarEntry, addAfterburne
 
   const groundDropY = -(spec.wheels[0].suspensionRest + spec.wheels[0].radius - 0.04);
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(entry.seat[0] * jetScale, entry.seat[1] * jetScale, entry.seat[2] * jetScale);
+  seatAnchor.position.set(
+    entry.seat[0] * jetScale,
+    Math.max(0.28, entry.seat[1] * jetScale - 0.42),
+    entry.seat[2] * jetScale,
+  );
   root.add(seatAnchor);
 
   void loadGlbCar(entry.file).then((model) => {
     if (!model) return;
     const loaded = model.clone(true);
     loaded.scale.setScalar(jetScale);
+    if (yawOffset !== 0) loaded.rotation.y = yawOffset;
     root.remove(placeholder);
     root.add(loaded);
   });
@@ -2973,7 +2989,7 @@ export function buildVehicleVisual(
       break;
     case 'rafale': {
       const entry = (carsManifest as Record<string, GlbCarEntry>)['rafale'];
-      visual = entry ? buildGlbJet(spec, entry, true, 1.34) : buildRafale(spec, color);
+      visual = entry ? buildGlbJet(spec, entry, true, 1.34, Math.PI) : buildRafale(spec, color);
       break;
     }
     case 'b2-bomber': {
