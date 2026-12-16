@@ -1,0 +1,112 @@
+{
+  "defender": {
+    "file": "defender.glb",
+    "seat": [
+      0.42,
+      0.78,
+      0.15
+    ],
+    "tris": 95220,
+    "prims": 95,
+    "bytes": 20299612
+  },
+  "fortuner": {
+    "file": "fortuner.glb",
+    "seat": [
+      0.38,
+      0.78,
+      0.25
+    ],
+    "tris": 177588,
+    "prims": 121,
+    "bytes": 13634896
+  },
+  "scorpio": {
+    "file": "scorpio.glb",
+    "seat": [
+      0.36,
+      0.82,
+      0.15
+    ],
+    "tris": 274057,
+    "prims": 77,
+    "bytes": 5282076
+  },
+  "alphard": {
+    "file": "alphard.glb",
+    "seat": [
+      0.55,
+      0.78,
+      0.35
+    ],
+    "tris": 592599,
+    "prims": 104,
+    "bytes": 15649860
+  },
+  "scania": {
+    "file": "scania.glb",
+    "seat": [
+      0.75,
+      1.35,
+      3.6
+    ],
+    "tris": 217482,
+    "prims": 92,
+    "bytes": 13383936
+  },
+  "f1-redbull": {
+    "file": "f1-redbull.glb",
+    "seat": [
+      0,
+      0.42,
+      -0.05
+    ],
+    "tris": 132658,
+    "prims": 38,
+    "bytes": 12044680
+  },
+  "f1-audi": {
+    "file": "f1-audi.glb",
+    "seat": [
+      0,
+      0.42,
+      -0.05
+    ],
+    "tris": 133546,
+    "prims": 46,
+    "bytes": 14599388
+  },
+  "f1-mercedes": {
+    "file": "f1-mercedes.glb",
+    "seat": [
+      0,
+      0.42,
+      -0.05
+    ],
+    "tris": 133628,
+    "prims": 43,
+    "bytes": 12837448
+  },
+  "rafale": {
+    "file": "rafale.glb",
+    "seat": [
+      0,
+      1.05,
+      2.35
+    ],
+    "tris": 40794,
+    "prims": 4,
+    "bytes": 16616416
+  },
+  "b2-bomber": {
+    "file": "b2-bomber.glb",
+    "seat": [
+      0,
+      1.15,
+      2.25
+    ],
+    "tris": 61507,
+    "prims": 8,
+    "bytes": 14498924
+  }
+}

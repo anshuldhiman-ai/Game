@@ -5,7 +5,7 @@ import { YouTubePlayer } from '../audio/YouTubePlayer';
 import { MaleCharacter } from '../entities/MaleCharacter';
 import { PedestrianCrowd, type VehicleProbe } from '../entities/PedestrianCrowd';
 import { Vehicle, type VehicleDefinition } from '../entities/Vehicle';
-import { buildVehicleVisual } from '../entities/vehicle/VehicleBuilders';
+import { buildVehicleVisual, configureVehicleLoaders, awaitAllVehicleModels } from '../entities/vehicle/VehicleBuilders';
 import { findVehicle, VEHICLE_CATALOGUE, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
 import { InputManager } from '../input/InputManager';
 import { MAX_PLAYERS_PER_ROOM, MultiplayerClient } from '../net/MultiplayerClient';
@@ -145,6 +145,17 @@ export class GameApp {
   private transitionDoorSide = 1;
   private doorClosed = false;
   private ridingBusRemoteId: string | null = null;
+  /** Vehicle slots peers hold a claim on (driving or mid enter/exit) → pose. */
+  private readonly peerVehicleClaims = new Map<
+    number,
+    { x: number; y: number; z: number; yaw: number; driving: boolean }
+  >();
+  /** Last known pose of each peer-claimed slot, applied when the claim clears. */
+  private readonly pendingParkPose = new Map<number, { x: number; y: number; z: number; yaw: number }>();
+  /** Pooled collision probes rebuilt each frame (see resolvePedestrianHits). */
+  private readonly probeList: VehicleProbe[] = [];
+  private readonly probePool: VehicleProbe[] = [];
+  private readonly trainProbePos = new THREE.Vector3();
   private ridingSeatIndex = 1;
   private missileCooldown = 0;
   private missiles: Array<{
@@ -216,6 +227,19 @@ export class GameApp {
   private hudSpeedCache = -1;
   private hudModeCache = '';
   private hudGearCache = '';
+  private hudArcCache = '';
+  /** Same-value guards for styles/text written from the frame loop. */
+  private crosshairStyleCache = '';
+  private headlightBadgeCache = '';
+  private brPromptCache = '';
+  private brAliveCache = -1;
+  private brKillsCache = -1;
+  private brWeaponCache = '';
+  private brZoneCache = '';
+  private brHpCache = -1;
+  private brArmorCache = -1;
+  private brHpWidthCache = '';
+  private brArmorWidthCache = '';
   private touchDescendBtn = document.getElementById('touch-descend');
   private hudNitroEl = document.getElementById('hud-nitro');
   private hudRpmBarEl = document.getElementById('hud-rpm-bar');
@@ -290,6 +314,8 @@ export class GameApp {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
+    // KTX2/Meshopt car GLBs need the renderer to pick a transcode path.
+    configureVehicleLoaders(this.renderer);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -696,6 +722,12 @@ export class GameApp {
     this.spawnVehicles();
     this.spawnAITraffic();
 
+    onProgress?.(74, 'Decoding 3D vehicle models...');
+    await awaitAllVehicleModels((done, total) => {
+      const pct = 74 + Math.round((done / Math.max(1, total)) * 14);
+      onProgress?.(pct, `Preparing 3D models (${done}/${total})...`);
+    });
+
     onProgress?.(88, 'Connecting to multiplayer room...');
     await yieldFrame();
     const res = await this.mp.connect(roomCode, this.playerName);
@@ -725,11 +757,11 @@ export class GameApp {
       // Inner city perimeter
       { route: 'inner', progress: 0.08, speed: 11, defId: 'hatchback', color: 0xef4444 },
       { route: 'inner', progress: 0.32, speed: 13, defId: 'sedan', color: 0x1e3a8a },
-      { route: 'inner', progress: 0.58, speed: 10, defId: 'boxy-suv', color: 0xf8fafc },
+      { route: 'inner', progress: 0.58, speed: 10, defId: 'scorpio', color: 0xf8fafc },
       { route: 'inner', progress: 0.81, speed: 12, defId: 'hatchback', color: 0x16a34a },
       // Outer ring expressway
       { route: 'outer', progress: 0.06, speed: 16, defId: 'sedan', color: 0x111827 },
-      { route: 'outer', progress: 0.31, speed: 15, defId: 'premium-suv', color: 0x7c3aed },
+      { route: 'outer', progress: 0.31, speed: 15, defId: 'fortuner', color: 0x7c3aed },
       { route: 'outer', progress: 0.55, speed: 17, defId: 'hatchback', color: 0xf59e0b },
       { route: 'outer', progress: 0.79, speed: 14, defId: 'boxy-suv', color: 0x0891b2 },
       // Rajpath loop
@@ -979,6 +1011,12 @@ export class GameApp {
       this.fireAircraftMissile(avCheck);
     }
 
+    // Advance remote interpolation BEFORE the physics/interaction pass: bus
+    // and helicopter passengers read the host's pose inside the fixed-step
+    // loop below, so sampling remotes first removes a full frame of lag
+    // between the vehicle you are riding and your own camera.
+    this.mp.updateRemotes(frameDt);
+
     // Nearest drivable vehicle, measured to its door rather than its centre.
     const nearest = this.findNearestVehicle();
     // `dist` is now measured to the body surface, so this is the gap you may
@@ -1152,7 +1190,13 @@ export class GameApp {
           ? 1000
           : 320;
       const ratio = Math.min(1, kmh / maxKmh);
-      this.speedArcEl.style.strokeDashoffset = String(202 * (1 - ratio));
+      const arcOffset = String(202 * (1 - ratio));
+      // Same-value guard: writing style every frame forces style recalc even
+      // when the number did not change (parked, coasting at constant speed).
+      if (arcOffset !== this.hudArcCache) {
+        this.hudArcCache = arcOffset;
+        this.speedArcEl.style.strokeDashoffset = arcOffset;
+      }
     }
     if (this.hudGearEl) {
       const gearText =
@@ -1276,11 +1320,11 @@ export class GameApp {
           }
         }
       } else if (av.isAircraft && Math.abs(av.speed) < 10) {
-        const atApron = Math.hypot(vx - 162, vz - 80) < 38 && vy < 5.5;
+        const atApron = vx >= 150 && vx <= 190 && vz >= 18 && vz <= 180 && vy < 5.5;
         const atHelipad =
           (Math.hypot(vx - 58, vz - 110) < 12 && vy < 6) ||
           (Math.hypot(vx - -140, vz - -140) < 12 && vy > 32 && vy < 42) ||
-          (Math.hypot(vx - 164, vz - 148) < 28 && vy < 6);
+          (Math.hypot(vx - 168, vz - 212) < 34 && vy < 6);
         if ((atApron || atHelipad) && (needsService || this.fuelStationCooldown <= 0)) {
           (av as unknown as { refuel?: () => void }).refuel?.();
           av.setDamageLevel(0);
@@ -1654,18 +1698,69 @@ export class GameApp {
       netPayload.rqw = av.group.quaternion.w;
     }
     this.mp.broadcastState(netPayload);
-    this.mp.updateRemotes(frameDt);
 
-    // Hide local parked duplicates when a remote player is driving that vehicle slot
-    const occupiedIndices = this.mp.getOccupiedVehicleIndices();
+    // Parked-pose handoff for peer-driven vehicles. While a peer drives a
+    // slot we hide our local copy; through their enter/exit animation we ride
+    // along with their authoritative state pose; the frame the claim clears
+    // (exit done, knockout, disconnect) the copy is restored at that final
+    // pose. Without this a landed helicopter vanished and its heliport spawn
+    // reappeared instead of the machine your friend actually parked.
+    this.mp.getVehicleClaims(this.peerVehicleClaims);
+    const claimFollowAlpha = 1 - Math.exp(-30 * frameDt);
     for (let i = 0; i < this.vehicles.length; i++) {
-      if (i === this.activeIndex) continue;
       const v = this.vehicles[i];
-      const remoteUsing = occupiedIndices.has(i);
-      if (v.group.visible === remoteUsing) {
-        v.group.visible = !remoteUsing;
-        v.physics.body.setEnabled(!remoteUsing);
+      const claim = this.peerVehicleClaims.get(i);
+      if (claim) {
+        let pk = this.pendingParkPose.get(i);
+        if (!pk) {
+          pk = { x: 0, y: 0, z: 0, yaw: 0 };
+          this.pendingParkPose.set(i, pk);
+        }
+        pk.x = claim.x;
+        pk.y = claim.y;
+        pk.z = claim.z;
+        pk.yaw = claim.yaw;
       }
+      if (i === this.activeIndex) continue;
+
+      if (claim?.driving) {
+        if (v.group.visible) {
+          v.group.visible = false;
+          v.physics.body.setEnabled(false);
+        }
+      } else if (claim) {
+        // Mid enter/exit animation: the copy is visible and follows the
+        // peer's pose, smoothed from packet rate up to frame rate so the
+        // settle after a hard landing does not step at 9Hz.
+        if (!v.group.visible) {
+          v.group.visible = true;
+          v.physics.body.setEnabled(true);
+        }
+        const p = v.group.position;
+        const errX = claim.x - p.x;
+        const errY = claim.y - p.y;
+        const errZ = claim.z - p.z;
+        let dy = claim.yaw - v.yaw;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        // Dead-band: a stationary claim costs nothing — no body writes, no
+        // per-frame teleport allocations until the peer's pose actually moves.
+        if (Math.abs(errX) + Math.abs(errY) + Math.abs(errZ) > 0.004 || Math.abs(dy) > 0.003) {
+          v.teleport(
+            p.x + errX * claimFollowAlpha,
+            p.y + errY * claimFollowAlpha,
+            p.z + errZ * claimFollowAlpha,
+            v.yaw + dy * claimFollowAlpha,
+          );
+        }
+      } else if (!v.group.visible) {
+        // Claim gone (peer let go or left): restore where they left it.
+        const park = this.pendingParkPose.get(i);
+        if (park) v.teleport(park.x, park.y, park.z, park.yaw);
+        v.group.visible = true;
+        v.physics.body.setEnabled(true);
+      }
+      if (!claim) this.pendingParkPose.delete(i);
     }
 
     // Speed-driven smear and lens vignette, then the post chain itself (or the
@@ -1684,6 +1779,9 @@ export class GameApp {
     let bestDist = Infinity;
     const from = this.player.group.position;
     for (const v of this.vehicles) {
+      // Hidden copies are being driven by a peer right now — offering their
+      // door would let two players drive the same slot from two machines.
+      if (!v.group.visible) continue;
       // Distance to the vehicle's footprint, not to one fixed point. The old
       // test measured to a spot beside the middle of the body, so on a long
       // vehicle you could stand at its front door and still be "too far".
@@ -1706,39 +1804,65 @@ export class GameApp {
 
   /** Test every vehicle footprint against the crowd and pay the momentum cost. */
   private resolvePedestrianHits(): void {
-    const probes: VehicleProbe[] = this.vehicles.map((v) => ({
-      pos: v.group.position,
-      yaw: v.yaw,
-      halfWidth: v.halfWidth,
-      halfLength: v.halfLength,
-      speed: v.speed,
-      mass: v.mass,
-      speedLoss: 0,
-    }));
+    // Pooled probes: the old version allocated ~17+ objects and a fresh array
+    // every frame (plus a Vector3 for the train), which is steady GC pressure
+    // for data that is rebuilt identically 60 times a second.
+    const probes = this.probeList;
+    const pool = this.probePool;
+    probes.length = 0;
+    let poolIdx = 0;
+    const next = (): VehicleProbe => {
+      let p = pool[poolIdx];
+      if (!p) {
+        p = {
+          pos: this.trainProbePos,
+          yaw: 0,
+          halfWidth: 0,
+          halfLength: 0,
+          speed: 0,
+          mass: 0,
+          speedLoss: 0,
+        };
+        pool[poolIdx] = p;
+      }
+      poolIdx++;
+      probes.push(p);
+      return p;
+    };
+
+    for (const v of this.vehicles) {
+      const p = next();
+      p.pos = v.group.position;
+      p.yaw = v.yaw;
+      p.halfWidth = v.halfWidth;
+      p.halfLength = v.halfLength;
+      p.speed = v.speed;
+      p.mass = v.mass;
+      p.speedLoss = 0;
+    }
 
     const vehicleCount = probes.length;
     for (const ai of this.aiTraffic) {
-      probes.push({
-        pos: ai.mesh.group.position,
-        yaw: ai.mesh.yaw,
-        halfWidth: 0.85,
-        halfLength: 1.9,
-        speed: ai.speed,
-        mass: 1300,
-        speedLoss: 0,
-      });
+      const p = next();
+      p.pos = ai.mesh.group.position;
+      p.yaw = ai.mesh.yaw;
+      p.halfWidth = 0.85;
+      p.halfLength = 1.9;
+      p.speed = ai.speed;
+      p.mass = 1300;
+      p.speedLoss = 0;
     }
     const train = this.landmarks.getExpressTrainPose();
     if (Math.abs(train.speedZ) > 0.5) {
-      probes.push({
-        pos: new THREE.Vector3(train.x, 0.8, train.z),
-        yaw: 0,
-        halfWidth: train.halfW,
-        halfLength: train.halfL,
-        speed: train.speedZ,
-        mass: 180000,
-        speedLoss: 0,
-      });
+      const p = next();
+      this.trainProbePos.set(train.x, 0.8, train.z);
+      p.pos = this.trainProbePos;
+      p.yaw = 0;
+      p.halfWidth = train.halfW;
+      p.halfLength = train.halfL;
+      p.speed = train.speedZ;
+      p.mass = 180000;
+      p.speedLoss = 0;
     }
 
     const hits = this.crowd.checkVehicleHits(probes);
@@ -2599,9 +2723,18 @@ export class GameApp {
     }
 
     this.crosshairGap = THREE.MathUtils.lerp(this.crosshairGap, targetGap, Math.min(1, dt * 14));
-    this.crosshairEl.style.setProperty('--ch-gap', `${this.crosshairGap.toFixed(1)}px`);
-    this.crosshairEl.style.setProperty('--ch-bob-x', `${(bobX + this.visionOffsetX).toFixed(1)}px`);
-    this.crosshairEl.style.setProperty('--ch-bob-y', `${(bobY + this.visionOffsetY).toFixed(1)}px`);
+    // One combined guard: three setProperty calls every frame invalidated
+    // style even when the crosshair sat perfectly still.
+    const chGap = `${this.crosshairGap.toFixed(1)}px`;
+    const chX = `${(bobX + this.visionOffsetX).toFixed(1)}px`;
+    const chY = `${(bobY + this.visionOffsetY).toFixed(1)}px`;
+    const chKey = `${chGap}|${chX}|${chY}`;
+    if (chKey !== this.crosshairStyleCache) {
+      this.crosshairStyleCache = chKey;
+      this.crosshairEl.style.setProperty('--ch-gap', chGap);
+      this.crosshairEl.style.setProperty('--ch-bob-x', chX);
+      this.crosshairEl.style.setProperty('--ch-bob-y', chY);
+    }
   }
 
   private updateCamera(dt: number): void {
@@ -2732,7 +2865,9 @@ export class GameApp {
     const targetDist = hitDist !== null ? Math.max(1.4, hitDist - 0.35) : baseDist;
     this.smoothedCamDist = THREE.MathUtils.lerp(this.smoothedCamDist, targetDist, 1 - Math.exp(-16 * dt));
 
-    const desiredPos = target.clone().addScaledVector(dir, this.smoothedCamDist);
+    // Scratch, not clone(): this runs every frame and the vector dies right
+    // after the shake + lerp below.
+    const desiredPos = this._camDesired.copy(target).addScaledVector(dir, this.smoothedCamDist);
     if (this.mode === 'driving' && av && av.crashImpulse > 0.05) {
       const shake = av.crashImpulse * 0.28;
       desiredPos.x += (Math.random() - 0.5) * shake;
@@ -2843,17 +2978,26 @@ export class GameApp {
 
   private updateBrHud(): void {
     const active = this.br.phase !== 'idle';
-    if (this.brHudEl) this.brHudEl.hidden = !active;
+    const hudHidden = !active;
+    if (this.brHudEl && this.brHudEl.hidden !== hudHidden) this.brHudEl.hidden = hudHidden;
 
     if (this.brPromptEl) {
-      if (this.br.phase === 'dropship') {
-        this.brPromptEl.hidden = false;
-        this.brPromptEl.innerHTML = 'Press <kbd>SPACE</kbd> to Jump from Dropship!';
-      } else if (this.br.phase === 'skydiving' && !this.br.parachuteOpen) {
-        this.brPromptEl.hidden = false;
-        this.brPromptEl.innerHTML = 'Freefall — Press <kbd>SPACE</kbd> to Deploy Parachute!';
-      } else {
-        this.brPromptEl.hidden = true;
+      const promptHtml =
+        this.br.phase === 'dropship'
+          ? 'Press <kbd>SPACE</kbd> to Jump from Dropship!'
+          : this.br.phase === 'skydiving' && !this.br.parachuteOpen
+            ? 'Freefall — Press <kbd>SPACE</kbd> to Deploy Parachute!'
+            : '';
+      // innerHTML reparses the subtree every frame while the prompt is up —
+      // only touch the DOM when the copy actually changes.
+      if (promptHtml !== this.brPromptCache) {
+        this.brPromptCache = promptHtml;
+        if (promptHtml === '') {
+          this.brPromptEl.hidden = true;
+        } else {
+          this.brPromptEl.hidden = false;
+          this.brPromptEl.innerHTML = promptHtml;
+        }
       }
     }
 
@@ -2863,22 +3007,58 @@ export class GameApp {
       this.battleMode &&
       this.mode === 'foot' &&
       this.lastAdsHeld;
-    if (this.sniperScopeEl) this.sniperScopeEl.hidden = !isAwmScoped;
+    if (this.sniperScopeEl && this.sniperScopeEl.hidden === isAwmScoped) {
+      this.sniperScopeEl.hidden = !isAwmScoped;
+    }
 
     if (!active) return;
-    if (this.brAliveEl) this.brAliveEl.textContent = String(this.br.aliveCount);
-    if (this.brKillsEl) this.brKillsEl.textContent = String(this.br.kills);
-    if (this.brWeaponEl) this.brWeaponEl.textContent = this.br.getWeaponSpec().name;
+    if (this.brAliveEl && this.br.aliveCount !== this.brAliveCache) {
+      this.brAliveCache = this.br.aliveCount;
+      this.brAliveEl.textContent = String(this.br.aliveCount);
+    }
+    if (this.brKillsEl && this.br.kills !== this.brKillsCache) {
+      this.brKillsCache = this.br.kills;
+      this.brKillsEl.textContent = String(this.br.kills);
+    }
+    if (this.brWeaponEl) {
+      const v = this.br.getWeaponSpec().name;
+      if (v !== this.brWeaponCache) {
+        this.brWeaponCache = v;
+        this.brWeaponEl.textContent = v;
+      }
+    }
     if (this.brZoneEl) {
       const secs = Math.max(0, Math.ceil(this.br.zoneTimer));
       const m = Math.floor(secs / 60);
       const s = secs % 60;
-      this.brZoneEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      const v = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      if (v !== this.brZoneCache) {
+        this.brZoneCache = v;
+        this.brZoneEl.textContent = v;
+      }
     }
-    if (this.brHpFillEl) this.brHpFillEl.style.width = `${Math.round(this.br.hp)}%`;
-    if (this.brHpValEl) this.brHpValEl.textContent = String(Math.round(this.br.hp));
-    if (this.brArmorFillEl) this.brArmorFillEl.style.width = `${Math.round(this.br.armor)}%`;
-    if (this.brArmorValEl) this.brArmorValEl.textContent = String(Math.round(this.br.armor));
+    if (this.brHpFillEl) {
+      const v = `${Math.round(this.br.hp)}%`;
+      if (v !== this.brHpWidthCache) {
+        this.brHpWidthCache = v;
+        this.brHpFillEl.style.width = v;
+      }
+    }
+    if (this.brHpValEl && Math.round(this.br.hp) !== this.brHpCache) {
+      this.brHpCache = Math.round(this.br.hp);
+      this.brHpValEl.textContent = String(this.brHpCache);
+    }
+    if (this.brArmorFillEl) {
+      const v = `${Math.round(this.br.armor)}%`;
+      if (v !== this.brArmorWidthCache) {
+        this.brArmorWidthCache = v;
+        this.brArmorFillEl.style.width = v;
+      }
+    }
+    if (this.brArmorValEl && Math.round(this.br.armor) !== this.brArmorCache) {
+      this.brArmorCache = Math.round(this.br.armor);
+      this.brArmorValEl.textContent = String(this.brArmorCache);
+    }
 
     if ((this.br.phase === 'victory' || this.br.phase === 'eliminated') && !this.brResultShown) {
       this.brResultShown = true;
@@ -3269,15 +3449,24 @@ export class GameApp {
   private updateHeadlight(): void {
     const av = this.activeVehicle;
     if (this.hudBeamBadge) {
-      if (this.mode !== 'driving' || this.headlightMode === 0) {
-        this.hudBeamBadge.textContent = 'LIGHTS OFF';
-        this.hudBeamBadge.className = 'beam-badge off';
-      } else if (this.headlightMode === 1) {
-        this.hudBeamBadge.textContent = 'LOW BEAM';
-        this.hudBeamBadge.className = 'beam-badge low';
-      } else {
-        this.hudBeamBadge.textContent = 'HIGH BEAM';
-        this.hudBeamBadge.className = 'beam-badge high';
+      const badgeKey =
+        this.mode !== 'driving' || this.headlightMode === 0
+          ? 'off'
+          : this.headlightMode === 1
+            ? 'low'
+            : 'high';
+      if (badgeKey !== this.headlightBadgeCache) {
+        this.headlightBadgeCache = badgeKey;
+        if (badgeKey === 'off') {
+          this.hudBeamBadge.textContent = 'LIGHTS OFF';
+          this.hudBeamBadge.className = 'beam-badge off';
+        } else if (badgeKey === 'low') {
+          this.hudBeamBadge.textContent = 'LOW BEAM';
+          this.hudBeamBadge.className = 'beam-badge low';
+        } else {
+          this.hudBeamBadge.textContent = 'HIGH BEAM';
+          this.hudBeamBadge.className = 'beam-badge high';
+        }
       }
     }
 
@@ -3570,7 +3759,7 @@ export class GameApp {
     drawPin(-260, -260, '#ec4899', 'HAWA');
     drawPin(265, 250, '#22c55e', 'STAD');
     drawPin(260, -240, '#f59e0b', 'CHAR');
-    drawPin(164, 148, '#0ea5e9', 'HELI');
+    drawPin(168, 212, '#0ea5e9', 'HELI');
     drawPin(-156, 56, '#dc2626', 'TAJ H');
     drawPin(-42, -138, '#38bdf8', 'TWIN');
 

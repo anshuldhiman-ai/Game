@@ -324,11 +324,14 @@ export class RapierVehicle {
     const groundOffset = Math.max(
       ...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]),
     );
-    const clearance = Math.min(0.3, Math.max(0.16, groundOffset * 0.4));
+    const clearance = Math.max(
+      spec.maxSuspensionTravel + 0.08,
+      Math.min(0.42, Math.max(0.18, groundOffset * 0.48)),
+    );
     const colliderY = clearance + spec.half[1] - groundOffset;
 
     const colDesc = RAPIER.ColliderDesc.cuboid(spec.half[0], spec.half[1], spec.half[2])
-      .setFriction(0.9) // the tyres carry the real grip
+      .setFriction(0.15) // the tyres carry the real grip; keep belly slick so cars never snag
       .setRestitution(0.06)
       .setCollisionGroups(VEHICLE_GROUPS)
       .setTranslation(spec.colliderOffset[0], colliderY, spec.colliderOffset[2]);

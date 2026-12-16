@@ -1,6 +1,8 @@
 ﻿import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {
   buildCabinSide,
   makeDoor,
@@ -17,6 +19,377 @@ import {
   type DoorBuild,
 } from '../VehicleParts';
 import type { VehicleSpec } from '../../physics/VehiclePhysics';
+import carsManifest from './cars.manifest.json';
+
+// ---------------------------------------------------------------------------
+// Shared GLB loader (Draco + Meshopt + KTX2/Basis) for the real car models
+// ---------------------------------------------------------------------------
+let sharedGltfLoader: GLTFLoader | null = null;
+
+/**
+ * Wire the GPU-aware loaders once, after the renderer exists (KTX2 needs it
+ * to pick the right texture transcode path). Called from GameApp.
+ */
+export function configureVehicleLoaders(renderer: THREE.WebGLRenderer): void {
+  if (sharedGltfLoader) return;
+  const draco = new DRACOLoader();
+  draco.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
+  const ktx2 = new KTX2Loader()
+    .setTranscoderPath(`${import.meta.env.BASE_URL}basis/`)
+    .detectSupport(renderer);
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  loader.setKTX2Loader(ktx2);
+  sharedGltfLoader = loader;
+}
+
+function getGltfLoader(): GLTFLoader {
+  if (!sharedGltfLoader) {
+    console.warn('[vehicles] configureVehicleLoaders() was not called — car textures may not decode');
+    const draco = new DRACOLoader();
+    draco.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
+    sharedGltfLoader = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+  }
+  return sharedGltfLoader;
+}
+
+export interface GlbCarEntry {
+  file: string;
+  /** Driver seat in normalized car space (metres, +Z forward, +X right). */
+  seat: number[];
+  tris?: number;
+  prims?: number;
+  bytes?: number;
+}
+
+const glbCarCache = new Map<string, Promise<THREE.Group | null>>();
+const preloadedAssetBuffers = new Map<string, ArrayBuffer>();
+let preloadPromise: Promise<void> | null = null;
+
+function loadGltfWithCache(loader: GLTFLoader, url: string) {
+  const buf = preloadedAssetBuffers.get(url);
+  if (buf) {
+    const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+    return loader.loadAsync(blobUrl).finally(() => URL.revokeObjectURL(blobUrl));
+  }
+  return loader.loadAsync(url);
+}
+
+/**
+ * Pre-download all vehicle & character GLBs during the login screen in small
+ * batches so the browser UI stays responsive and gameplay starts with zero lag.
+ */
+export function preloadAllAssets(
+  onProgress?: (pct: number, label: string) => void,
+): Promise<void> {
+  if (preloadPromise) return preloadPromise;
+
+  const base = import.meta.env.BASE_URL;
+  const manifestEntries = Object.entries(carsManifest as Record<string, GlbCarEntry>);
+  const items: Array<{ url: string; label: string }> = [
+    ...manifestEntries.map(([id, entry]) => ({
+      url: `${base}models/cars/${entry.file}`,
+      label: id.replace(/-/g, ' ').toUpperCase(),
+    })),
+    { url: '/models/c172.glb', label: 'Cessna 172' },
+    { url: '/models/citation2.glb', label: 'Citation II' },
+    { url: '/models/helicopter2.glb', label: 'Rudra Chopper' },
+    { url: '/models/bell206.glb', label: 'Bell 206 VIP' },
+    { url: '/models/CarConcept.glb', label: 'Rath Supercar' },
+    { url: '/character.glb', label: 'Player Avatar' },
+  ];
+
+  preloadPromise = (async () => {
+    let completed = 0;
+    let totalBytes = 0;
+    const total = items.length;
+    onProgress?.(2, `Downloading 3D Fleet (0/${total})...`);
+
+    const batchSize = 3;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async (item) => {
+          try {
+            if (!preloadedAssetBuffers.has(item.url)) {
+              const res = await fetch(item.url);
+              if (res.ok) {
+                const buf = await res.arrayBuffer();
+                preloadedAssetBuffers.set(item.url, buf);
+                totalBytes += buf.byteLength;
+              }
+            }
+          } catch {
+            // Non-fatal: loader will retry on demand if offline/transient
+          } finally {
+            completed++;
+            const mb = (totalBytes / (1024 * 1024)).toFixed(1);
+            const pct = Math.round((completed / total) * 100);
+            onProgress?.(
+              pct,
+              completed >= total
+                ? `All ${total} models ready (${mb} MB) — 0-lag launch!`
+                : `Downloading ${item.label} (${completed}/${total} • ${mb} MB)...`,
+            );
+          }
+        }),
+      );
+    }
+  })();
+
+  return preloadPromise;
+}
+
+export async function awaitAllVehicleModels(
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  const all = [...glbCarCache.values(), ...glbCache.values()];
+  const total = all.length;
+  if (total === 0) return;
+  let done = 0;
+  onProgress?.(0, total);
+  await Promise.all(
+    all.map((p) =>
+      p.finally(() => {
+        done++;
+        onProgress?.(done, total);
+      }),
+    ),
+  );
+}
+
+function loadGlbCar(file: string): Promise<THREE.Group | null> {
+  const existing = glbCarCache.get(file);
+  if (existing) return existing;
+  const p = loadGltfWithCache(getGltfLoader(), `${import.meta.env.BASE_URL}models/cars/${file}`)
+    .then((gltf) => {
+      const root = gltf.scene;
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const skipShadow = /glass|window|interior|seat|lamp|light|badge|logo/i.test(
+          `${mesh.name} ${(mesh.material as THREE.Material | undefined)?.name ?? ''}`,
+        );
+        mesh.castShadow = !skipShadow;
+        mesh.receiveShadow = !skipShadow;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 1.0;
+      });
+      return root;
+    })
+    .catch((err: unknown) => {
+      console.error(`[vehicles] GLB car failed to load (${file}):`, err);
+      return null;
+    });
+  glbCarCache.set(file, p);
+  return p;
+}
+
+/** Wheel pivot name → index in `spec.wheels` (fourWheels order). */
+const WHEEL_SPEC_4: Record<string, number> = {
+  wheel_fl: 0,
+  wheel_fr: 1,
+  wheel_rl: 2,
+  wheel_rr: 3,
+};
+/** Twin-rear-axle coaches (busWheels order: FL, FR, RL1, RL2, RR1, RR2). */
+const WHEEL_SPEC_6: Record<string, number> = {
+  wheel_fl: 0,
+  wheel_fr: 1,
+  wheel_rl: 2,
+  wheel_rl2: 3,
+  wheel_rr: 4,
+  wheel_rr2: 5,
+};
+
+/** Vehicle ids whose visuals come from optimized GLBs in public/models/cars. */
+export const GLB_CAR_IDS = new Set([
+  'fortuner',
+  'scorpio',
+  'defender',
+  'alphard',
+  'scania',
+  'f1-redbull',
+  'f1-audi',
+  'f1-mercedes',
+]);
+
+/**
+ * Build a car around a normalized GLB from the asset pipeline. The file is
+ * already rotated (nose +Z), scaled to metres and grounded on y = 0, with
+ * `wheel_*` hub pivots and optional `door_l` / `door_r` hinges baked in.
+ */
+export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisual {
+  const root = new THREE.Group();
+  const brakeMat = VEHICLE_MATERIALS.brake();
+  const reverseMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: 0xffffff,
+    emissiveIntensity: 0,
+    roughness: 0.2,
+  });
+  const paint = makePaint(0x94a3b8, 0.16, 0.5);
+
+  // Placeholder shell while the GLB streams in.
+  const placeholder = new THREE.Group();
+  box(placeholder, spec.half[0] * 1.9, spec.half[1] * 1.4, spec.half[2] * 1.9, paint, 0, 0.62, 0, 0.16);
+  root.add(placeholder);
+
+  // Dynamic rear brake / reverse bars (kept procedural so they can glow).
+  const barY = Math.max(0.3, Math.min(spec.half[1] * 1.05, 1.1));
+  for (const side of [-1, 1]) {
+    const brk = roundedBox(0.3, 0.06, 0.06, brakeMat, 0.015);
+    brk.position.set(side * spec.half[0] * 0.6, barY, -(spec.half[2] + 0.01));
+    root.add(brk);
+    const rev = roundedBox(0.13, 0.05, 0.06, reverseMat, 0.015);
+    rev.position.set(side * spec.half[0] * 0.34, barY - 0.07, -(spec.half[2] + 0.01));
+    root.add(rev);
+  }
+
+  const glbScale = spec.label === 'Scania Touring' ? 1.0 : 1.22;
+  const susp = spec.wheels[0].suspensionRest;
+  const sagComp = Math.min(0.12, susp * 0.36);
+  const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
+
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(entry.seat[0] * glbScale, entry.seat[1] * glbScale, entry.seat[2] * glbScale);
+  root.add(seatAnchor);
+
+  const visual: VehicleVisual = {
+    root,
+    wheels: [],
+    doors: [],
+    seatAnchor,
+    steeringWheel: null,
+    brakeLightMat: brakeMat,
+    reverseLightMat: reverseMat,
+    groundDropY,
+    wheelsAreInPlace: true,
+    inPlaceWheels: [],
+  };
+
+  void loadGlbCar(entry.file).then((model) => {
+    if (!model) return;
+    const loaded = model.clone(true);
+    loaded.scale.setScalar(glbScale);
+    root.remove(placeholder);
+
+    // Wheel/door pivots are computed in model-local space with the model not
+    // yet parented, so spawn yaw on `root` can never leak into the axes.
+    const hasRear2 = Boolean(loaded.getObjectByName('wheel_rl2'));
+    const map = hasRear2 ? WHEEL_SPEC_6 : WHEEL_SPEC_4;
+    for (const [name, specIndex] of Object.entries(map)) {
+      const obj = loaded.getObjectByName(name);
+      if (!obj || !obj.parent) continue;
+      const objWorldQ = new THREE.Quaternion();
+      obj.getWorldQuaternion(objWorldQ);
+      const rootToObj = objWorldQ.clone().invert();
+      const parentWorldQ = new THREE.Quaternion();
+      obj.parent.getWorldQuaternion(parentWorldQ);
+      const rootToParent = parentWorldQ.clone().invert();
+      visual.inPlaceWheels!.push({
+        object: obj,
+        rest: obj.quaternion.clone(),
+        restPos: obj.position.clone(),
+        restLen: spec.wheels[specIndex]?.suspensionRest ?? 0.24,
+        axle: new THREE.Vector3(1, 0, 0).applyQuaternion(rootToObj).normalize(),
+        up: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToObj).normalize(),
+        parentUp: new THREE.Vector3(0, 1, 0).applyQuaternion(rootToParent).normalize(),
+        specIndex,
+      });
+    }
+
+    if (visual.inPlaceWheels!.length < 4) {
+      console.warn(
+        `[vehicles] ${entry.file}: only ${visual.inPlaceWheels!.length}/4 wheel pivots found`,
+      );
+    }
+
+    for (const side of ['r', 'l'] as const) {
+      const pivot = loaded.getObjectByName(`door_${side}`);
+      if (!pivot || !pivot.parent) continue;
+      visual.doors.push({
+        pivot: pivot as THREE.Group,
+        sign: side === 'r' ? 1 : -1,
+        maxAngle: 0.95,
+      });
+    }
+
+    root.add(loaded);
+  });
+
+  return visual;
+}
+
+/**
+ * Build a normalized GLB aircraft (nose +Z, grounded on y = 0) from `public/models/cars/`.
+ */
+export function buildGlbJet(spec: VehicleSpec, entry: GlbCarEntry, addAfterburners = false, jetScale = 1.3): VehicleVisual {
+  const root = new THREE.Group();
+  const brakeMat = VEHICLE_MATERIALS.brake();
+  const tireMat = VEHICLE_MATERIALS.tyre();
+  const rimMat = VEHICLE_MATERIALS.chrome();
+
+  const placeholder = new THREE.Group();
+  box(
+    placeholder,
+    spec.half[0] * 1.8,
+    spec.half[1] * 1.1,
+    spec.half[2] * 1.8,
+    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.5 }),
+    0,
+    0.85,
+    0,
+    0.15,
+  );
+  root.add(placeholder);
+
+  const wheels: THREE.Group[] = spec.wheels.map((w) => {
+    const wg = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(w.radius, w.radius, 0.22, 14), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(w.radius * 0.55, w.radius * 0.55, 0.24, 10), rimMat);
+    hub.rotation.z = Math.PI / 2;
+    wg.add(tire, hub);
+    return wg;
+  });
+
+  if (addAfterburners) {
+    const burnerMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.78 });
+    for (const sx of [-0.36, 0.36]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.4, 12), burnerMat);
+      cone.rotation.x = -Math.PI / 2;
+      cone.position.set(sx, 0.92, -(spec.half[2] + 0.45));
+      cone.name = 'jet-afterburner';
+      cone.visible = false;
+      root.add(cone);
+    }
+  }
+
+  const groundDropY = -(spec.wheels[0].suspensionRest + spec.wheels[0].radius - 0.04);
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(entry.seat[0] * jetScale, entry.seat[1] * jetScale, entry.seat[2] * jetScale);
+  root.add(seatAnchor);
+
+  void loadGlbCar(entry.file).then((model) => {
+    if (!model) return;
+    const loaded = model.clone(true);
+    loaded.scale.setScalar(jetScale);
+    root.remove(placeholder);
+    root.add(loaded);
+  });
+
+  return {
+    root,
+    wheels,
+    doors: [],
+    seatAnchor,
+    steeringWheel: null,
+    brakeLightMat: brakeMat,
+    groundDropY,
+  };
+}
 
 /**
  * Every vehicle visual in the game, generated in code.
@@ -82,8 +455,7 @@ function loadNormalizedGlb(
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
 
-  const p = loader
-    .loadAsync(url)
+  const p = loadGltfWithCache(loader, url)
     .then((gltf) => {
       const root = gltf.scene.clone(true);
       const raw = new THREE.Box3().setFromObject(root);
@@ -138,8 +510,7 @@ function loadSupercarModel(): Promise<THREE.Group | null> {
     draco.setDecoderPath('/draco/');
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
-    cachedSupercar = loader
-      .loadAsync('/models/CarConcept.glb')
+    cachedSupercar = loadGltfWithCache(loader, '/models/CarConcept.glb')
       .then((gltf) => {
         const root = gltf.scene.clone(true);
 
@@ -1444,7 +1815,8 @@ function buildSupercar(spec: VehicleSpec, color?: number): VehicleVisual {
   // so the physics ground sits one suspension length plus one tyre radius
   // below the chassis origin.
   const susp = spec.wheels[0].suspensionRest;
-  const groundDropY = -(susp + spec.wheels[0].radius);
+  const sagComp = Math.min(0.11, susp * 0.36);
+  const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
 
   const seatAnchor = new THREE.Object3D();
   // CarConcept.glb has a center-mounted steering column (X = 0) and low bucket seat.
@@ -1597,7 +1969,8 @@ function buildGlbVehicle(
   plates(root, makePlateTexture('MH 01 GT 4580'), spec.half[2] + 0.02, -(spec.half[2] + 0.02), 0.42);
 
   const susp = spec.wheels[0].suspensionRest;
-  const groundDropY = -(susp + spec.wheels[0].radius);
+  const sagComp = Math.min(0.11, susp * 0.36);
+  const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
 
   const seatAnchor = new THREE.Object3D();
   seatAnchor.position.set(seatPos[0], seatPos[1], seatPos[2]);
@@ -2569,12 +2942,16 @@ export function buildVehicleVisual(
     case 'plane':
       visual = buildPlane(spec, color);
       break;
-    case 'rafale':
-      visual = buildRafale(spec, color);
+    case 'rafale': {
+      const entry = (carsManifest as Record<string, GlbCarEntry>)['rafale'];
+      visual = entry ? buildGlbJet(spec, entry, true, 1.34) : buildRafale(spec, color);
       break;
-    case 'b2-bomber':
-      visual = buildB2Bomber(spec, color);
+    }
+    case 'b2-bomber': {
+      const entry = (carsManifest as Record<string, GlbCarEntry>)['b2-bomber'];
+      visual = entry ? buildGlbJet(spec, entry, false, 1.28) : buildB2Bomber(spec, color);
       break;
+    }
     case 'helicopter':
       visual = buildHelicopter(spec, color);
       break;
@@ -2598,10 +2975,25 @@ export function buildVehicleVisual(
       );
       break;
     default:
+      if (GLB_CAR_IDS.has(id)) {
+        const entry = (carsManifest as Record<string, GlbCarEntry>)[id];
+        if (entry) {
+          visual = buildGlbCar(spec, entry);
+          break;
+        }
+        console.warn(`[vehicles] missing manifest entry for "${id}" — falling back to sedan`);
+      }
       visual = buildSedan(spec);
   }
 
-  if (color !== undefined && id !== 'supercar' && id !== 'auto' && id !== 'bus' && !spec.flightMode) {
+  if (
+    color !== undefined &&
+    id !== 'supercar' &&
+    id !== 'auto' &&
+    id !== 'bus' &&
+    !spec.flightMode &&
+    !GLB_CAR_IDS.has(id)
+  ) {
     visual.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;

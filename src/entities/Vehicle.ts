@@ -321,7 +321,7 @@ export class Vehicle {
               (this.physics.forwardSpeed / spec.wheels[specIdx].radius) * dt)
           : state.rotation;
         if (!tuned) this.wheelSpin[specIdx] = state.rotation;
-        const travel = THREE.MathUtils.clamp(w.restLen * 0.68 - state.suspension, -0.16, spec.maxSuspensionTravel * 0.85);
+        const travel = THREE.MathUtils.clamp(w.restLen - state.suspension, 0, spec.maxSuspensionTravel * 0.75);
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         const steerQ = new THREE.Quaternion().setFromAxisAngle(w.up, state.steer);
         const spinQ = new THREE.Quaternion().setFromAxisAngle(w.axle, rotation);

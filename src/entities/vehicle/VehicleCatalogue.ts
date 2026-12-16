@@ -9,12 +9,15 @@ import {
   CESSNA_PLANE,
   CITY_BUS,
   CITY_BUS_V2,
+  F1,
   HATCHBACK,
   HELICOPTER,
   JET_PLANE,
+  MPV,
   OFFROADER,
   PREMIUM_SUV,
   RAFALE_JET,
+  SCANIA_COACH,
   SEDAN,
   SUPERCAR,
   VIP_CHOPPER,
@@ -161,6 +164,63 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     spec: VIP_CHOPPER,
     drivable: true,
   },
+  // --- GLB fleet: optimized real-world models (public/models/cars) ---
+  {
+    id: 'fortuner',
+    name: 'Fortuner',
+    prompt: 'Toyota Fortuner',
+    spec: PREMIUM_SUV,
+    drivable: true,
+  },
+  {
+    id: 'scorpio',
+    name: 'Scorpio N',
+    prompt: 'Mahindra Scorpio N',
+    spec: BOXY_SUV,
+    drivable: true,
+  },
+  {
+    id: 'defender',
+    name: 'Defender 130',
+    prompt: 'Land Rover Defender 130',
+    spec: OFFROADER,
+    drivable: true,
+  },
+  {
+    id: 'alphard',
+    name: 'Alphard',
+    prompt: 'Toyota Alphard',
+    spec: MPV,
+    drivable: true,
+  },
+  {
+    id: 'scania',
+    name: 'Scania Touring',
+    prompt: 'Scania Touring Coach',
+    spec: SCANIA_COACH,
+    drivable: true,
+  },
+  {
+    id: 'f1-redbull',
+    name: 'RB22',
+    prompt: 'RB22 F1 Racer',
+    spec: F1,
+    drivable: true,
+  },
+  {
+    id: 'f1-audi',
+    name: 'Audi R26',
+    prompt: 'Audi R26 F1 Racer',
+    spec: F1,
+    drivable: true,
+  },
+  {
+    id: 'f1-mercedes',
+    name: 'Mercedes W17',
+    prompt: 'Mercedes W17 F1 Racer',
+    spec: F1,
+    drivable: true,
+  },
 ];
 
 export function findVehicle(id: string): VehicleDefinition {
@@ -176,22 +236,36 @@ export function findVehicle(id: string): VehicleDefinition {
  * carriageway (India drives on the left) and clear of the static geometry.
  */
 export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: number; yaw: number; color?: number }> = [
-  // Ordered India Gate Parking bays (all safely inside z <= 116 < 120 world wall).
-  { id: 'supercar', x: 22, z: 94, yaw: -Math.PI / 2 },
-  { id: 'supercar', x: 22, z: 100, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  { id: 'supercar', x: 22, z: 106, yaw: -Math.PI / 2, color: 0x10b981 },
-  { id: 'premium-suv', x: 22, z: 112, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'auto', x: 39, z: 93, yaw: -Math.PI / 2 },
-  { id: 'bulldozer', x: 39, z: 100, yaw: -Math.PI / 2, color: 0xf59e0b },
-  { id: 'bus', x: 39, z: 107, yaw: -Math.PI / 2 },
-  { id: 'bus-v2', x: 39, z: 114, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  // Unified Airport Heliport (3 Helipads at x=164, z=132, 148, 164) & 5 Airport Plane Bays
-  { id: 'helicopter', x: 164, z: 132, yaw: -Math.PI / 2, color: 0x1e293b },
-  { id: 'chopper-rudra', x: 164, z: 148, yaw: -Math.PI / 2, color: 0x334155 },
-  { id: 'chopper-vip', x: 164, z: 164, yaw: -Math.PI / 2, color: 0xfef3c7 },
-  { id: 'plane', x: 162, z: 36, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'rafale', x: 162, z: 54, yaw: -Math.PI / 2, color: 0x64748b },
-  { id: 'b2-bomber', x: 162, z: 74, yaw: -Math.PI / 2, color: 0x1e293b },
-  { id: 'citation', x: 162, z: 94, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'c172', x: 162, z: 114, yaw: -Math.PI / 2, color: 0x38bdf8 },
+  // Unified India Gate Motor Plaza — 4 dedicated rows, separate bay for every ground vehicle
+  // Row 1 (West, x = 20): Supercars & SUV
+  { id: 'supercar', x: 20, z: 92, yaw: -Math.PI / 2 },
+  { id: 'supercar', x: 20, z: 98, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  { id: 'supercar', x: 20, z: 104, yaw: -Math.PI / 2, color: 0x10b981 },
+  { id: 'premium-suv', x: 20, z: 110, yaw: -Math.PI / 2, color: 0xf8fafc },
+  // Row 3 (Mid-East, x = 36): Auto & F1 Grid
+  { id: 'auto', x: 36, z: 110, yaw: -Math.PI / 2 },
+  // Row 4 (East Heavy Row, x = 47): Bulldozer & Coaches
+  { id: 'bulldozer', x: 47, z: 91, yaw: -Math.PI / 2, color: 0xf59e0b },
+  { id: 'bus', x: 47, z: 98.5, yaw: -Math.PI / 2 },
+  { id: 'bus-v2', x: 47, z: 106, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  // Expanded Airport Heliport (3 Helipads at x=168, z=192, 212, 232) & 5 Spacious Plane Bays
+  { id: 'helicopter', x: 168, z: 192, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'chopper-rudra', x: 168, z: 212, yaw: -Math.PI / 2, color: 0x334155 },
+  { id: 'chopper-vip', x: 168, z: 232, yaw: -Math.PI / 2, color: 0xfef3c7 },
+  { id: 'plane', x: 169, z: 34, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'rafale', x: 169, z: 64, yaw: -Math.PI / 2, color: 0x64748b },
+  { id: 'b2-bomber', x: 169, z: 96, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'citation', x: 169, z: 130, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'c172', x: 169, z: 160, yaw: -Math.PI / 2, color: 0x38bdf8 },
+  // Row 2 (Mid-West, x = 28): GLB SUVs & MPV (kept in index order for multiplayer sync)
+  { id: 'fortuner', x: 28, z: 92, yaw: -Math.PI / 2 },
+  { id: 'scorpio', x: 28, z: 98, yaw: -Math.PI / 2 },
+  { id: 'defender', x: 28, z: 104, yaw: -Math.PI / 2 },
+  { id: 'alphard', x: 28, z: 110, yaw: -Math.PI / 2 },
+  // Row 3 (Mid-East, x = 36): F1 Grid
+  { id: 'f1-redbull', x: 36, z: 92, yaw: -Math.PI / 2 },
+  { id: 'f1-audi', x: 36, z: 98, yaw: -Math.PI / 2 },
+  { id: 'f1-mercedes', x: 36, z: 104, yaw: -Math.PI / 2 },
+  // Row 4 (East Heavy Row, x = 47): Scania Coach
+  { id: 'scania', x: 47, z: 113.5, yaw: -Math.PI / 2 },
 ];

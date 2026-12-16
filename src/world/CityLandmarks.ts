@@ -1261,49 +1261,54 @@ export class CityLandmarks {
   // 7. India Gate Parking Plaza (x = 28, z = 112) — All Vehicles Accessible Here
   // ---------------------------------------------------------------------------
   private buildIndiaGateParking(physics: PhysicsWorld): void {
-    const px = 31;
-    const pz = 104;
+    const px = 35;
+    const pz = 102;
     const lot = new THREE.Group();
 
-    const tarmacMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 3, repeatY: 3 });
+    const tarmacMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 4, repeatY: 3 });
     const lineMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.82 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
 
-    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(36, 0.06, 28), tarmacMat);
-    tarmac.position.set(px, 0.03, pz);
+    // Flush tarmac pad (top at y = 0.015) so tyres sit cleanly on the road surface
+    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(46, 0.02, 32), tarmacMat);
+    tarmac.position.set(px, 0.005, pz);
     tarmac.receiveShadow = true;
     lot.add(tarmac);
 
-    // West Row (x = 22): 4 ordered car/SUV bays (well inside z < 120 world wall)
-    for (const lineZ of [91, 97, 103, 109, 115]) {
-      const line = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), lineMat);
-      line.position.set(22, 0.07, lineZ);
+    // 3 Car/SUV/F1 Rows (x = 20, 28, 36): 4 spacious 6m bays each (z = 92, 98, 104, 110)
+    for (const rowX of [20, 28, 36]) {
+      for (const lineZ of [89, 95, 101, 107, 113]) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.01, 0.16), lineMat);
+        line.position.set(rowX, 0.02, lineZ);
+        lot.add(line);
+      }
+      for (const bayZ of [92, 98, 104, 110]) {
+        const stop = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 1.8), curbMat);
+        stop.position.set(rowX + 2.8, 0.035, bayZ);
+        lot.add(stop);
+      }
+    }
+
+    // East Heavy Row (x = 47): 4 spacious 7.5m heavy-vehicle bays (Bulldozer, Bus v1, Bus v2, Scania)
+    for (const lineZ of [87.25, 94.75, 102.25, 109.75, 117.25]) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.01, 0.18), lineMat);
+      line.position.set(47, 0.02, lineZ);
       lot.add(line);
     }
-    for (const bayZ of [94, 100, 106, 112]) {
-      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 2.2), curbMat);
-      stop.position.set(25.8, 0.09, bayZ);
+    for (const bayZ of [91, 98.5, 106, 113.5]) {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 2.4), curbMat);
+      stop.position.set(54.2, 0.04, bayZ);
       lot.add(stop);
     }
 
-    // East Row (x = 39): Wide heavy-vehicle bays (Auto, Bulldozer, Volvo Bus v1 & v2)
-    for (const lineZ of [90, 96.5, 103.5, 110.5, 117.5]) {
-      const line = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.02, 0.18), lineMat);
-      line.position.set(39.5, 0.07, lineZ);
-      lot.add(line);
-    }
-    for (const bayZ of [93, 100, 107, 114]) {
-      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 2.4), curbMat);
-      stop.position.set(47.2, 0.09, bayZ);
-      lot.add(stop);
-    }
-
-    // Center drive-aisle dashed guide line
-    for (let z = 92; z <= 116; z += 4) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 1.8), lineMat);
-      dash.position.set(30.2, 0.07, z);
-      lot.add(dash);
+    // Center drive-aisle dashed guide lines between rows
+    for (const aisleX of [24, 32, 40]) {
+      for (let z = 90; z <= 114; z += 4) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.01, 1.6), lineMat);
+        dash.position.set(aisleX, 0.02, z);
+        lot.add(dash);
+      }
     }
 
     // Entrance Gantry Sign at West entrance (x = 13.5, z = 104)
@@ -1518,56 +1523,56 @@ export class CityLandmarks {
     });
     const hangarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.48 });
 
-    // Widened Airport Parking Apron (x = 152..172, z = 24..152) & Taxiway connecting to x = 135 Runway
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(20, 128), apronMat);
+    // Expanded Airport Parking Apron (x = 152..186, z = 18..248) & Taxiway connecting to x = 135 Runway
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(34, 230), apronMat);
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(162, 0.04, 88);
+    apron.position.set(169, 0.04, 133);
     apron.receiveShadow = true;
     complex.add(apron);
 
-    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(14, 24), apronMat);
+    const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(18, 28), apronMat);
     taxiway.rotation.x = -Math.PI / 2;
-    taxiway.position.set(146, 0.042, 60);
+    taxiway.position.set(146, 0.042, 64);
     taxiway.receiveShadow = true;
     complex.add(taxiway);
 
-    // 5 Yellow Aircraft Parking Bays (z = 36, 54, 74, 94, 114) with bay markings & taxi lead-in lines
+    // 5 Spacious Aircraft Parking Bays (z = 34, 64, 96, 130, 160) — roomy for B-2 & Rafale wingspans
     const bayLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-    const apronCenterLine = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 84), bayLineMat);
+    const apronCenterLine = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 160), bayLineMat);
     apronCenterLine.rotation.x = -Math.PI / 2;
-    apronCenterLine.position.set(153.5, 0.048, 75);
+    apronCenterLine.position.set(154.5, 0.048, 98);
     complex.add(apronCenterLine);
 
-    const bayBoundaryGeo = new THREE.PlaneGeometry(15, 0.28);
-    const bayBackGeo = new THREE.PlaneGeometry(0.28, 14);
-    const bayLeadInGeo = new THREE.PlaneGeometry(13.5, 0.35);
-    const bayStopGeo = new THREE.PlaneGeometry(0.35, 3.2);
-    for (const bz of [36, 54, 74, 94, 114]) {
-      for (const dz of [-7, 7]) {
+    const bayBoundaryGeo = new THREE.PlaneGeometry(26, 0.32);
+    const bayBackGeo = new THREE.PlaneGeometry(0.32, 26);
+    const bayLeadInGeo = new THREE.PlaneGeometry(19, 0.38);
+    const bayStopGeo = new THREE.PlaneGeometry(0.38, 4.2);
+    for (const bz of [34, 64, 96, 130, 160]) {
+      for (const dz of [-13, 13]) {
         const sideLine = new THREE.Mesh(bayBoundaryGeo, bayLineMat);
         sideLine.rotation.x = -Math.PI / 2;
-        sideLine.position.set(162.5, 0.048, bz + dz);
+        sideLine.position.set(169.5, 0.048, bz + dz);
         complex.add(sideLine);
       }
       const backLine = new THREE.Mesh(bayBackGeo, bayLineMat);
       backLine.rotation.x = -Math.PI / 2;
-      backLine.position.set(170, 0.048, bz);
+      backLine.position.set(182.5, 0.048, bz);
       complex.add(backLine);
 
       const leadIn = new THREE.Mesh(bayLeadInGeo, bayLineMat);
       leadIn.rotation.x = -Math.PI / 2;
-      leadIn.position.set(160.25, 0.048, bz);
+      leadIn.position.set(164, 0.048, bz);
       complex.add(leadIn);
 
       const stopBar = new THREE.Mesh(bayStopGeo, bayLineMat);
       stopBar.rotation.x = -Math.PI / 2;
-      stopBar.position.set(167, 0.048, bz);
+      stopBar.position.set(174, 0.048, bz);
       complex.add(stopBar);
     }
 
-    // 1. Airport Terminal Building shifted 12m East to (178, z = 54)
-    const tx = 178;
-    const tz = 54;
+    // 1. Airport Terminal Building shifted East to (196, z = 64) clear of wide wings
+    const tx = 196;
+    const tz = 64;
     const termGroup = new THREE.Group();
     complex.add(termGroup);
     const termBody = new THREE.Mesh(new THREE.BoxGeometry(11, 8.5, 32), concreteMat);
@@ -1616,8 +1621,8 @@ export class CityLandmarks {
       destroyed: false,
     });
 
-    // 2. Air Traffic Control (ATC) Tower shifted 12m East to (178, z = 28)
-    const ax = 178;
+    // 2. Air Traffic Control (ATC) Tower shifted East to (196, z = 28)
+    const ax = 196;
     const az = 28;
     const atcGroup = new THREE.Group();
     complex.add(atcGroup);
@@ -1657,9 +1662,9 @@ export class CityLandmarks {
       destroyed: false,
     });
 
-    // 3. Aircraft Hangar shifted 12m East to (178, z = 92) — open bay facing -X toward the runway
-    const hx = 178;
-    const hz = 92;
+    // 3. Aircraft Hangar shifted East to (196, z = 128) — open bay facing -X toward the runway
+    const hx = 196;
+    const hz = 128;
     const hangarGroup = new THREE.Group();
     complex.add(hangarGroup);
     const hangarBodies: RAPIER.RigidBody[] = [];
@@ -1697,18 +1702,18 @@ export class CityLandmarks {
       destroyed: false,
     });
 
-    // 4. Unified 3-Pad Airport Heliport (x = 164, z = 132, 148, 164)
+    // 4. Unified 3-Pad Airport Heliport (x = 168, z = 192, 212, 232)
     const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
     const hBarGeo = new THREE.PlaneGeometry(0.65, 4.2);
-    const hPadGeo = new THREE.CylinderGeometry(6.8, 7.0, 0.12, 24);
-    const hRingGeo = new THREE.RingGeometry(5.2, 5.7, 24);
+    const hPadGeo = new THREE.CylinderGeometry(7.6, 7.8, 0.12, 24);
+    const hRingGeo = new THREE.RingGeometry(5.6, 6.1, 24);
     const hPadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
     const hRingMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
     const hBeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
 
-    for (const hzPos of [132, 148, 164]) {
+    for (const hzPos of [192, 212, 232]) {
       const hPadGroup = new THREE.Group();
-      hPadGroup.position.set(164, 0.06, hzPos);
+      hPadGroup.position.set(168, 0.06, hzPos);
 
       const hPad = new THREE.Mesh(hPadGeo, hPadMat);
       hPad.receiveShadow = true;

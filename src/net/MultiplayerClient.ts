@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { MaleCharacter, appearanceForId } from '../entities/MaleCharacter';
 import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/VehicleBuilders';
 import { findVehicle, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
+import type { VehicleDefinition } from '../entities/Vehicle';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
@@ -11,23 +12,34 @@ import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
 export const MAX_PLAYERS_PER_ROOM = 10;
 
-const _remoteTargetQuat = new THREE.Quaternion();
 const _steerQ = new THREE.Quaternion();
 const _spinQ = new THREE.Quaternion();
 const _upAxis = new THREE.Vector3(0, 1, 0);
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _seatWorld = new THREE.Vector3();
 
-/** Render remotes this far in the past so packets can be interpolated, not jumped. */
-const INTERP_DELAY_MS = 120;
+/**
+ * Playback slack (ms) behind the sender's clock. Interpolation runs on the
+ * SENDER's timeline (corrected by a per-peer latency EMA), so this is pure
+ * jitter buffer: one packet interval of margin absorbs bursty WebSocket
+ * delivery without adding a flat delay on top of real network latency the way
+ * the old arrival-time cursor (fixed 120ms) did.
+ */
+const PLAYOUT_MARGIN_MS = 70;
 /** Snapshots kept per remote (~0.6s at 25Hz). Bounds memory: O(players × 16). */
 const SNAP_KEEP = 16;
-/** Longest glide after the newest packet (ms) before holding the last pose. */
+/** Longest glide past the newest packet (ms) before holding the last pose. */
 const MAX_EXTRAP_MS = 450;
 /** Beyond this error a remote is teleported instead of lerped (respawn/far move). */
 const SNAP_DIST = 25;
 
-/** One received state packet, timestamped locally on arrival. */
+/** One received state packet: local arrival time + sender-clock time. */
 interface Snapshot {
+  /** Local arrival clock — used for buffer eviction only. */
   t: number;
+  /** Sender's `Date.now()` when the state was produced — interpolation axis. */
+  st: number;
   seq: number;
   state: PlayerNetState;
 }
@@ -48,6 +60,22 @@ interface RemoteAvatar {
   predY: number;
   predZ: number;
   predYaw: number;
+  /** Rendered orientation (slerped from snapshot quats, or yaw-built). */
+  predQuat: THREE.Quaternion;
+  /**
+   * EMA of (senderClock − localArrival) ≈ latency + clock skew. Maps wall
+   * time onto the sender's timeline so playback advances smoothly between
+   * packets instead of stepping at the packet rate.
+   */
+  timeOffsetMs: number;
+  timeOffsetInit: boolean;
+  /** Catalogue definition, cached on vehicle ensure — no per-frame find. */
+  vehicleDef: VehicleDefinition | null;
+  /** Suspension rest height, cached on vehicle ensure — no per-frame map. */
+  wheelRestY: number;
+  /** Heli rotors, looked up once on build instead of every frame. */
+  mainRotor?: THREE.Object3D;
+  tailRotor?: THREE.Object3D;
   /** Arrival-ordered snapshot ring buffer (sequence-guarded on insert). */
   snaps: Snapshot[];
   label: THREE.Sprite;
@@ -352,6 +380,7 @@ export class MultiplayerClient {
 
   private lastSentMode: string | null = null;
   private lastSentVehicleIdx: number | undefined = undefined;
+  private lastSentMoving = false;
   private localSeq = 0;
   private sendFailCount = 0;
 
@@ -361,11 +390,16 @@ export class MultiplayerClient {
     const stateChanged =
       state.mode !== this.lastSentMode || state.vehicleSpawnIndex !== this.lastSentVehicleIdx;
     const isMoving = Math.abs(state.speed) > 0.15 || Math.abs(state.vy ?? 0) > 0.25;
-    const minInterval = stateChanged ? 0 : isMoving ? 40 : 110;
+    // A start-of-motion edge sends immediately: without it a bus pulling away
+    // can wait out the whole 110ms idle interval before its first moving
+    // packet, which passengers feel as a late start.
+    const motionChanged = isMoving !== this.lastSentMoving;
+    const minInterval = stateChanged || motionChanged ? 0 : isMoving ? 40 : 110;
     if (now - this.lastBroadcastAt < minInterval) return;
     this.lastBroadcastAt = now;
     this.lastSentMode = state.mode;
     this.lastSentVehicleIdx = state.vehicleSpawnIndex;
+    this.lastSentMoving = isMoving;
 
     // Quantise floats before they hit the wire: 2dp ≈ cm precision, 3dp for
     // angles/quaternions. Cuts payload ~30% with no visible difference.
@@ -556,19 +590,64 @@ export class MultiplayerClient {
     return Array.from(ids);
   }
 
+  /**
+   * Buffers reused across calls (refilled in place) — read synchronously,
+   * never retain. Saves an array + one object per remote per frame; this runs
+   * in the hot loop twice (landmarks + minimap).
+   */
+  private readonly mapPosBuffer: Array<{ name: string; x: number; z: number; driving: boolean }> = [];
+  private readonly mapPosPool: Array<{ name: string; x: number; z: number; driving: boolean }> = [];
+
   public getRemoteMapPositions(): Array<{ name: string; x: number; z: number; driving: boolean }> {
-    const out: Array<{ name: string; x: number; z: number; driving: boolean }> = [];
+    const out = this.mapPosBuffer;
+    out.length = 0;
+    let i = 0;
     for (const remote of this.remotes.values()) {
       const driving = remote.target.mode === 'driving';
       const pos = driving ? remote.vehicleGroup.position : remote.character.group.position;
-      out.push({
-        name: remote.target.name,
-        x: pos.x,
-        z: pos.z,
-        driving,
-      });
+      let entry = this.mapPosPool[i];
+      if (!entry) {
+        entry = { name: '', x: 0, z: 0, driving: false };
+        this.mapPosPool[i] = entry;
+      }
+      entry.name = remote.target.name;
+      entry.x = pos.x;
+      entry.z = pos.z;
+      entry.driving = driving;
+      out.push(entry);
+      i++;
     }
     return out;
+  }
+
+  /**
+   * Vehicle slots peers currently hold a claim on → authoritative pose.
+   *
+   * A claim exists while they drive AND through the enter/exit animation
+   * (their `activeIndex` stays set until the door swing completes, and
+   * `rx/ry/rz` keep tracking the real vehicle the whole time — the render
+   * group would be following the on-foot player instead, so state fields are
+   * the freshest parked pose available). GameApp hides its local copy while
+   * `driving`, rides along during the animation, and restores the copy at the
+   * final pose when the claim clears — without this a landed helicopter
+   * vanished and its heliport spawn reappeared instead.
+   */
+  public getVehicleClaims(
+    out: Map<number, { x: number; y: number; z: number; yaw: number; driving: boolean }>,
+  ): void {
+    out.clear();
+    for (const remote of this.remotes.values()) {
+      const t = remote.target;
+      const idx = t.vehicleSpawnIndex;
+      if (typeof idx !== 'number' || idx < 0) continue;
+      out.set(idx, {
+        x: t.rx,
+        y: typeof t.ry === 'number' ? t.ry : remote.vehicleGroup.position.y,
+        z: t.rz,
+        yaw: t.ryaw,
+        driving: t.mode === 'driving',
+      });
+    }
   }
 
   public getOccupiedVehicleIndices(): Set<number> {
@@ -742,6 +821,19 @@ export class MultiplayerClient {
       this.scene.add(character.group);
       this.scene.add(label);
 
+      const predQuat = new THREE.Quaternion();
+      if (
+        isDriving &&
+        Number.isFinite(state.rqx) &&
+        Number.isFinite(state.rqy) &&
+        Number.isFinite(state.rqz) &&
+        Number.isFinite(state.rqw)
+      ) {
+        predQuat.set(state.rqx!, state.rqy!, state.rqz!, state.rqw!).normalize();
+      } else {
+        predQuat.setFromAxisAngle(_upAxis, isDriving ? state.ryaw : state.yaw);
+      }
+
       remote = {
         character,
         vehicleGroup,
@@ -752,6 +844,11 @@ export class MultiplayerClient {
         predY: isDriving ? (state.ry ?? 0) : state.py,
         predZ: isDriving ? state.rz : state.pz,
         predYaw: isDriving ? state.ryaw : state.yaw,
+        predQuat,
+        timeOffsetMs: 0,
+        timeOffsetInit: false,
+        vehicleDef: null,
+        wheelRestY: 0.34,
         snaps: [],
         label,
         target: state,
@@ -781,7 +878,10 @@ export class MultiplayerClient {
   private pushSnapshot(remote: RemoteAvatar, state: PlayerNetState): void {
     const t = performance.now();
     const snaps = remote.snaps;
-    snaps.push({ t, seq: state.seq ?? 0, state });
+    // Sender-clock time is the interpolation axis; fall back to arrival time
+    // only if a peer ever ships a malformed timestamp.
+    const st = Number.isFinite(state.timestamp) ? state.timestamp : t;
+    snaps.push({ t, st, seq: state.seq ?? 0, state });
     while (snaps.length > SNAP_KEEP) snaps.shift();
     const newest = snaps[snaps.length - 1].t;
     while (snaps.length > 1 && newest - snaps[0].t > 800) snaps.shift();
@@ -829,6 +929,14 @@ export class MultiplayerClient {
     remote.vehicleVisual = visual;
     remote.vehicleId = vehicleId;
     remote.vehicleColor = vehicleColor;
+    // Cached here so the per-frame update never re-scans the catalogue or
+    // re-maps the wheel list (both allocated a fresh array every frame).
+    remote.vehicleDef = def;
+    remote.wheelRestY = Math.max(
+      ...def.spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]),
+    );
+    remote.mainRotor = visual.root.getObjectByName('heli-main-rotor') ?? undefined;
+    remote.tailRotor = visual.root.getObjectByName('heli-tail-rotor') ?? undefined;
 
     // Fake headlight beams instead of real SpotLights: 10 remotes × 2 spots
     // used to put ~20 extra dynamic lights into every shader. Two additive
@@ -878,32 +986,53 @@ export class MultiplayerClient {
   /**
    * Interpolate a remote's rendered pose from its snapshot buffer.
    *
-   * Target render time is `now − INTERP_DELAY_MS`, so late packets still land
-   * inside the buffer and blend instead of snapping. If the buffer runs dry
-   * the pose dead-reckons on velocity for up to MAX_EXTRAP_MS — it never
-   * freezes mid-drive the way the old packetAge cutoff did.
-   * Complexity: O(k) scan of a ≤16-entry ring per remote per frame.
+   * Playback runs on the SENDER's clock: a per-peer EMA of (senderTime −
+   * arrivalTime) maps local wall time onto the timeline the packets were
+   * produced on, and the cursor advances at real-time rate between packets.
+   * That is what kills the stutter the old arrival-time cursor had — when a
+   * WebSocket delivers a burst of packets at once, arrival timestamps cluster
+   * and the pose used to jump through them in a few milliseconds; sender
+   * timestamps stay evenly spaced no matter how the network delivers them.
+   *
+   * If the cursor runs past the newest packet (sender stalled / tab
+   * throttled) the pose dead-reckons along its arc — velocity rotated by yaw
+   * rate, so a turning bus does not overshoot on a tangent — for up to
+   * MAX_EXTRAP_MS. Complexity: O(k) scan of a ≤16-entry ring per remote.
    */
-  private sampleRemotePose(remote: RemoteAvatar, now: number): void {
+  private sampleRemotePose(remote: RemoteAvatar, now: number, dt: number): void {
     const snaps = remote.snaps;
     if (snaps.length === 0) return;
-    const renderT = now - INTERP_DELAY_MS;
     const newest = snaps[snaps.length - 1];
+
+    // Latency + clock-skew sync, updated from the newest packet only so a
+    // burst of late arrivals cannot bias it; exponential smoothing means a
+    // latency spike eases playback instead of snapping it.
+    const offsetSample = newest.st - newest.t;
+    if (!remote.timeOffsetInit) {
+      remote.timeOffsetMs = offsetSample;
+      remote.timeOffsetInit = true;
+    } else {
+      remote.timeOffsetMs += (offsetSample - remote.timeOffsetMs) * (1 - Math.exp(-8 * dt));
+    }
+
+    // Playback cursor in sender time: wall time mapped onto their clock,
+    // held PLAYOUT_MARGIN_MS behind what they have produced.
+    const target = now + remote.timeOffsetMs - PLAYOUT_MARGIN_MS;
 
     let a = snaps[0];
     let b = newest;
-    if (renderT >= newest.t) {
+    if (target >= newest.st) {
       a = b = newest;
-    } else if (renderT > snaps[0].t) {
+    } else if (target <= snaps[0].st) {
+      a = b = snaps[0];
+    } else {
       for (let i = snaps.length - 1; i >= 1; i--) {
-        if (snaps[i - 1].t <= renderT) {
+        if (snaps[i - 1].st <= target) {
           a = snaps[i - 1];
           b = snaps[i];
           break;
         }
       }
-    } else {
-      a = b = snaps[0];
     }
 
     const sa = a.state;
@@ -919,44 +1048,93 @@ export class MultiplayerClient {
     const bz = drivingB ? sb.rz : sb.pz;
     const byaw = drivingB ? sb.ryaw : sb.yaw;
 
-    if (a === b) {
-      // Buffer underrun: glide on the newest packet's velocity, clamped.
-      const over = Math.min(Math.max(0, renderT - a.t), MAX_EXTRAP_MS) / 1000;
+    if (a === b && target > newest.st) {
+      // Sender stalled: glide along the newest packet's arc, clamped.
+      const over = Math.min(target - newest.st, MAX_EXTRAP_MS) / 1000;
+      const yawRate =
+        typeof sa.yawRate === 'number' && Number.isFinite(sa.yawRate) ? sa.yawRate : 0;
+      let dx = 0;
+      let dz = 0;
       const vx = sa.vx;
       const vz = sa.vz;
       if (typeof vx === 'number' && Number.isFinite(vx) && typeof vz === 'number' && Number.isFinite(vz)) {
-        remote.predX = ax + vx * over;
-        remote.predY = ay + (typeof sa.vy === 'number' && Number.isFinite(sa.vy) ? sa.vy : 0) * over;
-        remote.predZ = az + vz * over;
+        const speed = Math.hypot(vx, vz);
+        if (speed > 0.05) {
+          // Arc midpoint heading: integrating a rotating velocity this way
+          // keeps a turning vehicle on its curve instead of flying tangent.
+          const mid = Math.atan2(vx, vz) + yawRate * over * 0.5;
+          dx = Math.sin(mid) * speed * over;
+          dz = Math.cos(mid) * speed * over;
+        }
       } else if (Math.abs(sa.speed) > 0.15) {
-        remote.predX = ax + Math.sin(ayaw) * sa.speed * over;
-        remote.predZ = az + Math.cos(ayaw) * sa.speed * over;
-        remote.predY = ay;
-      } else {
-        remote.predX = ax;
-        remote.predY = ay;
-        remote.predZ = az;
+        const mid = ayaw + yawRate * over * 0.5;
+        dx = Math.sin(mid) * sa.speed * over;
+        dz = Math.cos(mid) * sa.speed * over;
       }
-      remote.predYaw =
-        ayaw + (typeof sa.yawRate === 'number' && Number.isFinite(sa.yawRate) ? sa.yawRate * over : 0);
+      remote.predX = ax + dx;
+      remote.predY =
+        ay + (typeof sa.vy === 'number' && Number.isFinite(sa.vy) ? sa.vy : 0) * over;
+      remote.predZ = az + dz;
+      remote.predYaw = ayaw + yawRate * over;
+      if (
+        drivingA &&
+        Number.isFinite(sa.rqx) &&
+        Number.isFinite(sa.rqy) &&
+        Number.isFinite(sa.rqz) &&
+        Number.isFinite(sa.rqw)
+      ) {
+        remote.predQuat.set(sa.rqx!, sa.rqy!, sa.rqz!, sa.rqw!).normalize();
+        _spinQ.setFromAxisAngle(_upAxis, yawRate * over);
+        remote.predQuat.multiply(_spinQ);
+      } else {
+        remote.predQuat.setFromAxisAngle(_upAxis, remote.predYaw);
+      }
       return;
     }
 
-    const span = b.t - a.t;
-    const alpha = span > 0 ? Math.min(1, Math.max(0, (renderT - a.t) / span)) : 1;
+    const span = b.st - a.st;
+    const alpha = span > 0 ? Math.min(1, Math.max(0, (target - a.st) / span)) : 1;
     remote.predX = ax + (bx - ax) * alpha;
     remote.predY = ay + (by - ay) * alpha;
     remote.predZ = az + (bz - az) * alpha;
     remote.predYaw = lerpAngle(ayaw, byaw, alpha);
+
+    // Orientation interpolates from the SAME bracket as position. The old
+    // code slerped toward the latest raw packet here, so a helicopter's
+    // bank/pitch stepped at the packet rate while its position glided —
+    // that mismatch is the jitter passengers felt.
+    const quatA =
+      drivingA &&
+      Number.isFinite(sa.rqx) &&
+      Number.isFinite(sa.rqy) &&
+      Number.isFinite(sa.rqz) &&
+      Number.isFinite(sa.rqw);
+    const quatB =
+      drivingB &&
+      Number.isFinite(sb.rqx) &&
+      Number.isFinite(sb.rqy) &&
+      Number.isFinite(sb.rqz) &&
+      Number.isFinite(sb.rqw);
+    if (quatA && quatB) {
+      _qa.set(sa.rqx!, sa.rqy!, sa.rqz!, sa.rqw!).normalize();
+      _qb.set(sb.rqx!, sb.rqy!, sb.rqz!, sb.rqw!).normalize();
+      remote.predQuat.copy(_qa).slerp(_qb, alpha);
+    } else {
+      remote.predQuat.setFromAxisAngle(_upAxis, remote.predYaw);
+    }
   }
 
   public updateRemotes(dt: number): void {
     const now = performance.now();
-    const posAlpha = 1 - Math.exp(-24 * dt);
-    const rotAlpha = 1 - Math.exp(-20 * dt);
+    // Fast follow: the interpolation cursor is already smooth, so this pass
+    // only has to absorb micro-corrections and teleports — a tight time
+    // constant keeps the passenger from riding a permanent ~40ms lag behind
+    // the vehicle they are sitting in.
+    const posAlpha = 1 - Math.exp(-40 * dt);
+    const rotAlpha = 1 - Math.exp(-32 * dt);
     for (const remote of this.remotes.values()) {
       const t = remote.target;
-      this.sampleRemotePose(remote, now);
+      this.sampleRemotePose(remote, now, dt);
 
       if (t.mode === 'driving') {
         const vid = t.vehicleId ?? 'auto';
@@ -966,8 +1144,8 @@ export class MultiplayerClient {
         this.ensureRemoteVehicle(remote, vid, vColor);
         remote.vehicleGroup.visible = true;
 
-        const def = findVehicle(vid);
-        const fallbackY = Math.max(...def.spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1]));
+        const def = remote.vehicleDef ?? (remote.vehicleDef = findVehicle(vid));
+        const fallbackY = remote.wheelRestY;
         const targetY = Number.isFinite(t.vy) ? remote.predY : (t.ry ?? fallbackY);
         const distJump = Math.hypot(
           remote.predX - remote.vehicleGroup.position.x,
@@ -980,18 +1158,9 @@ export class MultiplayerClient {
           remote.vehicleGroup.position.y = THREE.MathUtils.lerp(remote.vehicleGroup.position.y, targetY, posAlpha);
           remote.vehicleGroup.position.z = THREE.MathUtils.lerp(remote.vehicleGroup.position.z, remote.predZ, posAlpha);
         }
-        if (
-          Number.isFinite(t.rqx) &&
-          Number.isFinite(t.rqy) &&
-          Number.isFinite(t.rqz) &&
-          Number.isFinite(t.rqw)
-        ) {
-          _remoteTargetQuat.set(t.rqx!, t.rqy!, t.rqz!, t.rqw!).normalize();
-          remote.vehicleGroup.quaternion.slerp(_remoteTargetQuat, rotAlpha);
-        } else {
-          _remoteTargetQuat.setFromAxisAngle(_upAxis, remote.predYaw);
-          remote.vehicleGroup.quaternion.slerp(_remoteTargetQuat, rotAlpha);
-        }
+        // predQuat was interpolated from the same snapshot bracket as the
+        // position above — one coherent pose, no position/rotation skew.
+        remote.vehicleGroup.quaternion.slerp(remote.predQuat, rotAlpha);
 
         const vis = remote.vehicleVisual;
         if (vis) {
@@ -1027,10 +1196,10 @@ export class MultiplayerClient {
           remote.character.playAnimation('Idle', dt);
 
           if (isHelicopterVehicle(vid)) {
-            const mainRotor = vis.root.getObjectByName('heli-main-rotor');
-            if (mainRotor) mainRotor.rotation.y += dt * 32;
-            const tailRotor = vis.root.getObjectByName('heli-tail-rotor');
-            if (tailRotor) tailRotor.rotation.x += dt * 42;
+            // Cached at build time — getObjectByName walked the whole heli
+            // subtree every frame for every remote chopper before.
+            if (remote.mainRotor) remote.mainRotor.rotation.y += dt * 32;
+            if (remote.tailRotor) remote.tailRotor.rotation.x += dt * 42;
           }
 
           // Sync remote vehicle brake & reverse lights
@@ -1094,7 +1263,7 @@ export class MultiplayerClient {
             this.scene.add(remote.character.group);
           }
           const [sx, sy, sz] = getMultiSeatOffset(hostPeer.target.vehicleId, t.ridingSeatIndex ?? 1);
-          const seatWorld = new THREE.Vector3(sx, sy - 0.38, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
+          const seatWorld = _seatWorld.set(sx, sy - 0.38, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
           remote.character.group.position.copy(hostPeer.vehicleGroup.position).add(seatWorld);
           remote.character.group.quaternion.copy(hostPeer.vehicleGroup.quaternion);
           remote.character.group.scale.setScalar(1);

@@ -1,5 +1,6 @@
 import './style.css';
 import { injectSpeedInsights } from '@vercel/speed-insights';
+import { preloadAllAssets } from './entities/vehicle/VehicleBuilders';
 import { GameApp } from './game/GameApp';
 import type { PostQuality } from './game/PostFX';
 import { isSupabaseConfigured } from './net/MultiplayerClient';
@@ -117,34 +118,56 @@ if (isSupabaseConfigured()) {
   hintEl.textContent = 'Offline Solo Mode';
 }
 
+const updateProgress = (pct: number, label: string) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (lobbyProgressFill) lobbyProgressFill.style.width = `${clamped}%`;
+  if (lobbyProgressPct) lobbyProgressPct.textContent = `${clamped}%`;
+  if (lobbyProgressLabel) lobbyProgressLabel.textContent = label;
+};
+
+let preloadDone = false;
+let userClickedJoin = false;
+const assetPreloadPromise = preloadAllAssets((pct, label) => {
+  if (!userClickedJoin) {
+    updateProgress(pct, label);
+  } else {
+    updateProgress(pct * 0.55, label);
+  }
+}).then(() => {
+  preloadDone = true;
+});
+
 joinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  userClickedJoin = true;
   const playerName = nameInput.value.trim() || 'Player';
   const roomCode = roomInput.value.trim() || 'india-1';
 
   lobbyError.hidden = true;
   joinBtn.disabled = true;
-  joinBtn.textContent = 'Loading...';
+  joinBtn.textContent = preloadDone ? 'Entering World...' : 'Downloading Models...';
   if (lobbyProgressEl) lobbyProgressEl.hidden = false;
-  const updateProgress = (pct: number, label: string) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    if (lobbyProgressFill) lobbyProgressFill.style.width = `${clamped}%`;
-    if (lobbyProgressPct) lobbyProgressPct.textContent = `${clamped}%`;
-    if (lobbyProgressLabel) lobbyProgressLabel.textContent = label;
-  };
-  updateProgress(5, 'Initializing engine...');
+
+  if (!preloadDone) {
+    await assetPreloadPromise;
+  }
+
+  joinBtn.textContent = 'Building World...';
+  updateProgress(56, 'Initializing engine...');
 
   const selectedQuality = (lobbyFxSelect?.value || defaultQuality) as Exclude<PostQuality, 'off'>;
   const game = new GameApp(appEl, playerName, selectedQuality);
-  const res = await game.start(roomCode, updateProgress);
+  const res = await game.start(roomCode, (pct, label) => {
+    updateProgress(56 + pct * 0.44, label);
+  });
 
   if (!res.ok) {
     await game.dispose();
-    if (lobbyProgressEl) lobbyProgressEl.hidden = true;
     lobbyError.textContent = res.error || 'Could not join room.';
     lobbyError.hidden = false;
     joinBtn.disabled = false;
     joinBtn.textContent = 'Enter World';
+    userClickedJoin = false;
     return;
   }
 

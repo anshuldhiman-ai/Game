@@ -167,6 +167,15 @@ const SpeedFXShader = {
  */
 const AO_SCALE = 0.5;
 
+/**
+ * Size the offscreen chain collapses to when the active quality renders the
+ * scene directly (off / performance / balanced). 2×2 rather than 1×1 because
+ * UnrealBloomPass halves its mip sizes and a 1×1 request would round to 0.
+ * Frees ~90MB of HDR/MSAA/bloom/GTAO VRAM that otherwise sits idle — real
+ * headroom when the player has other browser tabs open.
+ */
+const CHAIN_SHRINK = 2;
+
 export class PostFX {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -247,6 +256,11 @@ export class PostFX {
     return PRESETS[this.quality === 'off' ? 'balanced' : this.quality];
   }
 
+  /** True when frames actually travel through the EffectComposer chain. */
+  private get usesComposerChain(): boolean {
+    return this.quality !== 'off' && this.quality !== 'performance' && this.quality !== 'balanced';
+  }
+
   private applyPreset(): void {
     const preset = this.preset;
 
@@ -260,29 +274,41 @@ export class PostFX {
     }
 
     const scale = this.basePixelRatio * preset.renderScale;
-    this.composer.setPixelRatio(scale);
-    this.composer.setSize(this.cssWidth, this.cssHeight);
-    (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
-      1 / Math.max(1, this.cssWidth * scale),
-      1 / Math.max(1, this.cssHeight * scale),
-    );
-    this.speedPass.uniforms.uSharpness.value = preset.sharpness;
-
     const ao = preset.ao;
     this.gtaoPass.enabled = ao !== null;
-    if (ao) {
-      this.gtaoPass.setSize(
-        this.aoWidth(Math.round(this.cssWidth * scale)),
-        this.aoHeight(Math.round(this.cssHeight * scale)),
+
+    if (this.usesComposerChain) {
+      this.composer.setPixelRatio(scale);
+      this.composer.setSize(this.cssWidth, this.cssHeight);
+      (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
+        1 / Math.max(1, this.cssWidth * scale),
+        1 / Math.max(1, this.cssHeight * scale),
       );
-      this.gtaoPass.blendIntensity = ao.blend;
-      this.gtaoPass.updateGtaoMaterial({
-        radius: ao.radius,
-        thickness: 1.0,
-        scale: 1.0,
-        distanceExponent: 1.0,
-        distanceFallOff: 1.0,
-      });
+      this.speedPass.uniforms.uSharpness.value = preset.sharpness;
+      if (ao) {
+        this.gtaoPass.setSize(
+          this.aoWidth(Math.round(this.cssWidth * scale)),
+          this.aoHeight(Math.round(this.cssHeight * scale)),
+        );
+        this.gtaoPass.blendIntensity = ao.blend;
+        this.gtaoPass.updateGtaoMaterial({
+          radius: ao.radius,
+          thickness: 1.0,
+          scale: 1.0,
+          distanceExponent: 1.0,
+          distanceFallOff: 1.0,
+        });
+      } else {
+        // Disabled AO should not keep a full-resolution target alive; the
+        // composer's setSize cascade resizes every pass, so shrink after it.
+        this.gtaoPass.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
+      }
+    } else {
+      // Direct forward render: the composer never draws, so collapse the whole
+      // offscreen chain (HDR scene buffers + bloom mips + GTAO) to free VRAM.
+      this.composer.setPixelRatio(1);
+      this.composer.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
+      this.speedPass.uniforms.uSharpness.value = preset.sharpness;
     }
 
     this.applyGlow();
@@ -349,17 +375,26 @@ export class PostFX {
     this.cssWidth = nextW;
     this.cssHeight = nextH;
     const scale = this.basePixelRatio * this.preset.renderScale;
-    this.composer.setPixelRatio(scale);
-    this.composer.setSize(this.cssWidth, this.cssHeight);
-    (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
-      1 / Math.max(1, this.cssWidth * scale),
-      1 / Math.max(1, this.cssHeight * scale),
-    );
-    if (this.gtaoPass.enabled) {
-      this.gtaoPass.setSize(
-        this.aoWidth(Math.round(this.cssWidth * scale)),
-        this.aoHeight(Math.round(this.cssHeight * scale)),
+    if (this.usesComposerChain) {
+      this.composer.setPixelRatio(scale);
+      this.composer.setSize(this.cssWidth, this.cssHeight);
+      (this.speedPass.uniforms.uTexelSize.value as THREE.Vector2).set(
+        1 / Math.max(1, this.cssWidth * scale),
+        1 / Math.max(1, this.cssHeight * scale),
       );
+      if (this.gtaoPass.enabled) {
+        this.gtaoPass.setSize(
+          this.aoWidth(Math.round(this.cssWidth * scale)),
+          this.aoHeight(Math.round(this.cssHeight * scale)),
+        );
+      } else {
+        this.gtaoPass.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
+      }
+    } else {
+      // Keep the idle chain collapsed (see applyPreset) through resizes too —
+      // DRS steps the pixel ratio every second and lands here each time.
+      this.composer.setPixelRatio(1);
+      this.composer.setSize(CHAIN_SHRINK, CHAIN_SHRINK);
     }
   }
 
@@ -372,7 +407,7 @@ export class PostFX {
   }
 
   public render(dt: number): void {
-    if (this.quality === 'off' || this.quality === 'performance' || this.quality === 'balanced') {
+    if (!this.usesComposerChain) {
       // Direct hardware-antialiased ACES forward render for 120 FPS in Performance & Medium modes.
       this.renderer.render(this.scene, this.camera);
       return;

@@ -14,6 +14,12 @@ dist.zip
 .tmp-test/
 .tmp-ext/
 shots/
+Car Models/
+/character.glb
+/hulk_character.glb
+/volvo_style_coach_v4_lod2.glb
+/volvo_style_coach_v5_lod0.glb
+/yas_marina_circuit_abu_dhabi_2021_layout.glb
 
 # Editor / OS
 .DS_Store
