@@ -175,11 +175,12 @@ export class CityLandmarks {
   private metroTime = 0;
 
   // NHAI FASTag Toll Plaza state — multiple plazas, each with its own lanes.
-  // Only the single nearest approached lane ever opens at a plaza.
+  // Only the single nearest approached lane ever serves traffic, and it stays
+  // CLOSED for a 10 s FASTag wait before the boom raises.
   private tollPlazas: Array<{
     x: number;
     z: number;
-    lanes: Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody }>;
+    lanes: Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody; wait: number }>;
     beacons: THREE.Mesh[];
   }> = [];
   /** World positions of every plaza — GameApp charges FASTag tolls here. */
@@ -1517,8 +1518,8 @@ export class CityLandmarks {
       repeatX: 22,
       repeatY: 28,
       roughness: 0.65,
-      normalScale: 1.35,
-      envMapIntensity: 1.7,
+      normalScale: 1.0,
+      envMapIntensity: 1.3,
       wet: 'stone',
     });
     cobbleMat.onBeforeCompile = (shader) => {
@@ -1547,23 +1548,24 @@ export class CityLandmarks {
             // and never on the z = 14 asphalt road corridor.
             float offRoad = smoothstep(7.2, 8.8, abs(vPuddleWorldPos.z - 14.0));
             float puddleMask = smoothstep(0.11, 0.03, roughnessFactor) * offRoad;
-            if (puddleMask > 0.01) {
+            if (puddleMask > 0.02) {
               vec2 wp = vPuddleWorldPos.xz;
-              // Advected natural wind-driven capillary waves across standing water
+              // Fast 2-wave capillary ripple across standing water
               float p1 = dot(wp, vec2(4.2, 2.9)) - uPuddleTime * 1.85;
               float p2 = dot(wp, vec2(-3.1, 4.7)) + uPuddleTime * 1.45;
-              float p3 = dot(wp, vec2(7.8, -5.6)) - uPuddleTime * 2.6;
-              float wx = cos(p1) * 0.022 + cos(p2) * 0.018 + cos(p3) * 0.010;
-              float wz = sin(p1) * 0.022 - sin(p2) * 0.018 + sin(p3) * 0.010;
-              // Speed-coupled tire wake displacement (zero when stationary)
+              float wx = cos(p1) * 0.022 + cos(p2) * 0.018;
+              float wz = sin(p1) * 0.022 - sin(p2) * 0.018;
+              // Speed-coupled tire wake displacement (bounded to 10m around wheel)
               if (uRippleSpeed > 0.02) {
                 vec2 d = wp - uRippleOrigin.xz;
-                float dist = length(d) + 0.001;
-                float wakeEnv = exp(-dist * 0.28) * smoothstep(10.0, 0.4, dist) * uRippleSpeed;
-                float wake = cos(dist * 13.0 - uPuddleTime * 10.5) * wakeEnv;
-                vec2 dir = d / dist;
-                wx += dir.x * wake * 0.11;
-                wz += dir.y * wake * 0.11;
+                if (abs(d.x) < 10.0 && abs(d.y) < 10.0) {
+                  float dist = length(d) + 0.001;
+                  float wakeEnv = exp(-dist * 0.28) * smoothstep(10.0, 0.4, dist) * uRippleSpeed;
+                  float wake = cos(dist * 13.0 - uPuddleTime * 10.5) * wakeEnv;
+                  vec2 dir = d / dist;
+                  wx += dir.x * wake * 0.11;
+                  wz += dir.y * wake * 0.11;
+                }
               }
               normal = normalize(normal + vec3(wx, 0.0, wz) * puddleMask);
             }
@@ -1840,7 +1842,7 @@ export class CityLandmarks {
     const plazaRecord = {
       x: tollX,
       z: tollZ,
-      lanes: [] as Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody }>,
+      lanes: [] as Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody; wait: number }>,
       beacons: [] as THREE.Mesh[],
     };
     this.tollPlazas.push(plazaRecord);
@@ -2038,7 +2040,7 @@ export class CityLandmarks {
       }
 
       const barrierBody = physics.addStaticBox(tollX + 2.1, 1.12, lz, 0.35, 1.6, 5.4);
-      plazaRecord.lanes.push({ z: lz, pivot, angle: 0, body: barrierBody });
+      plazaRecord.lanes.push({ z: lz, pivot, angle: 0, body: barrierBody, wait: 0 });
     }
   }
 
@@ -2069,7 +2071,9 @@ export class CityLandmarks {
         }
       });
 
-      // Only ONE lane opens at a time: the lane nearest any approacher.
+      // Only ONE lane serves an approacher: the lane nearest any of them.
+      // That lane stays CLOSED for a 10 s FASTag wait, then raises; when the
+      // plaza empties the wait resets and the boom drops again.
       let openLane = -1;
       let bestDist = triggerDistSq;
       for (const p of nearby) {
@@ -2086,7 +2090,8 @@ export class CityLandmarks {
 
       for (let li = 0; li < plaza.lanes.length; li++) {
         const lane = plaza.lanes[li];
-        const target = li === openLane ? openAngle : 0;
+        lane.wait = li === openLane ? Math.min(12, lane.wait + dt) : 0;
+        const target = li === openLane && lane.wait >= 10 ? openAngle : 0;
         const diff = target - lane.angle;
         const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
         lane.angle += step;
@@ -2098,6 +2103,42 @@ export class CityLandmarks {
       const pulse = 0.5 + 0.5 * Math.sin(this.metroTime * 6.0);
       for (const b of plaza.beacons) {
         (b.material as THREE.MeshBasicMaterial).color.setRGB(1.0, 0.55 + pulse * 0.35, 0.05);
+      }
+    }
+  }
+
+  /** The lane nearest (atX, atZ) at the closest plaza — raised, or still waiting? */
+  public isTollLaneOpen(atX: number, atZ: number): boolean {
+    for (const plaza of this.tollPlazas) {
+      if (Math.abs(atX - plaza.x) <= 28 && Math.abs(atZ - plaza.z) <= 26) {
+        let li = 0;
+        let best = Infinity;
+        for (let i = 0; i < plaza.lanes.length; i++) {
+          const d = Math.abs(atZ - plaza.lanes[i].z);
+          if (d < best) { best = d; li = i; }
+        }
+        return plaza.lanes[li].angle > 0.75;
+      }
+    }
+    return true; // not inside a plaza box — nothing is blocking
+  }
+
+  /** High-speed hit on a closed gate: the boom snaps open (barrier broken). */
+  public smashTollBarrier(atX: number, atZ: number): void {
+    for (const plaza of this.tollPlazas) {
+      if (Math.abs(atX - plaza.x) <= 14 && Math.abs(atZ - plaza.z) <= 26) {
+        let li = 0;
+        let best = Infinity;
+        for (let i = 0; i < plaza.lanes.length; i++) {
+          const d = Math.abs(atZ - plaza.lanes[i].z);
+          if (d < best) { best = d; li = i; }
+        }
+        const lane = plaza.lanes[li];
+        lane.angle = Math.PI * 0.46;
+        lane.wait = 12;
+        lane.pivot.rotation.x = -lane.angle;
+        lane.body.setEnabled(false);
+        return;
       }
     }
   }

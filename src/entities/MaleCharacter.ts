@@ -361,14 +361,28 @@ export class MaleCharacter {
     const ll = this.glbBones.get('LeftLeg');
     const ru = this.glbBones.get('RightUpLeg');
     const rl = this.glbBones.get('RightLeg');
+    const lArm = this.glbBones.get('LeftArm');
+    const lFore = this.glbBones.get('LeftForeArm');
+    const rArm = this.glbBones.get('RightArm');
+    const rFore = this.glbBones.get('RightForeArm');
     const spine = this.glbBones.get('Spine');
     const hips = this.glbBones.get('Hips');
-    if (lu) lu.rotation.x = -1.45;
-    if (ll) ll.rotation.x = 1.45;
-    if (ru) ru.rotation.x = -1.45;
-    if (rl) rl.rotation.x = 1.45;
-    if (spine) spine.rotation.x = 0.12;
-    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY - 0.42;
+    if (lu) lu.rotation.x = -1.48;
+    if (ll) ll.rotation.x = 1.48;
+    if (ru) ru.rotation.x = -1.48;
+    if (rl) rl.rotation.x = 1.48;
+    if (lArm) {
+      lArm.rotation.x = -1.05;
+      lArm.rotation.z = 0.08;
+    }
+    if (lFore) lFore.rotation.x = -0.48;
+    if (rArm) {
+      rArm.rotation.x = -1.05;
+      rArm.rotation.z = -0.08;
+    }
+    if (rFore) rFore.rotation.x = -0.48;
+    if (spine) spine.rotation.x = 0.16;
+    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY * 0.12;
   }
 
   private resetGlbSeatedPose(): void {
@@ -1130,12 +1144,12 @@ export class MaleCharacter {
     }
     const blend = Math.min(1, dt * 14);
 
-    this.pelvisGroup.position.y = THREE.MathUtils.lerp(this.pelvisGroup.position.y, 0.05, blend);
-    this.pelvisGroup.position.z = THREE.MathUtils.lerp(this.pelvisGroup.position.z, 0, blend);
+    this.pelvisGroup.position.y = THREE.MathUtils.lerp(this.pelvisGroup.position.y, 0.03, blend);
+    this.pelvisGroup.position.z = THREE.MathUtils.lerp(this.pelvisGroup.position.z, -0.04, blend);
     this.pelvisGroup.rotation.set(0, 0, 0);
 
     // A slight recline, as if resting against the backrest.
-    this.torsoGroup.rotation.x = THREE.MathUtils.lerp(this.torsoGroup.rotation.x, 0.18, blend);
+    this.torsoGroup.rotation.x = THREE.MathUtils.lerp(this.torsoGroup.rotation.x, 0.2, blend);
     this.torsoGroup.rotation.y = THREE.MathUtils.lerp(
       this.torsoGroup.rotation.y,
       this.steerInput * 0.1,
@@ -1165,15 +1179,15 @@ export class MaleCharacter {
     this.rightKnee.rotation.x = 1.5;
     this.rightAnkle.rotation.x = 0.12;
 
-    // Arms reach forward and down onto the wheel, and move with the steering.
-    const reach = -1.18;
+    // Arms reach forward and down onto the wheel, tucked inside narrow cabins.
+    const reach = -1.12;
     this.leftShoulder.rotation.x = reach - this.steerInput * 0.16;
-    this.leftShoulder.rotation.z = 0.16;
-    this.leftElbow.rotation.x = -0.42 + Math.max(0, this.steerInput) * 0.24;
+    this.leftShoulder.rotation.z = 0.08;
+    this.leftElbow.rotation.x = -0.45 + Math.max(0, this.steerInput) * 0.24;
 
     this.rightShoulder.rotation.x = reach + this.steerInput * 0.16;
-    this.rightShoulder.rotation.z = -0.16;
-    this.rightElbow.rotation.x = -0.42 + Math.max(0, -this.steerInput) * 0.24;
+    this.rightShoulder.rotation.z = -0.08;
+    this.rightElbow.rotation.x = -0.45 + Math.max(0, -this.steerInput) * 0.24;
   }
 
   public playAnimation(name: string, dt: number): void {

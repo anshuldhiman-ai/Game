@@ -110,6 +110,8 @@ export function preloadAllAssets(
     { url: '/models/toll_plaza.glb', estBytes: 3_500_000 },
     { url: '/models/yas_marina.glb', estBytes: 14_000_000 },
     { url: '/models/c17_globemaster.glb', estBytes: 3_700_000 },
+    { url: '/models/grass_chunks.glb', estBytes: 10_000_000 },
+    { url: '/models/low_poly_trees.glb', estBytes: 8_000_000 },
     { url: '/character.glb', estBytes: 2_500_000 },
   ];
 
@@ -506,9 +508,13 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
 
       // Normalize any elliptical Y/Z aspect on F1 tyres around their true axle
       // without shifting the pivot position so all wheels stay aligned in arches.
+      // Multi-primitive wheel nodes load as a Group (not a Mesh), so this must
+      // traverse — the old direct mesh check silently never ran, leaving the
+      // tyres visually "punctured" and wobbling up/down as they spun.
       if (entry.file.startsWith('f1-')) {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh && mesh.geometry) {
+        obj.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.geometry) return;
           mesh.geometry = mesh.geometry.clone();
           mesh.geometry.computeBoundingBox();
           const bb = mesh.geometry.boundingBox;
@@ -520,7 +526,7 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
               mesh.geometry.scale(1, targetD / sizeY, targetD / sizeZ);
             }
           }
-        }
+        });
       }
 
       const objWorldQ = new THREE.Quaternion();
@@ -556,6 +562,20 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
         maxAngle: 0.95,
       });
     }
+
+    // Freeze local matrices on all static sub-meshes (leaves only wheel/door pivots dynamic)
+    const dynamicNodes = new Set<THREE.Object3D>();
+    const markTreeDynamic = (node: THREE.Object3D): void => {
+      node.traverse((sub) => dynamicNodes.add(sub));
+    };
+    for (const w of visual.inPlaceWheels ?? []) markTreeDynamic(w.object);
+    for (const d of visual.doors) markTreeDynamic(d.pivot);
+    loaded.traverse((child) => {
+      if (!dynamicNodes.has(child)) {
+        child.matrixAutoUpdate = false;
+        child.updateMatrix();
+      }
+    });
 
     root.add(loaded);
   });

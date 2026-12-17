@@ -364,7 +364,7 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
 export class IndiaWorld {
   public readonly group = new THREE.Group();
   public readonly destructibles: DestructibleStructure[] = [];
-  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 14 };
+  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 40 };
   public readonly yasMarinaGroup = new THREE.Group();
   private physics: PhysicsWorld;
   private stoneBump = makeNoiseBumpTexture(256, 30);
@@ -1526,15 +1526,17 @@ export class IndiaWorld {
     this.group.add(temple);
 
     // Physics colliders for the Ram Mandir complex (scaled to real-world 380:250:161 ft ratio)
-    this.physics.addStaticBox(rx, 0.7, rz, 17, 1.4, 24);
-    this.physics.addStaticBox(rx, 5.0, rz - 0.5, 12, 8.5, 17);
+    // Sized for the 70m target below: grow = 70/24 ≈ 2.92× the old 24m fit.
+    const grow = 70 / 24;
+    this.physics.addStaticBox(rx, 0.7 * grow, rz, 17 * grow, 1.4 * grow, 24 * grow);
+    this.physics.addStaticBox(rx, 14.4, rz - 0.5 * grow, 12 * grow, 8.5 * grow, 17 * grow);
 
     // Lightweight 12-tri shadow hull so the temple casts a crisp ground shadow with zero lag
     const shadowHull = new THREE.Mesh(
-      new THREE.BoxGeometry(12, 9, 17),
+      new THREE.BoxGeometry(12 * grow, 9 * grow, 17 * grow),
       new THREE.MeshBasicMaterial({ color: 0xc97b53 }),
     );
-    shadowHull.position.set(rx, 4.6, rz);
+    shadowHull.position.set(rx, 4.6 * grow, rz);
     shadowHull.castShadow = true;
     temple.add(shadowHull);
 
@@ -1559,11 +1561,12 @@ export class IndiaWorld {
           }
         });
         // Real Ayodhya Ram Mandir is 116m (380 ft) L x 76m (250 ft) W x 49m (161 ft) H.
-        // Fit to 24m length (~1:4.85 mini-India landmark scale) while preserving exact proportions.
+        // Fit to 70m length — a monumental, near-real-life presence that still
+        // clears the north-south road (x ±10.5) and the Taj complex at (0,-14).
         const rawBox = new THREE.Box3().setFromObject(model);
         const rawSize = rawBox.getSize(new THREE.Vector3());
         const rawMaxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
-        const targetLength = 24;
+        const targetLength = 70;
         const fitScale = targetLength / rawMaxHoriz;
         model.scale.setScalar(fitScale);
         model.updateMatrixWorld(true);
@@ -2144,6 +2147,60 @@ export class IndiaWorld {
         destroyed: false,
       });
     }
+
+    // ---- Low-poly GLB tree species (low_poly_tree_scene_free.glb) ----------
+    // One re-centered Group per tree baked by tools/optimize-trees.mjs; cloned
+    // at offsets from the procedural grove so they share its safe ground, with
+    // the same collider + destructible behaviour.
+    const glbTreeSpots: Array<[number, number]> = [
+      [-20, -27], [20, -43], [-27, 27], [70, 28], [-70, -19],
+      [-20, 57], [20, 83], [-160, -105], [51, -160], [155, 140],
+    ];
+    const treeLoader = new GLTFLoader();
+    treeLoader.setMeshoptDecoder(MeshoptDecoder);
+    void loadGltfWithCache(treeLoader, `${import.meta.env.BASE_URL}models/low_poly_trees.glb`)
+      .then((gltf) => {
+        const variants: THREE.Object3D[] = [];
+        gltf.scene.traverse((o) => {
+          if (/^tree_\d+$/.test(o.name)) variants.push(o);
+        });
+        if (variants.length === 0) return;
+        const box = new THREE.Box3();
+        for (let i = 0; i < glbTreeSpots.length; i++) {
+          const [x, z] = glbTreeSpots[i];
+          const clone = variants[Math.floor(Math.random() * variants.length)].clone(true) as THREE.Group;
+          // normalize every variant to a 6–11 m canopy height
+          box.setFromObject(clone);
+          const h = box.max.y - box.min.y;
+          const target = 6 + Math.random() * 5;
+          if (h > 0.01) clone.scale.setScalar(target / h);
+          clone.position.set(x, 0, z);
+          clone.rotation.y = Math.random() * Math.PI * 2;
+          clone.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) {
+              m.castShadow = true;
+              m.receiveShadow = true;
+            }
+          });
+          this.group.add(clone);
+          const body = this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
+          this.destructibles.push({
+            id: `glb-tree-${i}`,
+            name: `Wild Tree #${i + 1}`,
+            mesh: clone,
+            bodies: [body],
+            cx: x,
+            cz: z,
+            radius: 1.8,
+            color: 0x3f7d34,
+            destroyed: false,
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] low_poly_trees.glb failed to load:', err);
+      });
 
     const lampCoords: Array<[number, number, number]> = [
       [-8.5, 28, 1], [8.5, 28, -1], [-8.5, 56, 1], [8.5, 56, -1],
@@ -3040,123 +3097,151 @@ export class IndiaWorld {
   }
 
   private build3DGrassTufts(): void {
-    // Build a crossed angled grass-blade cluster BufferGeometry (5 splayed tapered blades)
-    const blades = 5;
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const indices: number[] = [];
+    // Scatter the downloaded grass CHUNK meshes (simple_grass_chunks.glb)
+    // everywhere the old procedural tufts went — same road/landmark exclusion
+    // rules, but real photographed-looking clumps instead of flat blades.
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/grass_chunks.glb`)
+      .then((gltf) => {
+        interface Variant {
+          geo: THREE.BufferGeometry;
+          mat: THREE.Material | THREE.Material[];
+          tris: number;
+          cap: number;
+          placed: number;
+          mesh: THREE.InstancedMesh | null;
+        }
+        const variants: Variant[] = [];
+        gltf.scene.updateMatrixWorld(true);
+        gltf.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh || !m.geometry) return;
+          const verts = m.geometry.getAttribute('position')?.count ?? 0;
+          if (verts < 4 || verts > 20000) return; // skip degenerate + 50k ground tiles
+          const geo = m.geometry.clone();
+          geo.applyMatrix4(m.matrixWorld);
+          geo.computeBoundingBox();
+          const bb = geo.boundingBox;
+          if (bb) {
+            // base at the origin so each instance sits on the ground cleanly
+            geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+          }
+          const tris = (m.geometry.index ? m.geometry.index.count : verts) / 3;
+          const cap = verts <= 50 ? 700 : verts <= 3000 ? 80 : verts <= 6000 ? 30 : 8;
+          // Soft-blended cards would sort badly across 1000+ instances — force cutout.
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            const sm = mat as THREE.MeshStandardMaterial;
+            if (sm.transparent && (sm.alphaTest ?? 0) < 0.1) {
+              sm.transparent = false;
+              sm.alphaTest = 0.4;
+            }
+          }
+          variants.push({ geo, mat: m.material, tris, cap, placed: 0, mesh: null });
+        });
+        if (variants.length === 0) return;
 
-    for (let b = 0; b < blades; b++) {
-      const yaw = (b * Math.PI * 2) / blades + (b % 2) * 0.25;
-      const tilt = 0.28 + (b % 3) * 0.1;
-      const h = 0.34 + (b % 2) * 0.08;
-      const baseW = 0.036;
-      const tipW = 0.005;
+        // ---- placement: identical exclusion rules to the old tuft system ----
+        const total = 1600;
+        const transforms: THREE.Matrix4[] = [];
+        const dummy = new THREE.Object3D();
+        let attempts = 0;
+        while (transforms.length < total && attempts < 9000) {
+          attempts++;
+          const gx = (Math.random() - 0.5) * 340;
+          const gz = (Math.random() - 0.5) * 340;
 
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const lean = Math.sin(tilt) * h;
-      const topY = Math.cos(tilt) * h;
+          // Skip desert sand zones
+          if (Math.abs(gx) > 190 || Math.abs(gz) > 190) continue;
 
-      // Local blade: bottom-left, bottom-right, top-right, top-left
-      const pts: Array<[number, number, number]> = [
-        [-baseW * cosY, 0, -baseW * sinY],
-        [baseW * cosY, 0, baseW * sinY],
-        [tipW * cosY - sinY * lean, topY, tipW * sinY + cosY * lean],
-        [-tipW * cosY - sinY * lean, topY, -tipW * sinY + cosY * lean],
-      ];
+          // Skip all roads, avenues & junctions
+          if (
+            Math.abs(gz - 14) < 10.5 ||
+            Math.abs(gx) < 10.5 ||
+            Math.abs(gx - 82) < 9.5 ||
+            Math.abs(gx + 82) < 9.5 ||
+            Math.abs(gz + 104) < 9.5 ||
+            Math.abs(gz - 96) < 9.5 ||
+            Math.abs(gx - 180) < 12 ||
+            Math.abs(gx + 180) < 12 ||
+            Math.abs(gz - 180) < 12 ||
+            Math.abs(gz + 180) < 12
+          ) {
+            continue;
+          }
 
-      const vOffset = b * 4;
-      const nx = -sinY;
-      const nz = cosY;
-      for (const [px, py, pz] of pts) {
-        positions.push(px, py, pz);
-        normals.push(nx * 0.5, 0.86, nz * 0.5);
-      }
-      indices.push(vOffset, vOffset + 1, vOffset + 2, vOffset, vOffset + 2, vOffset + 3);
-    }
+          // Skip Taj Mahal & Charbagh forecourt
+          if (Math.abs(gx) < 32 && gz < -14 && gz > -92) continue;
+          // Skip Ram Mandir
+          if (Math.hypot(gx - this.ramMandirBounds.cx, gz - this.ramMandirBounds.cz) < this.ramMandirBounds.radius + 3) continue;
+          // Skip India Gate & Parking
+          if (gx >= -24 && gx <= 46 && gz >= 88 && gz <= 140) continue;
+          // Skip Flyover, Raj Mandir, Fuel Station, Helipad, Airport Runway
+          if (gx <= -86 && Math.abs(gz) < 76) continue;
+          if (gx <= -40 && gx >= -72 && gz >= 52 && gz <= 80) continue;
+          if (gx >= 38 && gx <= 74 && gz >= 50 && gz <= 82) continue;
+          if (Math.hypot(gx - 58, gz - 110) < 10) continue;
+          if (gx >= 102 && gx <= 165) continue;
+          // Skip outer skyscrapers
+          if (Math.abs(gx) > 120 && Math.abs(gz) > 120) continue;
+          if (Math.abs(gx - 42) < 14 && Math.abs(gz + 142) < 12) continue;
+          if (Math.abs(gx + 42) < 14 && Math.abs(gz - 142) < 12) continue;
+          // Skip the 8 neighborhood home plots
+          if (Math.abs(gx) >= 22 && Math.abs(gx) <= 72 && ((gz >= 26 && gz <= 44) || (gz >= -11 && gz <= 7))) continue;
 
-    const tuftGeo = new THREE.BufferGeometry();
-    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    tuftGeo.setIndex(indices);
+          dummy.position.set(gx, 0, gz);
+          dummy.rotation.set((Math.random() - 0.5) * 0.14, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.14);
+          const s = 0.8 + Math.random() * 0.85;
+          dummy.scale.set(s, s * (0.85 + Math.random() * 0.45), s);
+          dummy.updateMatrix();
+          transforms.push(dummy.matrix.clone());
+        }
 
-    const tuftMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.86,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
-
-    const tuftCount = 1600;
-    const grassInstances = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-    grassInstances.castShadow = false;
-    grassInstances.receiveShadow = false;
-
-    const dummy = new THREE.Object3D();
-    const gColor = new THREE.Color();
-    const grassPalette = [0x3b7a34, 0x4b8f3c, 0x62a844, 0x3f6e2d, 0x73b04c];
-    let placed = 0;
-    let attempts = 0;
-
-    while (placed < tuftCount && attempts < 9000) {
-      attempts++;
-      const gx = (Math.random() - 0.5) * 340;
-      const gz = (Math.random() - 0.5) * 340;
-
-      // Skip desert sand zones
-      if (Math.abs(gx) > 190 || Math.abs(gz) > 190) continue;
-
-      // Skip all roads, avenues & junctions
-      if (
-        Math.abs(gz - 14) < 10.5 ||
-        Math.abs(gx) < 10.5 ||
-        Math.abs(gx - 82) < 9.5 ||
-        Math.abs(gx + 82) < 9.5 ||
-        Math.abs(gz + 104) < 9.5 ||
-        Math.abs(gz - 96) < 9.5 ||
-        Math.abs(gx - 180) < 12 ||
-        Math.abs(gx + 180) < 12 ||
-        Math.abs(gz - 180) < 12 ||
-        Math.abs(gz + 180) < 12
-      ) {
-        continue;
-      }
-
-      // Skip Taj Mahal & Charbagh forecourt
-      if (Math.abs(gx) < 32 && gz < -14 && gz > -92) continue;
-      // Skip Ram Mandir
-      if (Math.hypot(gx - this.ramMandirBounds.cx, gz - this.ramMandirBounds.cz) < this.ramMandirBounds.radius + 3) continue;
-      // Skip India Gate & Parking
-      if (gx >= -24 && gx <= 46 && gz >= 88 && gz <= 140) continue;
-      // Skip Flyover, Raj Mandir, Fuel Station, Helipad, Airport Runway
-      if (gx <= -86 && Math.abs(gz) < 76) continue;
-      if (gx <= -40 && gx >= -72 && gz >= 52 && gz <= 80) continue;
-      if (gx >= 38 && gx <= 74 && gz >= 50 && gz <= 82) continue;
-      if (Math.hypot(gx - 58, gz - 110) < 10) continue;
-      if (gx >= 102 && gx <= 165) continue;
-      // Skip outer skyscrapers
-      if (Math.abs(gx) > 120 && Math.abs(gz) > 120) continue;
-      if (Math.abs(gx - 42) < 14 && Math.abs(gz + 142) < 12) continue;
-      if (Math.abs(gx + 42) < 14 && Math.abs(gz - 142) < 12) continue;
-      // Skip the 8 neighborhood home plots
-      if (Math.abs(gx) >= 22 && Math.abs(gx) <= 72 && ((gz >= 26 && gz <= 44) || (gz >= -11 && gz <= 7))) continue;
-
-      dummy.position.set(gx, 0, gz);
-      dummy.rotation.set((Math.random() - 0.5) * 0.14, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.14);
-      const s = 0.8 + Math.random() * 0.85;
-      dummy.scale.set(s, s * (0.85 + Math.random() * 0.45), s);
-      dummy.updateMatrix();
-      grassInstances.setMatrixAt(placed, dummy.matrix);
-      gColor.setHex(grassPalette[placed % grassPalette.length]);
-      grassInstances.setColorAt(placed, gColor);
-      placed++;
-    }
-
-    grassInstances.count = placed;
-    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
-    grassInstances.instanceMatrix.needsUpdate = true;
-    this.group.add(grassInstances);
+        // ---- distribute across variants (light clumps carry most instances) ----
+        const weights = variants.map((v) => 1 / (v.geo.getAttribute('position')?.count ?? 1));
+        const totalW = weights.reduce((a, b) => a + b, 0);
+        const color = new THREE.Color();
+        const pickVariant = (): number => {
+          for (let g = 0; g < 16; g++) {
+            let r = Math.random() * totalW;
+            for (let i = 0; i < variants.length; i++) {
+              r -= weights[i];
+              if (r <= 0) {
+                if (variants[i].placed < variants[i].cap) return i;
+                break;
+              }
+            }
+          }
+          return variants.findIndex((v) => v.placed < v.cap);
+        };
+        for (const t of transforms) {
+          const vi = pickVariant();
+          if (vi < 0) break;
+          const v = variants[vi];
+          if (!v.mesh) {
+            v.mesh = new THREE.InstancedMesh(v.geo, v.mat, total);
+            v.mesh.castShadow = false;
+            v.mesh.receiveShadow = false;
+            v.mesh.count = 0;
+            this.group.add(v.mesh);
+          }
+          v.mesh.setMatrixAt(v.mesh.count, t);
+          const b = 0.85 + Math.random() * 0.3;
+          color.setRGB(b, b, b);
+          v.mesh.setColorAt(v.mesh.count, color);
+          v.mesh.count++;
+          v.placed++;
+        }
+        for (const v of variants) {
+          if (!v.mesh) continue;
+          if (v.mesh.instanceColor) v.mesh.instanceColor.needsUpdate = true;
+          v.mesh.instanceMatrix.needsUpdate = true;
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] grass_chunks.glb failed to load:', err);
+      });
   }
 
   /**

@@ -1573,25 +1573,30 @@ export class GameApp {
       }
     }
 
-    // ---- FASTag toll charge: passing any plaza costs ₹50 (20s cooldown) ----
-    // Hitting the plaza over 90 km/h smashes the boom barrier instead: bigger
+    // ---- FASTag toll: the boom stays CLOSED for a 10 s wait at the gate -----
+    // Once the nearest lane raises, the ₹50 toll is deducted for that pass.
+    // Slamming a closed gate at over 90 km/h breaks it open instead: ₹500
     // fine, wanted heat, and progress on the Barrier Breaker contract.
     if (this.tollChargeCooldown > 0) this.tollChargeCooldown = Math.max(0, this.tollChargeCooldown - frameDt);
     if (this.mode === 'driving' && av && this.tollChargeCooldown <= 0) {
       for (const tp of this.landmarks.tollPositions) {
         if (Math.abs(av.group.position.x - tp.x) < 12 && Math.abs(av.group.position.z - tp.z) < 13) {
-          this.tollChargeCooldown = 20;
-          if (Math.abs(av.speed) > 25) {
+          const laneOpen = this.landmarks.isTollLaneOpen(av.group.position.x, av.group.position.z);
+          if (!laneOpen && Math.abs(av.speed) > 25) {
+            this.landmarks.smashTollBarrier(av.group.position.x, av.group.position.z);
+            this.tollChargeCooldown = 20;
             this.addMoney(-500);
             this.gta.reportCrash(0.85);
             this.missions.onBarrierSmash();
             this.showHudToast('💥 BARRIER SMASHED — ₹500 fine!', 3);
             this.sound.playCrash(0.9, 'metal');
-          } else {
+          } else if (laneOpen) {
+            this.tollChargeCooldown = 20;
             this.addMoney(-50);
-            this.showHudToast('🛣️ FASTAG TOLL — ₹50 paid');
+            this.showHudToast('🛣️ FASTAG TOLL — ₹50 paid (gate opened after wait)', 3);
             this.sound.playHorn('car');
           }
+          // gate still closed & slow: waiting out the 10 s — no charge yet
           break;
         }
       }
