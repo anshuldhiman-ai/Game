@@ -1,4 +1,5 @@
 import type { VehicleDefinition } from '../Vehicle';
+import { scaleVehicleSpec } from '../../physics/VehiclePhysics';
 import {
   ATTACK_CHOPPER,
   AUTO_RICKSHAW,
@@ -31,7 +32,7 @@ import {
  * Indian vehicles they represent rather than licensed models, so the game can
  * ship them freely. The names are the game's own.
  */
-export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
+const RAW_CATALOGUE: VehicleDefinition[] = [
   {
     id: 'hatchback',
     name: 'Dhoom',
@@ -230,6 +231,12 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     drivable: true,
   },
 ];
+
+/** Fleet scaled by VEHICLE_SIZE_K so vehicles match the player's proportions. */
+export const VEHICLE_CATALOGUE: VehicleDefinition[] = RAW_CATALOGUE.map((d) => ({
+  ...d,
+  spec: scaleVehicleSpec(d.spec),
+}));
 
 export function findVehicle(id: string): VehicleDefinition {
   const found = VEHICLE_CATALOGUE.find((v) => v.id === id);

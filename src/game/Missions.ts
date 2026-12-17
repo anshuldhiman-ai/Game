@@ -22,6 +22,8 @@ export interface MissionsCallbacks {
   policeBump(fromX: number, fromZ: number): void;
   /** An interceptor was destroyed — GameApp plays the explosion FX here. */
   copDestroyed(x: number, z: number): void;
+  /** Reset the wanted-heat accumulator (police toggle). */
+  clearWanted(): void;
 }
 
 export interface MissionsContext {
@@ -101,6 +103,14 @@ export class Missions {
   private peakLevel = 0;
   private starsCache = -1;
   private copSpawnCd = 0;
+  /** Persisted toggle: OFF = no patrols, no stars, no radar fines. */
+  private policeOn = (() => {
+    try {
+      return localStorage.getItem('mi_police') !== '0';
+    } catch {
+      return true;
+    }
+  })();
 
   // ---- stunt combo --------------------------------------------------------
   private comboScore = 0;
@@ -116,6 +126,7 @@ export class Missions {
   private readonly comboFillEl: HTMLDivElement;
   private readonly comboTextEl: HTMLDivElement;
   private readonly contractsBtn: HTMLButtonElement;
+  private readonly policeBtn: HTMLButtonElement;
   private readonly panelEl: HTMLDivElement;
   private readonly panelBody: HTMLDivElement;
   private panelOpen = false;
@@ -244,6 +255,19 @@ export class Missions {
       this.togglePanel();
     });
 
+    this.policeBtn = document.createElement('button');
+    this.policeBtn.id = 'hud-police-btn';
+    this.policeBtn.type = 'button';
+    this.policeBtn.className = 'pill mic-btn';
+    this.policeBtn.title = 'Toggle police patrols & wanted stars (saved)';
+    this.policeBtn.textContent = this.policeOn ? '🚔 Police: ON' : '🚔 Police: OFF';
+    topLeft?.insertBefore(this.policeBtn, topLeft.querySelector('#hud-controls-btn'));
+    this.policeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.policeBtn.blur();
+      this.togglePolice();
+    });
+
     this.panelEl = document.createElement('div');
     this.panelEl.id = 'contracts-panel';
     this.panelBody = document.createElement('div');
@@ -273,6 +297,26 @@ export class Missions {
     if (this.panelOpen) {
       window.dispatchEvent(new CustomEvent('mi-panel-open', { detail: 'missions' }));
       this.renderPanel(true);
+    }
+  }
+
+  /** Persisted on/off switch for the whole police system. */
+  private togglePolice(): void {
+    this.policeOn = !this.policeOn;
+    try {
+      localStorage.setItem('mi_police', this.policeOn ? '1' : '0');
+    } catch { /* private mode */ }
+    this.policeBtn.textContent = this.policeOn ? '🚔 Police: ON' : '🚔 Police: OFF';
+    this.cb.clearWanted();
+    if (!this.policeOn) {
+      while (this.cops.length > 0) this.removeCop(this.cops.pop()!);
+      this.peakLevel = 0;
+      this.copSpawnCd = 0;
+      this.starsCache = -1;
+      this.starsEl.classList.remove('visible');
+      this.cb.toast('🚔 Police OFF — no patrols, no wanted stars, no radar fines.', 3);
+    } else {
+      this.cb.toast('🚔 Police ON — patrols & wanted stars active.', 3);
     }
   }
 
@@ -315,8 +359,14 @@ export class Missions {
     if (this.prevDriving && !ctx.driving && this.comboScore > 0) this.bankCombo();
     this.prevDriving = ctx.driving;
 
-    this.updateWanted(dt, ctx);
-    this.updateRadar(dt, ctx);
+    if (this.policeOn) {
+      this.updateWanted(dt, ctx);
+      this.updateRadar(dt, ctx);
+    } else if (this.cops.length > 0 || this.peakLevel > 0) {
+      // police switched off — stand everything down immediately
+      while (this.cops.length > 0) this.removeCop(this.cops.pop()!);
+      this.peakLevel = 0;
+    }
     this.updateContractTick(dt, ctx);
     this.updateCombo(dt, ctx);
     this.updateStarsHud(ctx);
@@ -745,7 +795,7 @@ export class Missions {
   // ---- HUD helpers ---------------------------------------------------------
 
   private updateStarsHud(ctx: MissionsContext): void {
-    const level = ctx.wantedLevel;
+    const level = this.policeOn ? ctx.wantedLevel : 0;
     if (level === this.starsCache) return;
     this.starsCache = level;
     this.starsEl.classList.toggle('visible', level > 0);
@@ -820,6 +870,7 @@ export class Missions {
     this.comboEl.remove();
     this.panelEl.remove();
     this.contractsBtn.remove();
+    this.policeBtn.remove();
     this.styleEl.remove();
   }
 }

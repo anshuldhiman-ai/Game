@@ -96,6 +96,40 @@ export interface VehicleSpec {
   flightMode?: 'plane' | 'helicopter';
 }
 
+/**
+ * Global vehicle size multiplier — the fleet reads too small next to the
+ * 1.83 m player, so every spec (and every GLB fit in VehicleBuilders) is
+ * scaled by this. Geometry grows ×K; mass & force figures grow ×K³ so the
+ * power-to-weight, top-speed balance and suspension loads stay identical.
+ */
+export const VEHICLE_SIZE_K = 1.3;
+const K3 = VEHICLE_SIZE_K * VEHICLE_SIZE_K * VEHICLE_SIZE_K;
+
+/** Deep-copies a spec with VEHICLE_SIZE_K applied (never mutates the input). */
+export function scaleVehicleSpec(spec: VehicleSpec): VehicleSpec {
+  const v3 = (a: [number, number, number]): [number, number, number] =>
+    [a[0] * VEHICLE_SIZE_K, a[1] * VEHICLE_SIZE_K, a[2] * VEHICLE_SIZE_K];
+  return {
+    ...spec,
+    half: v3(spec.half),
+    colliderOffset: v3(spec.colliderOffset),
+    centerOfMass: v3(spec.centerOfMass),
+    mass: spec.mass * K3,
+    engineForce: spec.engineForce * K3,
+    handbrakeForce: spec.handbrakeForce * K3,
+    reverseForce: spec.reverseForce * K3,
+    maxSuspensionForce: spec.maxSuspensionForce * K3,
+    antiRollStiffness: spec.antiRollStiffness * K3,
+    maxSuspensionTravel: spec.maxSuspensionTravel * VEHICLE_SIZE_K,
+    wheels: spec.wheels.map((w) => ({
+      ...w,
+      mount: v3(w.mount),
+      radius: w.radius * VEHICLE_SIZE_K,
+      suspensionRest: w.suspensionRest * VEHICLE_SIZE_K,
+    })),
+  };
+}
+
 export interface VehicleControls {
   /** 0..1 */
   throttle: number;

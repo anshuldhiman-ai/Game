@@ -665,6 +665,7 @@ export class GameApp {
         // The cop is already removed from the list, so this cannot recurse.
         this.triggerExplosion(new THREE.Vector3(x, 1.1, z), 9);
       },
+      clearWanted: () => this.gta.clearWanted(),
     });
 
     this.yasRace = new YasRace(this.scene, this.playerName, {
@@ -2607,7 +2608,8 @@ export class GameApp {
       for (const v of this.vehicles) {
         if (v === c17 || v.isAircraft) continue;
         const rel = v.group.position.clone().sub(cPos).applyQuaternion(invQ);
-        if (Math.abs(rel.x) < 2.8 && rel.y > -1.5 && rel.y < 3.4 && rel.z > -11 && rel.z < 7) {
+        // hold interior grows with the fleet-wide vehicle scale (×1.3)
+        if (Math.abs(rel.x) < 3.64 && rel.y > -1.95 && rel.y < 4.4 && rel.z > -14.3 && rel.z < 9.1) {
           this.c17CargoVehicles.set(v, {
             carrier: c17,
             localOffset: rel,

@@ -713,6 +713,11 @@ export class GtaSystems {
     return Math.min(5, Math.floor(this.wantedHeat));
   }
 
+  /** Drop all accumulated heat (used when the police toggle changes hands). */
+  public clearWanted(): void {
+    this.wantedHeat = 0;
+  }
+
   public triggerWasted(): void {
     this.wastedTimer = 2.4;
     this.wastedOverlayEl.classList.add('visible');

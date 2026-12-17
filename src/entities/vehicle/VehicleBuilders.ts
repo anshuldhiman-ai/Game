@@ -18,7 +18,7 @@ import {
   VEHICLE_MATERIALS,
   type DoorBuild,
 } from '../VehicleParts';
-import type { VehicleSpec } from '../../physics/VehiclePhysics';
+import { VEHICLE_SIZE_K, type VehicleSpec } from '../../physics/VehiclePhysics';
 import carsManifest from './cars.manifest.json';
 
 // ---------------------------------------------------------------------------
@@ -112,6 +112,9 @@ export function preloadAllAssets(
     { url: '/models/c17_globemaster.glb', estBytes: 3_700_000 },
     { url: '/models/grass_chunks.glb', estBytes: 10_000_000 },
     { url: '/models/low_poly_trees.glb', estBytes: 8_000_000 },
+    { url: '/models/peak_house.glb', estBytes: 900_000 },
+    { url: '/models/clock_tower.glb', estBytes: 7_000_000 },
+    { url: '/models/road_avenue.glb', estBytes: 500_000 },
     { url: '/character.glb', estBytes: 2_500_000 },
   ];
 
@@ -459,8 +462,9 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
     root.add(rev);
   }
 
-  // True 1:1 real-world meter scale relative to the 6ft (1.83m) player character.
-  const glbScale = spec.label === 'Bhima Off-Roader' ? 1.04 : 1.0;
+  // True 1:1 real-world meter scale relative to the 6ft (1.83m) player
+  // character, times the global fleet size multiplier.
+  const glbScale = (spec.label === 'Bhima Off-Roader' ? 1.04 : 1.0) * VEHICLE_SIZE_K;
   const susp = spec.wheels[0].suspensionRest;
   const sagComp = Math.min(0.12, susp * 0.36);
   const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
@@ -631,16 +635,16 @@ export function buildGlbJet(
   const groundDropY = -(spec.wheels[0].suspensionRest + spec.wheels[0].radius - 0.04);
   const seatAnchor = new THREE.Object3D();
   seatAnchor.position.set(
-    entry.seat[0] * jetScale,
-    Math.max(0.28, entry.seat[1] * jetScale - 0.16),
-    entry.seat[2] * jetScale,
+    entry.seat[0] * jetScale * VEHICLE_SIZE_K,
+    Math.max(0.28, entry.seat[1] * jetScale * VEHICLE_SIZE_K - 0.16),
+    entry.seat[2] * jetScale * VEHICLE_SIZE_K,
   );
   root.add(seatAnchor);
 
   void loadGlbCar(entry.file).then((model) => {
     if (!model) return;
     const loaded = model.clone(true);
-    loaded.scale.setScalar(jetScale);
+    loaded.scale.setScalar(jetScale * VEHICLE_SIZE_K);
     if (yawOffset !== 0) loaded.rotation.y = yawOffset;
     root.remove(placeholder);
     root.add(loaded);
@@ -746,7 +750,7 @@ function loadNormalizedGlb(
       box.getSize(size);
       box.getCenter(centre);
 
-      const scale = size.z > 0.01 ? targetLength / size.z : 1;
+      const scale = (size.z > 0.01 ? targetLength / size.z : 1) * VEHICLE_SIZE_K;
       root.scale.multiplyScalar(scale);
       root.position.set(-centre.x * scale, -box.min.y * scale, -centre.z * scale);
       root.updateMatrixWorld(true);
@@ -3197,7 +3201,7 @@ export function buildVehicleVisual(
         '/models/volvo_style_coach_v5_lod0.glb',
         11.8,
         ['Steer_FL', 'Steer_FR', 'Wheel_DL', 'Wheel_TL', 'Wheel_DR', 'Wheel_TR'],
-        [-0.45, 1.42, 4.35],
+        [-0.45 * VEHICLE_SIZE_K, 1.42 * VEHICLE_SIZE_K, 4.35 * VEHICLE_SIZE_K],
         0,
         0x0ea5e9,
       );
@@ -3208,7 +3212,7 @@ export function buildVehicleVisual(
         '/models/CesiumMilkTruck.glb',
         4.8,
         ['Wheels', 'Wheels.001', 'Wheels', 'Wheels.001'],
-        [0.42, 0.92, 1.35],
+        [0.42 * VEHICLE_SIZE_K, 0.92 * VEHICLE_SIZE_K, 1.35 * VEHICLE_SIZE_K],
         -Math.PI / 2,
         0xe2e8f0,
       );
@@ -3320,7 +3324,7 @@ function buildC17Globemaster(spec: VehicleSpec): VehicleVisual {
   root.add(cargoRampPivot);
 
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(-0.7, 3.2, 18.0);
+  seatAnchor.position.set(-0.7 * VEHICLE_SIZE_K, 3.2 * VEHICLE_SIZE_K, 18.0 * VEHICLE_SIZE_K);
   root.add(seatAnchor);
 
   const draco = new DRACOLoader();
@@ -3345,7 +3349,7 @@ function buildC17Globemaster(spec: VehicleSpec): VehicleVisual {
       const rawSize = rawBox.getSize(new THREE.Vector3());
       const maxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
       // Scale to real-world 53m C-17 Globemaster III length
-      const fitScale = 53 / maxHoriz;
+      const fitScale = (53 * VEHICLE_SIZE_K) / maxHoriz;
       model.scale.setScalar(fitScale);
       model.updateMatrixWorld(true);
       const fittedBox = new THREE.Box3().setFromObject(model);

@@ -9,7 +9,7 @@ import * as THREE from 'three';
  * PaletteMaterial002 track ribbon) by tools/gen-yas-checkpoints.mjs — see
  * tools/yas-checkpoints.json. Lap length ≈ 778 m, gates ≈ 65 m apart.
  */
-const CHECKPOINTS: ReadonlyArray<{ x: number; z: number }> = [
+const BASE_CHECKPOINTS: ReadonlyArray<{ x: number; z: number }> = [
   { x: 77, z: -689 },
   { x: 77.7, z: -669 },
   { x: 25, z: -644 },
@@ -23,7 +23,15 @@ const CHECKPOINTS: ReadonlyArray<{ x: number; z: number }> = [
   { x: -46, z: -685 },
   { x: 16.3, z: -687 },
 ];
-const GATE_RADIUS = 20;
+// The circuit was re-fitted from a 360m to a 600m footprint — transform the
+// offline-extracted gates by the same factor around the circuit centre.
+const YAS_FIT_K = 600 / 360;
+const YAS_CENTER_Z = -620;
+const CHECKPOINTS: ReadonlyArray<{ x: number; z: number }> = BASE_CHECKPOINTS.map((cp) => ({
+  x: +(cp.x * YAS_FIT_K).toFixed(1),
+  z: +(YAS_CENTER_Z + (cp.z - YAS_CENTER_Z) * YAS_FIT_K).toFixed(1),
+}));
+const GATE_RADIUS = 24;
 const RECORDS_KEY = 'mi_yas_records';
 const MAX_RECORDS = 10;
 
@@ -139,7 +147,7 @@ export class YasRace {
       const pillarMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
       for (const side of [-1, 1]) {
         const pillar = new THREE.Mesh(pillarGeo, pillarMat.clone());
-        pillar.position.set(cp.x + perp.x * 9 * side, 3.5, cp.z + perp.y * 9 * side);
+        pillar.position.set(cp.x + perp.x * 13 * side, 3.5, cp.z + perp.y * 13 * side);
         this.group.add(pillar);
         this.gatePillars.push(pillar);
       }
@@ -147,14 +155,14 @@ export class YasRace {
       if (isStart) {
         // checkered start/finish banner across the track
         const banner = new THREE.Mesh(
-          new THREE.BoxGeometry(18, 1.4, 0.5),
+          new THREE.BoxGeometry(26, 1.4, 0.5),
           new THREE.MeshBasicMaterial({ color: 0xffffff }),
         );
         banner.position.set(cp.x, 7.4, cp.z);
         banner.rotation.y = Math.atan2(dir.x, dir.y);
         this.group.add(banner);
         const stripe = new THREE.Mesh(
-          new THREE.PlaneGeometry(18, 3),
+          new THREE.PlaneGeometry(26, 3),
           new THREE.MeshBasicMaterial({ color: 0x111827, transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
         );
         stripe.rotation.x = -Math.PI / 2;

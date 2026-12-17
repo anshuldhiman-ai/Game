@@ -322,7 +322,7 @@ export class Vehicle {
       return;
     }
     if (!this.neonMesh) {
-      const geo = new THREE.PlaneGeometry(3.6, 6.6);
+      const geo = new THREE.PlaneGeometry(3.6 * 1.3, 6.6 * 1.3);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         color,

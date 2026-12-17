@@ -398,6 +398,7 @@ export class IndiaWorld {
     this.buildTreesAndLamps();
     this.buildRajasthanTharDesert();
     this.buildHawaMahal();
+    this.buildNewLandmarks();
     this.buildCricketStadium();
     this.buildCharminarChowk();
     this.build3DGrassTufts();
@@ -1995,73 +1996,6 @@ export class IndiaWorld {
   }
 
   private buildTreesAndLamps(): void {
-    // Procedural bark texture for realistic trunks & branching limbs
-    const barkCanvas = document.createElement('canvas');
-    barkCanvas.width = 128;
-    barkCanvas.height = 256;
-    const bctx = barkCanvas.getContext('2d')!;
-    bctx.fillStyle = '#5c3f2b';
-    bctx.fillRect(0, 0, 128, 256);
-    for (let i = 0; i < 160; i++) {
-      bctx.fillStyle = i % 2 === 0 ? 'rgba(32,18,10,0.42)' : 'rgba(130,96,68,0.28)';
-      bctx.fillRect(Math.random() * 128, Math.random() * 256, 2 + Math.random() * 3, 18 + Math.random() * 44);
-    }
-    const barkTex = new THREE.CanvasTexture(barkCanvas);
-    barkTex.wrapS = THREE.RepeatWrapping;
-    barkTex.wrapT = THREE.RepeatWrapping;
-    barkTex.repeat.set(2, 3);
-    barkTex.colorSpace = THREE.SRGBColorSpace;
-
-    const barkDarkMat = new THREE.MeshStandardMaterial({
-      map: barkTex,
-      bumpMap: barkTex,
-      bumpScale: 0.04,
-      color: 0x6b4a33,
-      roughness: 0.94,
-    });
-    const barkPaleMat = new THREE.MeshStandardMaterial({
-      map: barkTex,
-      bumpMap: barkTex,
-      bumpScale: 0.03,
-      color: 0x8f7965,
-      roughness: 0.9,
-    });
-
-    type TreeSpecies = 'neem' | 'peepal' | 'gulmohar' | 'amaltas' | 'khejri';
-    const speciesList: TreeSpecies[] = ['neem', 'peepal', 'gulmohar', 'amaltas', 'khejri'];
-    const speciesMats: Record<TreeSpecies, { base: THREE.Material; mid: THREE.Material; hi: THREE.Material; colorHex: number }> = {
-      neem: {
-        base: new THREE.MeshStandardMaterial({ color: 0x1a4d22, roughness: 0.88 }),
-        mid: new THREE.MeshStandardMaterial({ color: 0x2b6e32, roughness: 0.84 }),
-        hi: new THREE.MeshStandardMaterial({ color: 0x458e42, roughness: 0.8 }),
-        colorHex: 0x2b6e32,
-      },
-      peepal: {
-        base: new THREE.MeshStandardMaterial({ color: 0x245e28, roughness: 0.86 }),
-        mid: new THREE.MeshStandardMaterial({ color: 0x3b8436, roughness: 0.82 }),
-        hi: new THREE.MeshStandardMaterial({ color: 0x63ad45, roughness: 0.78 }),
-        colorHex: 0x3b8436,
-      },
-      gulmohar: {
-        base: new THREE.MeshStandardMaterial({ color: 0x2b6629, roughness: 0.86 }),
-        mid: new THREE.MeshStandardMaterial({ color: 0xd9381e, roughness: 0.78 }),
-        hi: new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.74 }),
-        colorHex: 0xd9381e,
-      },
-      amaltas: {
-        base: new THREE.MeshStandardMaterial({ color: 0x2c6b2d, roughness: 0.86 }),
-        mid: new THREE.MeshStandardMaterial({ color: 0xd99b16, roughness: 0.78 }),
-        hi: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 }),
-        colorHex: 0xeab308,
-      },
-      khejri: {
-        base: new THREE.MeshStandardMaterial({ color: 0x3f5425, roughness: 0.9 }),
-        mid: new THREE.MeshStandardMaterial({ color: 0x5c7334, roughness: 0.86 }),
-        hi: new THREE.MeshStandardMaterial({ color: 0x778f46, roughness: 0.82 }),
-        colorHex: 0x5c7334,
-      },
-    };
-
     const planterMat = new THREE.MeshStandardMaterial({ color: 0x9c8c79, roughness: 0.88 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x434a54, metalness: 0.65, roughness: 0.35 });
 
@@ -2078,129 +2012,52 @@ export class IndiaWorld {
       [164, -140], [164, -70], [164, 145],
     ];
 
-    for (const [tIdx, [x, z]] of treeCoords.entries()) {
-      const species = speciesList[tIdx % speciesList.length];
-      const mats = speciesMats[species];
-      const trunkMat = species === 'peepal' ? barkPaleMat : barkDarkMat;
-      const treeGroup = new THREE.Group();
-      this.group.add(treeGroup);
-
+    // Planters stay as street furniture; the trees themselves now come from
+    // the low-poly pony GLB (spawnPonyTrees below) — procedural trunks and
+    // dodecahedron canopies are gone.
+    for (const [x, z] of treeCoords) {
       const planter = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.26, 10), planterMat);
       planter.position.set(x, 0.13, z);
       planter.receiveShadow = true;
-      treeGroup.add(planter);
-
-      // Flared root collar + main trunk
-      const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 0.75, 10), trunkMat);
-      rootFlare.position.set(x, 0.38, z);
-      treeGroup.add(rootFlare);
-
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, 3.7, 10), trunkMat);
-      trunk.position.set(x, 1.85, z);
-      trunk.castShadow = true;
-      treeGroup.add(trunk);
-
-      // 4 angled branching limbs
-      const limbs: Array<[number, number, number, number, number]> = [
-        [-0.58, 3.35, 0.24, 0.58, 0.22],
-        [0.58, 3.45, -0.24, -0.54, -0.2],
-        [0.18, 3.55, 0.55, -0.18, 0.52],
-        [-0.22, 3.4, -0.55, 0.2, -0.5],
-      ];
-      for (const [ox, ly, oz, rz, rx] of limbs) {
-        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.19, 1.75, 8), trunkMat);
-        limb.position.set(x + ox, ly, z + oz);
-        limb.rotation.z = rz;
-        limb.rotation.x = rx;
-        limb.castShadow = true;
-        treeGroup.add(limb);
-      }
-
-      // 5–6 layered volumetric foliage clusters tailored to species silhouette
-      const isUmbrella = species === 'gulmohar' || species === 'khejri';
-      const clusters: Array<[number, number, number, number, number, number, number, THREE.Material]> = [
-        [0, 4.15, 0, isUmbrella ? 2.35 : 2.0, isUmbrella ? 0.58 : 0.78, isUmbrella ? 2.35 : 2.0, 1.0, mats.base],
-        [0.45, 4.8, 0.25, 1.8, 0.85, 1.75, 1.0, mats.mid],
-        [-0.95, 4.35, 0.55, 1.45, 0.78, 1.45, 1.0, mats.mid],
-        [0.95, 4.45, -0.55, 1.4, 0.78, 1.4, 1.0, mats.hi],
-        [-0.35, 5.25, -0.45, 1.35, 0.82, 1.35, 1.0, mats.hi],
-        [0.15, isUmbrella ? 5.35 : 5.85, 0.1, 1.25, 0.85, 1.25, 1.0, mats.hi],
-      ];
-      for (const [ox, cy, oz, sx, sy, sz, rad, cMat] of clusters) {
-        const blob = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), cMat);
-        blob.position.set(x + ox, cy, z + oz);
-        blob.scale.set(sx, sy, sz);
-        blob.castShadow = true;
-        treeGroup.add(blob);
-      }
-
-      const treeBody = this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
-      this.destructibles.push({
-        id: `tree-${tIdx}`,
-        name: `${species.charAt(0).toUpperCase() + species.slice(1)} Tree #${tIdx + 1}`,
-        mesh: treeGroup,
-        bodies: [treeBody],
-        cx: x,
-        cz: z,
-        radius: 1.8,
-        color: mats.colorHex,
-        destroyed: false,
-      });
+      this.group.add(planter);
     }
 
-    // ---- Low-poly GLB tree species (low_poly_tree_scene_free.glb) ----------
-    // One re-centered Group per tree baked by tools/optimize-trees.mjs; cloned
-    // at offsets from the procedural grove so they share its safe ground, with
-    // the same collider + destructible behaviour.
-    const glbTreeSpots: Array<[number, number]> = [
-      [-20, -27], [20, -43], [-27, 27], [70, 28], [-70, -19],
-      [-20, 57], [20, 83], [-160, -105], [51, -160], [155, 140],
+    // Roadside pony trees down both verges of the main streets.
+    const roadside: Array<[number, number]> = [];
+    for (let x = -160; x <= 160; x += 20) {
+      if (Math.abs(x) < 16) continue; // main crossroads
+      if (x >= 22 && x <= 72) continue; // neighborhood plots
+      roadside.push([x, -1], [x, 29]);
+    }
+    for (let z = -150; z <= 150; z += 20) {
+      if (Math.abs(z - 14) < 16) continue; // main crossroads
+      if (z >= -95 && z <= -11) continue; // Taj forecourt
+      if (z >= -114 && z <= -94) continue; // z=-104 avenue
+      if (z >= 86 && z <= 106) continue; // z=96 avenue
+      if (Math.abs(z - 29) < 6 || Math.abs(z + 1) < 6) continue; // clear of the cross rows
+      roadside.push([-15.5, z], [15.5, z]);
+    }
+    // keep a healthy gap from the grove and from each other
+    const occupied: Array<[number, number]> = [...treeCoords];
+    const safeRoadside: Array<[number, number]> = [];
+    for (const [x, z] of roadside) {
+      if (occupied.some(([px, pz]) => Math.hypot(x - px, z - pz) < 9)) continue;
+      occupied.push([x, z]);
+      safeRoadside.push([x, z]);
+    }
+
+    const treeSpots = [
+      ...treeCoords.map(([x, z], i) => ({ x, z, id: `tree-${i}`, name: `Tree #${i + 1}`, color: 0x2b6e32 })),
+      ...safeRoadside.map(([x, z], i) => ({ x, z, id: `road-tree-${i}`, name: `Roadside Tree #${i + 1}`, color: 0x3f7d34 })),
+      // extra grove corners from the original GLB scatter
+      ...([
+        [-20, -27], [20, -43], [-27, 27], [70, 28], [-70, -19],
+        [-20, 57], [20, 83], [-160, -105], [51, -160], [155, 140],
+      ] as Array<[number, number]>).map(([x, z], i) => ({
+        x, z, id: `glb-tree-${i}`, name: `Wild Tree #${i + 1}`, color: 0x3f7d34,
+      })),
     ];
-    const treeLoader = new GLTFLoader();
-    treeLoader.setMeshoptDecoder(MeshoptDecoder);
-    void loadGltfWithCache(treeLoader, `${import.meta.env.BASE_URL}models/low_poly_trees.glb`)
-      .then((gltf) => {
-        const variants: THREE.Object3D[] = [];
-        gltf.scene.traverse((o) => {
-          if (/^tree_\d+$/.test(o.name)) variants.push(o);
-        });
-        if (variants.length === 0) return;
-        const box = new THREE.Box3();
-        for (let i = 0; i < glbTreeSpots.length; i++) {
-          const [x, z] = glbTreeSpots[i];
-          const clone = variants[Math.floor(Math.random() * variants.length)].clone(true) as THREE.Group;
-          // normalize every variant to a 6–11 m canopy height
-          box.setFromObject(clone);
-          const h = box.max.y - box.min.y;
-          const target = 6 + Math.random() * 5;
-          if (h > 0.01) clone.scale.setScalar(target / h);
-          clone.position.set(x, 0, z);
-          clone.rotation.y = Math.random() * Math.PI * 2;
-          clone.traverse((o) => {
-            const m = o as THREE.Mesh;
-            if (m.isMesh) {
-              m.castShadow = true;
-              m.receiveShadow = true;
-            }
-          });
-          this.group.add(clone);
-          const body = this.physics.addStaticBox(x, 2.0, z, 0.9, 4.0, 0.9);
-          this.destructibles.push({
-            id: `glb-tree-${i}`,
-            name: `Wild Tree #${i + 1}`,
-            mesh: clone,
-            bodies: [body],
-            cx: x,
-            cz: z,
-            radius: 1.8,
-            color: 0x3f7d34,
-            destroyed: false,
-          });
-        }
-      })
-      .catch((err: unknown) => {
-        console.warn('[world] low_poly_trees.glb failed to load:', err);
-      });
+    this.spawnPonyTrees(treeSpots, this.group);
 
     const lampCoords: Array<[number, number, number]> = [
       [-8.5, 28, 1], [8.5, 28, -1], [-8.5, 56, 1], [8.5, 56, -1],
@@ -3052,48 +2909,208 @@ export class IndiaWorld {
     addChhatri(haveli, hx - 8, 7.0, hz + 5);
     addChhatri(haveli, hx + 8, 7.0, hz + 5);
 
-    // 4. Desert Khejri / Acacia Trees (destructible)
-    const desertTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.95 });
-    const khejriLeafMat = new THREE.MeshStandardMaterial({ color: 0x5f7332, roughness: 0.88 });
+    // 4. Desert Khejri / Acacia Trees (destructible — now pony GLB clones)
     const khejriCoords: Array<[number, number]> = [
       [-235, -230], [-145, -238], [-55, -235], [35, -235], [140, -238], [235, -230],
       [-295, -175], [-285, -45], [-290, 45], [-292, 165],
       [-225, 225], [-135, 232], [-65, 235], [25, 232],
       [230, -140], [235, -30], [230, 85], [235, 210],
     ];
-    for (const [idx, [tx, tz]] of khejriCoords.entries()) {
-      const kGroup = new THREE.Group();
-      desertGroup.add(kGroup);
-
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 3.2, 8), desertTrunkMat);
-      trunk.position.set(tx, 1.6, tz);
-      trunk.castShadow = true;
-      kGroup.add(trunk);
-
-      // Flat-topped umbrella Khejri acacia crown
-      const crown1 = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.4, 0.95, 10), khejriLeafMat);
-      crown1.position.set(tx, 3.45, tz);
-      crown1.castShadow = true;
-      kGroup.add(crown1);
-
-      const crown2 = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.1, 0.7, 9), khejriLeafMat);
-      crown2.position.set(tx + 0.5, 4.05, tz - 0.3);
-      crown2.castShadow = true;
-      kGroup.add(crown2);
-
-      const body = this.physics.addStaticBox(tx, 1.8, tz, 0.75, 3.6, 0.75);
-      this.destructibles.push({
+    this.spawnPonyTrees(
+      khejriCoords.map(([tx, tz], idx) => ({
+        x: tx,
+        z: tz,
         id: `desert-tree-${idx}`,
-        name: `Desert Khejri #${idx + 1}`,
-        mesh: kGroup,
-        bodies: [body],
-        cx: tx,
-        cz: tz,
-        radius: 1.8,
+        name: `Desert Tree #${idx + 1}`,
         color: 0x5f7332,
+      })),
+      desertGroup,
+      [4.5, 8],
+    );
+  }
+
+  /**
+   * Clone re-centered pony trees from low_poly_trees.glb at each spot.
+   *
+   * Holders + colliders + destructible entries are created SYNCHRONOUSLY so
+   * GameApp's startup snapshot of `destructibles` sees them; the GLB clone
+   * itself streams in async and drops into its holder.
+   */
+  private spawnPonyTrees(
+    spots: Array<{ x: number; z: number; id: string; name: string; color: number }>,
+    parent: THREE.Group,
+    scaleRange: [number, number] = [6, 11],
+  ): void {
+    if (spots.length === 0) return;
+    const holders: THREE.Group[] = [];
+    for (const spot of spots) {
+      const holder = new THREE.Group();
+      holder.position.set(spot.x, 0, spot.z);
+      parent.add(holder);
+      holders.push(holder);
+      const body = this.physics.addStaticBox(spot.x, 2.0, spot.z, 0.9, 4.0, 0.9);
+      this.destructibles.push({
+        id: spot.id,
+        name: spot.name,
+        mesh: holder,
+        bodies: [body],
+        cx: spot.x,
+        cz: spot.z,
+        radius: 1.8,
+        color: spot.color,
         destroyed: false,
       });
     }
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/low_poly_trees.glb`)
+      .then((gltf) => {
+        const variants: THREE.Object3D[] = [];
+        gltf.scene.traverse((o) => {
+          if (/^tree_\d+$/.test(o.name)) variants.push(o);
+        });
+        if (variants.length === 0) return;
+        const box = new THREE.Box3();
+        for (let i = 0; i < holders.length; i++) {
+          const clone = variants[Math.floor(Math.random() * variants.length)].clone(true);
+          box.setFromObject(clone);
+          const h = box.max.y - box.min.y;
+          const target = scaleRange[0] + Math.random() * (scaleRange[1] - scaleRange[0]);
+          if (h > 0.01) clone.scale.setScalar(target / h);
+          clone.rotation.y = Math.random() * Math.PI * 2;
+          clone.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) {
+              m.castShadow = true;
+              m.receiveShadow = true;
+            }
+          });
+          holders[i].add(clone);
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] low_poly_trees.glb failed to load:', err);
+      });
+  }
+
+  /**
+   * Newly added landmark models:
+   *  - Old Peak House beside the Taj plaza (entrance toward the road, lit
+   *    interior, deliberately wall-collider-free so you can walk straight in),
+   *  - Free Fire Clock Tower in the Rajasthan desert north of the Thar
+   *    Desert Highway (auto shaft collider + shadow hull),
+   *  - avenue-street paving pieces — uniform scale only, never stretched.
+   */
+  private buildNewLandmarks(): void {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+
+    // ---- Old Peak House — east of the Taj forecourt at (48, -50) ----------
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/peak_house.glb`)
+      .then((gltf) => {
+        const model = gltf.scene;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.receiveShadow = true;
+        });
+        // face the main road to the west, then sit the floor flush on y=0
+        model.rotation.y = -Math.PI / 2;
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const centre = box.getCenter(new THREE.Vector3());
+        model.position.set(48 - centre.x, -box.min.y, -50 - centre.z);
+        this.group.add(model);
+        // warm interior light so the inside is properly usable
+        const lamp = new THREE.PointLight(0xffd9a0, 150, 40, 1.8);
+        lamp.position.set(48, 4.5, -50);
+        this.group.add(lamp);
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] peak_house.glb failed to load:', err);
+      });
+
+    // ---- Free Fire Clock Tower — Rajasthan desert, (-370, -385) -----------
+    // footprint after the 0.5 fit ≈ 137×140 m: x -441..-299, z -455..-315 —
+    // clear of Hawa Mahal, the desert trees, the ring road and the Thar
+    // highway corridor at z=-300, and inside the out-of-map bounds.
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/clock_tower.glb`)
+      .then((gltf) => {
+        const model = gltf.scene;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = false; // 90k-vert shadow pass is too pricey
+          m.receiveShadow = true;
+        });
+        model.scale.setScalar(0.5);
+        model.updateMatrixWorld(true);
+        let box = new THREE.Box3().setFromObject(model);
+        const centre = box.getCenter(new THREE.Vector3());
+        model.position.set(-370 - centre.x, -box.min.y, -385 - centre.z);
+        this.group.add(model);
+
+        // auto-collider + invisible shadow hull for the tower shaft (tallest mesh)
+        box = new THREE.Box3().setFromObject(model);
+        let tallest: THREE.Box3 | null = null;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const b = new THREE.Box3().setFromObject(m);
+          if (!tallest || b.max.y > tallest.max.y) tallest = b;
+        });
+        if (tallest) {
+          const t = tallest as THREE.Box3;
+          const cx = (t.min.x + t.max.x) / 2;
+          const cz = (t.min.z + t.max.z) / 2;
+          const w = Math.max(2, t.max.x - t.min.x);
+          const d = Math.max(2, t.max.z - t.min.z);
+          const h = Math.max(2, t.max.y); // extend the shaft collider to the ground
+          this.physics.addStaticBox(cx, h / 2, cz, w, h, d);
+          const hull = new THREE.Mesh(
+            new THREE.BoxGeometry(w, h, d),
+            new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+          );
+          hull.position.set(cx, h / 2, cz);
+          hull.castShadow = true;
+          this.group.add(hull);
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] clock_tower.glb failed to load:', err);
+      });
+
+    // ---- Avenue-street paving (uniform scale only — never stretched) ------
+    const roadSpots = [
+      { x: 60, z: -70, s: 0.05 }, // peak-house forecourt drive
+      { x: -370, z: -340, s: 0.09 }, // clock-tower plaza, meeting the Thar highway
+    ];
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/road_avenue.glb`)
+      .then((gltf) => {
+        for (const spot of roadSpots) {
+          const piece = gltf.scene.clone(true);
+          piece.scale.setScalar(spot.s); // uniform — no stretching
+          piece.position.set(spot.x, 0.02, spot.z); // road surface authored at model y=0
+          piece.updateMatrixWorld(true);
+          // re-centre XZ on the spot (y stays at surface level)
+          const b = new THREE.Box3().setFromObject(piece);
+          const c = b.getCenter(new THREE.Vector3());
+          piece.position.x += spot.x - c.x;
+          piece.position.z += spot.z - c.z;
+          piece.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) {
+              m.receiveShadow = true;
+              m.castShadow = false;
+            }
+          });
+          this.group.add(piece);
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] road_avenue.glb failed to load:', err);
+      });
   }
 
   private build3DGrassTufts(): void {
@@ -3129,13 +3146,14 @@ export class IndiaWorld {
           }
           const tris = (m.geometry.index ? m.geometry.index.count : verts) / 3;
           const cap = verts <= 50 ? 700 : verts <= 3000 ? 80 : verts <= 6000 ? 30 : 8;
-          // Soft-blended cards would sort badly across 1000+ instances — force cutout.
+          // Soft-blended cards would sort badly across 1000+ instances — force
+          // cutout, but keep the threshold low or the soft grass alpha vanishes.
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           for (const mat of mats) {
             const sm = mat as THREE.MeshStandardMaterial;
             if (sm.transparent && (sm.alphaTest ?? 0) < 0.1) {
               sm.transparent = false;
-              sm.alphaTest = 0.4;
+              sm.alphaTest = 0.12;
             }
           }
           variants.push({ geo, mat: m.material, tris, cap, placed: 0, mesh: null });
@@ -3589,32 +3607,30 @@ export class IndiaWorld {
         const rawBox = new THREE.Box3().setFromObject(model);
         const rawSize = rawBox.getSize(new THREE.Vector3());
         const maxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
-        // Scale circuit to a 360m x 360m F1 layout north of the city wall
-        const fitScale = 360 / maxHoriz;
+        // Scale circuit to a 600m x 600m F1 layout north of the city wall —
+        // the old 360m fit was too cramped for real-size vehicles.
+        const fitScale = 600 / maxHoriz;
         model.scale.setScalar(fitScale);
         model.updateMatrixWorld(true);
         const fittedBox = new THREE.Box3().setFromObject(model);
         const center = fittedBox.getCenter(new THREE.Vector3());
 
-        // Find the widest horizontal ground/track mesh (skipping deep underwater
-        // pilings that pull fittedBox.min.y down) so the F1 asphalt sits flush at y = 0.04.
-        let trackY = fittedBox.min.y;
-        let widestArea = 0;
-        const mBox = new THREE.Box3();
-        const mSize = new THREE.Vector3();
+        // The drivable ribbon (material PaletteMaterial002) defines the true
+        // asphalt level: sit its lowest point flush with the physics ground so
+        // cars drive ON the circuit instead of a road below the visible map.
+        let trackY = Infinity;
         model.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
-          mBox.setFromObject(m);
-          mBox.getSize(mSize);
-          const area = mSize.x * mSize.z;
-          if (area > widestArea && mSize.y < 12) {
-            widestArea = area;
-            trackY = mBox.min.y;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          if (mats.some((mat) => mat.name === 'PaletteMaterial002')) {
+            const b = new THREE.Box3().setFromObject(m);
+            if (Number.isFinite(b.min.y)) trackY = Math.min(trackY, b.min.y);
           }
         });
+        if (!Number.isFinite(trackY)) trackY = fittedBox.min.y;
 
-        model.position.set(-center.x, -trackY + 0.04, -620 - center.z);
+        model.position.set(-center.x, -trackY + 0.03, -620 - center.z);
         this.yasMarinaGroup.add(model);
         this.group.add(this.yasMarinaGroup);
       })

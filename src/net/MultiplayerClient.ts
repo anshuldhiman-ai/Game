@@ -6,6 +6,7 @@ import { buildVehicleVisual, type VehicleVisual } from '../entities/vehicle/Vehi
 import { findVehicle, VEHICLE_SPAWNS } from '../entities/vehicle/VehicleCatalogue';
 import type { VehicleDefinition } from '../entities/Vehicle';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { VEHICLE_SIZE_K } from '../physics/VehiclePhysics';
 import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
 import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
@@ -168,7 +169,9 @@ function getPassengerSeatList(id?: string): ReadonlyArray<[number, number, numbe
 
 export function getMultiSeatOffset(vehicleId: string | undefined, seatIndex: number): [number, number, number] {
   const list = getPassengerSeatList(vehicleId);
-  return list[Math.max(0, Math.min(list.length - 1, seatIndex - 1))] ?? list[0];
+  const s = list[Math.max(0, Math.min(list.length - 1, seatIndex - 1))] ?? list[0];
+  // seats are authored for unscaled vehicles — grow them with the fleet
+  return [s[0] * VEHICLE_SIZE_K, s[1] * VEHICLE_SIZE_K, s[2] * VEHICLE_SIZE_K];
 }
 
 export interface MultiSeatTarget {
