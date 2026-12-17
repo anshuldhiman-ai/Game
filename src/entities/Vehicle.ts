@@ -83,6 +83,16 @@ export class Vehicle {
     return this.physics.airborne;
   }
 
+  /** Seconds spent in the air on the current jump (0 on the ground). */
+  public get airTime(): number {
+    return this.physics.airTime;
+  }
+
+  /** Air time of the jump that just ended — valid on the `justLanded` frame. */
+  public get lastJumpAirTime(): number {
+    return this.physics.lastJumpAirTime;
+  }
+
   public get isAircraft(): boolean {
     return Boolean(this.definition.spec.flightMode);
   }
@@ -97,7 +107,13 @@ export class Vehicle {
   }
 
   private visual: VehicleVisual;
-  public readonly color?: number;
+  /** Current body colour — mutable so the garage can repaint at runtime. */
+  public color?: number;
+  /** Nitro boost multiplier while boosting (garage upgrades raise this). */
+  public boostMultiplier = 1.55;
+  private paintClones = new Map<THREE.Material, THREE.Material>();
+  private neonMesh: THREE.Mesh | null = null;
+  private readonly rideHeight: number;
   public readonly driveGroup = new THREE.Group();
   private prevPos = new THREE.Vector3();
   private physPos = new THREE.Vector3();
@@ -161,6 +177,7 @@ export class Vehicle {
     const resolvedSpawnY =
       spawnY ??
       Math.max(...spec.wheels.map((w) => w.suspensionRest + w.radius - w.mount[1])) + 0.05;
+    this.rideHeight = resolvedSpawnY;
 
     this.physics = new RapierVehicle(physics, spec, x, resolvedSpawnY, z, yaw);
 
@@ -235,7 +252,7 @@ export class Vehicle {
       }
     }
 
-    this.physics.engineBoost = this.boostActive ? 1.55 : 1;
+    this.physics.engineBoost = this.boostActive ? this.boostMultiplier : 1;
     this.physics.step(dt, effectiveControls);
 
     const t = this.physics.body.translation();
@@ -253,6 +270,75 @@ export class Vehicle {
 
   public setPerformanceTuning(tuning: VehiclePerformanceTuning | null): void {
     this.physics.setPerformanceTuning(tuning);
+  }
+
+  /**
+   * Runtime repaint for the garage. Matches body-ish materials by name or by
+   * clearcoat (makePaint's signature), skips glass/lights/tyres, and clones
+   * materials first so shared GLTF resources never bleed across vehicles.
+   */
+  public applyPaint(color: number): void {
+    this.color = color;
+    const col = new THREE.Color(color);
+    const skip = /glass|window|windshield|lamp|light|tyre|tire|wheel|chrome|neon|glow|emissive|afterburner|rotor|flame|smoke|fire/i;
+    const bodyish = /paint|body|shell|hood|roof|door|fender|bonnet|boot|trunk|panel|chassis|frame/i;
+    this.driveGroup.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const isArray = Array.isArray(mesh.material);
+      const mats: THREE.Material[] = isArray ? [...(mesh.material as THREE.Material[])] : [mesh.material as THREE.Material];
+      let changed = false;
+      const next = mats.map((m) => {
+        const name = (m.name ?? '').toLowerCase();
+        if (skip.test(name)) return m;
+        const phys = m as THREE.MeshPhysicalMaterial;
+        const isPaint = bodyish.test(name) || ((phys.clearcoat ?? 0) > 0.3 && (phys.transmission ?? 0) === 0);
+        if (!isPaint) return m;
+        let clone = this.paintClones.get(m);
+        if (!clone) {
+          clone = m.clone();
+          clone.name = m.name;
+          this.paintClones.set(m, clone);
+        }
+        (clone as THREE.MeshStandardMaterial).color.copy(col);
+        changed = true;
+        return clone;
+      });
+      if (changed) {
+        mesh.material = (isArray ? next : next[0]) as THREE.Material | THREE.Material[];
+      }
+    });
+  }
+
+  /** Garage neon underglow: a soft additive glow pad under the chassis. */
+  public setNeon(on: boolean, color = 0x22d3ee): void {
+    if (!on) {
+      if (this.neonMesh) {
+        this.neonMesh.removeFromParent();
+        this.neonMesh.geometry.dispose();
+        (this.neonMesh.material as THREE.Material).dispose();
+        this.neonMesh = null;
+      }
+      return;
+    }
+    if (!this.neonMesh) {
+      const geo = new THREE.PlaneGeometry(3.6, 6.6);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      this.neonMesh = new THREE.Mesh(geo, mat);
+      this.neonMesh.position.y = -this.rideHeight + 0.14;
+      this.neonMesh.renderOrder = 1;
+      this.driveGroup.add(this.neonMesh);
+    } else {
+      (this.neonMesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+    }
   }
 
   /** Rear tire contact points in world space, reused by persistent drift marks. */

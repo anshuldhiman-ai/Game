@@ -3510,7 +3510,26 @@ export class IndiaWorld {
         model.updateMatrixWorld(true);
         const fittedBox = new THREE.Box3().setFromObject(model);
         const center = fittedBox.getCenter(new THREE.Vector3());
-        model.position.set(-center.x, -fittedBox.min.y + 0.03, -620 - center.z);
+
+        // Find the widest horizontal ground/track mesh (skipping deep underwater
+        // pilings that pull fittedBox.min.y down) so the F1 asphalt sits flush at y = 0.04.
+        let trackY = fittedBox.min.y;
+        let widestArea = 0;
+        const mBox = new THREE.Box3();
+        const mSize = new THREE.Vector3();
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          mBox.setFromObject(m);
+          mBox.getSize(mSize);
+          const area = mSize.x * mSize.z;
+          if (area > widestArea && mSize.y < 12) {
+            widestArea = area;
+            trackY = mBox.min.y;
+          }
+        });
+
+        model.position.set(-center.x, -trackY + 0.04, -620 - center.z);
         this.yasMarinaGroup.add(model);
         this.group.add(this.yasMarinaGroup);
       })

@@ -708,6 +708,11 @@ export class GtaSystems {
     this.lastCrimeTime = this.elapsed;
   }
 
+  /** Current wanted stars (0..5) derived from the internal heat accumulator. */
+  public get wantedLevel(): number {
+    return Math.min(5, Math.floor(this.wantedHeat));
+  }
+
   public triggerWasted(): void {
     this.wastedTimer = 2.4;
     this.wastedOverlayEl.classList.add('visible');

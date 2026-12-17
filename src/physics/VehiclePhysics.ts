@@ -194,6 +194,8 @@ export class RapierVehicle {
   public airborne = false;
   /** Seconds spent off the ground in the current jump. */
   public airTime = 0;
+  /** Air time of the jump that just ended (set with `justLanded`). */
+  public lastJumpAirTime = 0;
   /** Downward speed at the moment of touchdown, m/s. 0 when not landing. */
   public landingSpeed = 0;
   /** True for the single step on which a jump ends. */
@@ -526,6 +528,7 @@ export class RapierVehicle {
       // after a real spell in the air.
       const wasJumping = this.airborne && this.airTime > 0.15;
       this.airborne = false;
+      this.lastJumpAirTime = wasJumping ? this.airTime : 0;
       this.airTime = 0;
       this.landingSpeed = wasJumping ? Math.max(0, -vel.y) : 0;
       this.landingImpact = THREE.MathUtils.clamp(this.landingSpeed / 14, 0, 1);

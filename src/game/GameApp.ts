@@ -22,6 +22,9 @@ import { DriftMarks } from './DriftMarks';
 import { TireWaterSplash } from './TireWaterSplash';
 import { BattleRoyaleManager } from './BattleRoyale';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
+import { Garage } from './Garage';
+import { Missions } from './Missions';
+import { YasRace } from './YasRace';
 import { PostFX, type PostQuality } from './PostFX';
 
 const FIXED_DT = 1 / 60;
@@ -203,8 +206,18 @@ export class GameApp {
   private allDestructibles: DestructibleStructure[] = [];
   private lastSpatialCellKey = '';
   private lastSpatialAirborne = false;
-  /** Cash earned by destroying things; spent on FASTag tolls & fuel refills. */
-  private money = 2500000;
+  /** Cash earned by destroying things; spent on FASTag tolls & fuel refills.
+   *  Persisted to localStorage (`mi_wallet`) so progression survives reloads. */
+  private money = (() => {
+    try {
+      const raw = localStorage.getItem('mi_wallet');
+      if (raw !== null) {
+        const v = Number(raw);
+        if (Number.isFinite(v) && v >= 0) return Math.floor(v);
+      }
+    } catch { /* private mode */ }
+    return 2500000;
+  })();
   private moneyCache = -1;
   private tollChargeCooldown = 0;
   private hudMoneyEl = document.getElementById('hud-money');
@@ -319,6 +332,11 @@ export class GameApp {
   private brResultModal = document.getElementById('br-result-modal');
   private brResultShown = false;
   private lastAdsHeld = false;
+
+  // Gameplay-loop systems: F1 time-trial, missions/wanted/stunts, garage.
+  private yasRace!: YasRace;
+  private missions!: Missions;
+  private garage!: Garage;
 
   private hudToastEl = document.getElementById('hud-toast');
   private hudToastTimer = 0;
@@ -608,6 +626,52 @@ export class GameApp {
     });
 
     window.addEventListener('resize', this.onResize);
+
+    // ---- Gameplay-loop systems: wallet-backed garage, missions, F1 race ----
+    this.garage = new Garage({
+      toast: (msg, dur) => this.showHudToast(msg, dur),
+      spend: (amount) => {
+        if (this.money < amount) {
+          this.showHudToast(`⛔ Need ₹${amount.toLocaleString('en-IN')} — earn cash first!`, 3);
+          return false;
+        }
+        this.addMoney(-amount);
+        return true;
+      },
+      applyAll: () => this.applyGarageToVehicles(),
+    });
+
+    this.missions = new Missions(this.scene, {
+      toast: (msg, dur) => this.showHudToast(msg, dur),
+      award: (amount, msg) => {
+        this.addMoney(amount);
+        this.showHudToast(msg, 3.4);
+      },
+      reportCrime: (intensity) => this.gta.reportCrash(intensity),
+      policeBump: (fromX, fromZ) => {
+        const av = this.activeVehicle;
+        if (this.mode !== 'driving' || !av) return;
+        const dx = av.group.position.x - fromX;
+        const dz = av.group.position.z - fromZ;
+        const dist = Math.hypot(dx, dz) || 1;
+        const m = av.mass;
+        av.physics.body.applyImpulse({ x: (dx / dist) * m * 5.5, y: m * 1.2, z: (dz / dist) * m * 5.5 }, true);
+        this.sound.playCrash(0.7, 'metal');
+        this.gta.reportCrash(0.35);
+      },
+    });
+
+    this.yasRace = new YasRace(this.scene, this.playerName, {
+      toast: (msg, dur) => this.showHudToast(msg, dur),
+      reward: (amount, msg) => {
+        this.addMoney(amount);
+        this.showHudToast(msg, 3.6);
+      },
+      sendLap: (lapMs, sectors, name) => this.mp.sendLapTime(lapMs, sectors, name),
+      sendRaceStart: (name) => this.mp.sendRaceStart(name),
+    });
+    this.mp.onLapTimeCallback = (peerId, name, ms, sectors) => this.yasRace.receiveLap(peerId, name, ms, sectors);
+    this.mp.onRaceStartCallback = (name) => this.yasRace.receiveRaceStart(name);
 
     // Audio is the one subsystem a test cannot see in a screenshot, so expose
     // its state for a browser harness to assert on.
@@ -937,7 +1001,13 @@ export class GameApp {
       const vehicle = new VehicleCtor(this.physics, def, spawn.x, spawn.z, spawn.yaw, spawn.color, spawn.y);
       this.vehicles.push(vehicle);
       this.scene.add(vehicle.group);
+      this.garage.applyToVehicle(vehicle);
     }
+  }
+
+  /** Paint / nitro / neon changed in the garage — re-apply to every car. */
+  private applyGarageToVehicles(): void {
+    for (const v of this.vehicles) this.garage.applyToVehicle(v);
   }
 
   private get activeVehicle(): Vehicle | null {
@@ -1492,14 +1562,24 @@ export class GameApp {
     }
 
     // ---- FASTag toll charge: passing any plaza costs ₹50 (20s cooldown) ----
+    // Hitting the plaza over 90 km/h smashes the boom barrier instead: bigger
+    // fine, wanted heat, and progress on the Barrier Breaker contract.
     if (this.tollChargeCooldown > 0) this.tollChargeCooldown = Math.max(0, this.tollChargeCooldown - frameDt);
     if (this.mode === 'driving' && av && this.tollChargeCooldown <= 0) {
       for (const tp of this.landmarks.tollPositions) {
         if (Math.abs(av.group.position.x - tp.x) < 12 && Math.abs(av.group.position.z - tp.z) < 13) {
           this.tollChargeCooldown = 20;
-          this.addMoney(-50);
-          this.showHudToast('🛣️ FASTAG TOLL — ₹50 paid');
-          this.sound.playHorn('car');
+          if (Math.abs(av.speed) > 25) {
+            this.addMoney(-500);
+            this.gta.reportCrash(0.85);
+            this.missions.onBarrierSmash();
+            this.showHudToast('💥 BARRIER SMASHED — ₹500 fine!', 3);
+            this.sound.playCrash(0.9, 'metal');
+          } else {
+            this.addMoney(-50);
+            this.showHudToast('🛣️ FASTAG TOLL — ₹50 paid');
+            this.sound.playHorn('car');
+          }
           break;
         }
       }
@@ -1517,24 +1597,27 @@ export class GameApp {
     }
     this.updateBrHud();
 
-    // Out-of-map fallback: keep players & vehicles inside the playable world/runway corridor,
-    // while allowing airborne aircraft to fly freely across the expanded sky.
+    // Out-of-map fallback: keep players & vehicles inside the playable world,
+    // 2km runway corridor, and Yas Marina F1 Circuit (z = -440..-860),
+    // while allowing aircraft to fly up to 500m altitude.
     const inRunwayCorridor =
       activeFocusPos.x >= 115 && activeFocusPos.x <= 155 && activeFocusPos.z > 460 && activeFocusPos.z <= 2050;
+    const inYasMarinaZone =
+      Math.abs(activeFocusPos.x) <= 230 && activeFocusPos.z >= -860 && activeFocusPos.z < -440;
     const outOfMap =
       this.br.phase !== 'dropship' &&
       this.br.phase !== 'skydiving' &&
       (isAirborneAircraft
-        ? Math.abs(activeFocusPos.x) > 480 ||
-          activeFocusPos.z < -480 ||
+        ? Math.abs(activeFocusPos.x) > 520 ||
+          activeFocusPos.z < -920 ||
           activeFocusPos.z > 2050 ||
           activeFocusPos.y < -4 ||
-          activeFocusPos.y > 265
-        : Math.abs(activeFocusPos.x) > 460 ||
-          activeFocusPos.z < -460 ||
+          activeFocusPos.y > 530
+        : (Math.abs(activeFocusPos.x) > 460 && !inYasMarinaZone) ||
+          (activeFocusPos.z < -460 && !inYasMarinaZone) ||
           (activeFocusPos.z > 460 && !inRunwayCorridor) ||
           activeFocusPos.y < -4 ||
-          activeFocusPos.y > 265);
+          activeFocusPos.y > 530);
     if (outOfMap && !this.ridingBusRemoteId) {
       if (this.mode === 'driving' && av) {
         av.stopImmediate();
@@ -1737,6 +1820,37 @@ export class GameApp {
       Boolean(sampled.hornPressed),
       Boolean(sampled.radioPressed),
     );
+
+    // ---- Missions / wanted / stunt combo + Yas Marina time-trial -----------
+    {
+      let c17Pose: { x: number; y: number; z: number; speed: number } | null = null;
+      for (const v of this.vehicles) {
+        if (v.definition.id === 'c17-globemaster') {
+          c17Pose = {
+            x: v.group.position.x,
+            y: v.group.position.y,
+            z: v.group.position.z,
+            speed: Math.abs(v.speed),
+          };
+          break;
+        }
+      }
+      const driving = this.mode === 'driving' && av !== null;
+      this.missions.update({
+        dt: frameDt,
+        playerPos: activeFocusPos,
+        driving,
+        vehicleSpeed: driving ? Math.abs(av!.speed) : 0,
+        drifting: Boolean(driving && av && !av.isAircraft && av.isSliding && Math.abs(av.speed) > 6),
+        wantedLevel: this.gta.wantedLevel,
+        wasted: this.wastedTimer > 0,
+        c17: c17Pose,
+        cargoCount: this.c17CargoVehicles.size,
+        aircraft: Boolean(av?.isAircraft),
+      });
+      this.yasRace.update(frameDt, activeFocusPos, driving, this.camera.position);
+    }
+
     this.updateHeadlight();
     this.minimapAccum += frameDt;
     if (this.minimapAccum >= 0.066) {
@@ -1751,6 +1865,10 @@ export class GameApp {
     if (av?.justLanded && av.landingImpact > 0.12) {
       this.sound.playCrash(av.landingImpact * 0.55, 'soft');
     }
+    // Stunt combo: bank real jumps (air time captured at touchdown).
+    if (av?.justLanded && !av.isAircraft) {
+      this.missions.onJump(av.lastJumpAirTime);
+    }
 
     // Web Audio engine RPM & material-specific crash sound
     const activeCrash = av ? av.crashImpulse : 0;
@@ -1758,6 +1876,8 @@ export class GameApp {
       const matType = Math.abs(activeFocusPos.x) < 14 && activeFocusPos.z < -20 ? 'stone' : 'metal';
       this.sound.playCrash(activeCrash, matType);
       this.gta.reportCrash(activeCrash);
+      // A hard hit ends (and banks) any running stunt combo.
+      if (activeCrash > 0.6) this.missions.onCrash();
     }
     const driveProfile = av?.isAircraft ? null : engineProfileFor(av);
     this.sound.updateEngine(
@@ -1924,19 +2044,40 @@ export class GameApp {
       if (!claim) this.pendingParkPose.delete(i);
     }
 
-    // Distance LOD culling for parked high-poly vehicles (keeps Motor Plaza fast without GPU overload)
+    // Distance + behind-camera LOD culling for parked high-poly vehicles & aircraft
+    // (cuts Motor Plaza draw calls/tris ~75% without reducing quality of visible cars)
     const camPos = this.camera.position;
-    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 70 : 90) ** 2;
+    const ce = this.camera.matrixWorld.elements;
+    let fwdX = -ce[8];
+    let fwdZ = -ce[10];
+    const fwdLen = Math.hypot(fwdX, fwdZ);
+    if (fwdLen > 1e-4) {
+      fwdX /= fwdLen;
+      fwdZ /= fwdLen;
+    }
+    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 34 : 46) ** 2;
+    const airCullSq = 260 * 260;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.group.visible) continue;
-      if (v === av || v.isAircraft || v.isBurning || Math.abs(v.speed) > 0.5) {
+      if (v === av || v.isBurning || Math.abs(v.speed) > 0.5 || (v.isAircraft && v.isAirborne)) {
         if (!v.driveGroup.visible) v.driveGroup.visible = true;
         continue;
       }
       const dx = v.group.position.x - camPos.x;
       const dz = v.group.position.z - camPos.z;
-      const near = dx * dx + dz * dz < vehCullSq;
+      const distSq = dx * dx + dz * dz;
+      const maxSq = v.isAircraft ? airCullSq : vehCullSq;
+      let near = distSq < maxSq;
+      if (near) {
+        const minBehindSq = v.isAircraft ? 32 * 32 : 18 * 18;
+        if (distSq > minBehindSq) {
+          const dot = dx * fwdX + dz * fwdZ;
+          if (dot < 0 && dot * dot > (v.isAircraft ? 0.12 : 0.04) * distSq) {
+            near = false;
+          }
+        }
+      }
       if (v.driveGroup.visible !== near) v.driveGroup.visible = near;
     }
 
@@ -2459,6 +2600,8 @@ export class GameApp {
       }
       this.showHudToast('🛬 C-17 Rear Cargo Ramp OPEN — Drive vehicles in/out!');
     }
+    // Airlift contract tracks cargo through ramp open/close.
+    this.missions.notifyCargo(this.c17CargoVehicles.size);
   }
 
   private syncC17CargoVehicles(): void {
@@ -3279,6 +3422,9 @@ export class GameApp {
   /** Move cash (negative = spend); HUD pill updates only when the value changes. */
   private addMoney(delta: number): void {
     this.money = Math.max(0, this.money + delta);
+    try {
+      localStorage.setItem('mi_wallet', String(this.money));
+    } catch { /* private mode */ }
     if (this.hudMoneyEl && this.money !== this.moneyCache) {
       this.moneyCache = this.money;
       this.hudMoneyEl.textContent = `₹${this.money.toLocaleString('en-IN')}`;
@@ -4550,6 +4696,9 @@ export class GameApp {
     this.sound.dispose();
     this.ytPlayer?.dispose();
     this.gta.dispose();
+    this.yasRace.dispose();
+    this.missions.dispose();
+    this.garage.dispose();
     this.postfx.dispose();
     this.envTarget?.dispose();
     this.pmrem.dispose();

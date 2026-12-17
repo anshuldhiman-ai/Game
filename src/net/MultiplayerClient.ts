@@ -207,6 +207,10 @@ export class MultiplayerClient {
   public onKoCallback?: (attackerName: string, victimName: string, x: number, z: number) => void;
   /** Bystander witness: someone else got slapped (play it at the victim). */
   public onSlapWitnessCallback?: (targetId: string, attackerName: string) => void;
+  /** A peer finished a Yas Marina lap — feeds the room-wide leaderboard. */
+  public onLapTimeCallback?: (peerId: string, name: string, ms: number, sectors: number[]) => void;
+  /** A peer started a flying lap on the circuit. */
+  public onRaceStartCallback?: (name: string) => void;
 
   constructor(
     scene: THREE.Scene,
@@ -354,6 +358,21 @@ export class MultiplayerClient {
 
     channel.on('broadcast', { event: 'world_reset_cars' }, () => {
       this.onResetCarsCallback?.();
+    });
+
+    channel.on('broadcast', { event: 'lap_time' }, ({ payload }) => {
+      const d = payload as { from?: string; name?: string; ms?: number; sectors?: number[] } | undefined;
+      if (!d || typeof d.from !== 'string' || typeof d.name !== 'string') return;
+      if (!Number.isFinite(d.ms) || (d.ms as number) <= 0) return;
+      const sectors = Array.isArray(d.sectors)
+        ? d.sectors.filter((s): s is number => typeof s === 'number' && Number.isFinite(s)).slice(0, 4)
+        : [];
+      this.onLapTimeCallback?.(d.from, d.name, d.ms as number, sectors);
+    });
+
+    channel.on('broadcast', { event: 'race_start' }, ({ payload }) => {
+      const d = payload as { name?: string } | undefined;
+      if (d && typeof d.name === 'string') this.onRaceStartCallback?.(d.name);
     });
 
     channel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
@@ -588,6 +607,26 @@ export class MultiplayerClient {
       type: 'broadcast',
       event: 'world_reset_cars',
       payload: {},
+    });
+  }
+
+  /** Finished Yas Marina lap → room-wide leaderboard. */
+  public sendLapTime(lapMs: number, sectors: number[], name: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'lap_time',
+      payload: { from: this.localId, name, ms: lapMs, sectors },
+    });
+  }
+
+  /** Started a flying lap — peers get a toast. */
+  public sendRaceStart(name: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'race_start',
+      payload: { name },
     });
   }
 
