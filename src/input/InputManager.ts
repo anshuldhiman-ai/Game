@@ -125,8 +125,12 @@ export class InputManager {
       return;
     }
     if (e.button === 0) {
-      this.fireQueued = true;
-      if (this.battleMode) {
+      // Never trigger weapons/bombs from touch camera drags or unlocked camera orbit drags.
+      // Touch users use the dedicated #touch-fire button or KeyX.
+      if (e.pointerType !== 'touch' && (this.battleMode || document.pointerLockElement === this.domElement)) {
+        this.fireQueued = true;
+      }
+      if (this.battleMode && e.pointerType !== 'touch') {
         this.fireHeld = true;
         if (document.pointerLockElement !== this.domElement) void this.toggleMouseMode();
         return;

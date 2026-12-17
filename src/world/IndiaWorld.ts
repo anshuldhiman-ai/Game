@@ -3510,7 +3510,7 @@ export class IndiaWorld {
         model.updateMatrixWorld(true);
         const fittedBox = new THREE.Box3().setFromObject(model);
         const center = fittedBox.getCenter(new THREE.Vector3());
-        model.position.set(-center.x, -fittedBox.min.y + 0.03, -690 - center.z);
+        model.position.set(-center.x, -fittedBox.min.y + 0.03, -620 - center.z);
         this.yasMarinaGroup.add(model);
         this.group.add(this.yasMarinaGroup);
       })

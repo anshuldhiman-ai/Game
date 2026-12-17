@@ -464,10 +464,10 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
   const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
 
   const seatAnchor = new THREE.Object3D();
-  const seatDrop = spec.label === 'F1 Racer' ? 0.14 : 0.16;
+  const seatDrop = spec.label === 'F1 Racer' ? 0.04 : 0.06;
   seatAnchor.position.set(
     entry.seat[0] * glbScale,
-    Math.max(0.16, entry.seat[1] * glbScale - seatDrop),
+    Math.max(0.14, entry.seat[1] * glbScale - seatDrop),
     entry.seat[2] * glbScale,
   );
   root.add(seatAnchor);
@@ -612,7 +612,7 @@ export function buildGlbJet(
   const seatAnchor = new THREE.Object3D();
   seatAnchor.position.set(
     entry.seat[0] * jetScale,
-    Math.max(0.28, entry.seat[1] * jetScale - 0.42),
+    Math.max(0.28, entry.seat[1] * jetScale - 0.16),
     entry.seat[2] * jetScale,
   );
   root.add(seatAnchor);

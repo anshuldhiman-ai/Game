@@ -328,7 +328,7 @@ export class GameApp {
     this.playerName = playerName;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.baseDpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    this.baseDpr = Math.min(window.devicePixelRatio || 1, 1.1);
     this.renderer.setPixelRatio(this.baseDpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
@@ -1924,9 +1924,9 @@ export class GameApp {
       if (!claim) this.pendingParkPose.delete(i);
     }
 
-    // Distance LOD culling for parked high-poly vehicles (tighter in Performance mode)
+    // Distance LOD culling for parked high-poly vehicles (keeps Motor Plaza fast without GPU overload)
     const camPos = this.camera.position;
-    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 85 : 125) ** 2;
+    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 70 : 90) ** 2;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.group.visible) continue;
@@ -1945,10 +1945,10 @@ export class GameApp {
 
     // 2D Spatial Hash Cell Visibility Culling (culls distant props/trees/houses)
     this.updateSpatialCulling(camPos.x, camPos.z, isAirborneAircraft);
-    this.world.yasMarinaGroup.visible = camPos.z < -220 || isAirborneAircraft;
+    this.world.yasMarinaGroup.visible = camPos.z < -120 || isAirborneAircraft;
 
-    // Throttle shadow map updates to every 2nd frame (~30Hz) to halve GPU shadow load.
-    if ((this.shadowFrameCounter++ & 1) === 0) {
+    // Throttle shadow map updates to every 3rd frame (~20Hz) to keep GPU cool & responsive.
+    if (this.shadowFrameCounter++ % 3 === 0) {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
@@ -3001,9 +3001,7 @@ export class GameApp {
         this.mode = 'driving';
         this.player.isSeated = true;
         vehicle.seatAnchor.add(this.player.group);
-        const isTightCabin =
-          vehicle.isAircraft || vehicle.definition.spec.label === 'F1 Racer';
-        this.player.group.position.set(0, isTightCabin ? -0.18 : -0.14, 0);
+        this.player.group.position.set(0, 0, 0);
         this.player.group.rotation.set(0, 0, 0);
         this.player.group.scale.setScalar(0.76);
       } else {
@@ -3808,6 +3806,8 @@ export class GameApp {
     const isNight = this.timeOfDayIndex === 3;
     const isSunset = this.timeOfDayIndex === 2;
     this.world.setNightMode(isNight || isSunset);
+    this.landmarks?.setNightMode(isNight || isSunset);
+    this.scene.environmentIntensity = isNight ? 0.55 : isSunset ? 0.85 : 1.05;
 
     if (this.timeOfDayIndex === 0) {
       this.sky.visible = true;
@@ -3822,7 +3822,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xfff2d6);
       this.sunLight.intensity = 1.65;
       this.hemiLight.intensity = 0.52;
-      this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.003);
+      this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.0019);
       this.renderer.toneMappingExposure = 0.76;
     } else if (this.timeOfDayIndex === 1) {
       this.sky.visible = true;
@@ -3837,7 +3837,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xffffff);
       this.sunLight.intensity = 1.75;
       this.hemiLight.intensity = 0.55;
-      this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0028);
+      this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0018);
       this.renderer.toneMappingExposure = 0.78;
     } else if (this.timeOfDayIndex === 2) {
       this.sky.visible = true;
@@ -3852,7 +3852,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xff9b54);
       this.sunLight.intensity = 1.5;
       this.hemiLight.intensity = 0.45;
-      this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0044);
+      this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0026);
       this.renderer.toneMappingExposure = 0.92;
     } else {
       // Night North (-Z): rich Navy Blue night sky with cool moonlight shadows
@@ -3865,7 +3865,7 @@ export class GameApp {
       this.sunLight.intensity = 0.42;
       this.hemiLight.color.setHex(0x284b8c);
       this.hemiLight.intensity = 0.34;
-      this.scene.fog = new THREE.FogExp2(0x0b1c3d, 0.0046);
+      this.scene.fog = new THREE.FogExp2(0x0b1c3d, 0.0028);
       this.renderer.toneMappingExposure = 0.85;
     }
     this.skyAtmosphere?.updateTimeOfDay(this.timeOfDayIndex, this.sunDirection);
@@ -4168,6 +4168,31 @@ export class GameApp {
 
     // North Gateway Highway -> Yas Marina F1 Circuit
     drawRoad(0, -360, 0, -550, 9.5, '#1e293b');
+
+    // Shortest-path GPS Route on road graph to Yas Marina F1 (0, -620)
+    const gpsFocus = this.mode === 'driving' && this.activeVehicle ? this.activeVehicle.group.position : this.player.group.position;
+    const gpsDistToF1 = Math.hypot(gpsFocus.x - 0, gpsFocus.z + 620);
+    if (gpsDistToF1 > 145) {
+      const routePts = this.computeShortestRoadPath(gpsFocus.x, gpsFocus.z, 0, -620);
+      if (routePts.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = Math.max(2.5, 4.2 * u);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([7 * u, 5 * u]);
+        ctx.beginPath();
+        const [sx, sy] = toMap(routePts[0][0], routePts[0][1]);
+        ctx.moveTo(sx, sy);
+        for (let i = 1; i < routePts.length; i++) {
+          const [px, py] = toMap(routePts[i][0], routePts[i][1]);
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Landmark Pins
     const drawPin = (wx: number, wz: number, bg: string, label: string) => {
       const [mx, my] = toMap(wx, wz);
@@ -4328,6 +4353,82 @@ export class GameApp {
     ctx.fillText('S', size / 2, size - 7 * u);
     ctx.fillText('W', 8 * u, size / 2 + 3 * u);
     ctx.fillText('E', size - 8 * u, size / 2 + 3 * u);
+  }
+
+  /**
+   * Dijkstra shortest-path router over the city & highway junction graph so
+   * players see live turn-by-turn GPS directions to Yas Marina F1 on the radar.
+   */
+  private computeShortestRoadPath(
+    startX: number,
+    startZ: number,
+    destX: number,
+    destZ: number,
+  ): Array<[number, number]> {
+    const nodes: Array<[number, number]> = [
+      [0, 14], [82, 14], [180, 14], [270, 14], [-82, 14], [-180, 14],
+      [0, -104], [82, -104], [-82, -104],
+      [0, -180], [180, -180], [-180, -180],
+      [0, -360], [180, -360], [-180, -360],
+      [0, -440], [0, -620],
+      [0, 96], [82, 96], [-82, 96],
+      [0, 180], [180, 180], [-180, 180],
+    ];
+    const edges: Array<[number, number]> = [
+      [0, 1], [1, 2], [2, 3], [0, 4], [4, 5],
+      [1, 7], [4, 8], [6, 7], [6, 8],
+      [6, 9], [9, 10], [9, 11], [2, 10], [5, 11], [7, 10], [8, 11],
+      [9, 12], [12, 13], [12, 14], [10, 13], [11, 14],
+      [12, 15], [15, 16],
+      [0, 17], [17, 18], [17, 19], [1, 18], [4, 19],
+      [17, 20], [20, 21], [20, 22], [2, 21], [5, 22],
+    ];
+
+    const findNearest = (x: number, z: number): number => {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < nodes.length; i++) {
+        const d = Math.hypot(nodes[i][0] - x, nodes[i][1] - z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      return best;
+    };
+
+    const sIdx = findNearest(startX, startZ);
+    const dIdx = findNearest(destX, destZ);
+    const n = nodes.length;
+    const dist = new Array<number>(n).fill(Infinity);
+    const prev = new Array<number>(n).fill(-1);
+    const vis = new Array<boolean>(n).fill(false);
+    dist[sIdx] = 0;
+
+    for (let iter = 0; iter < n; iter++) {
+      let u = -1;
+      for (let i = 0; i < n; i++) {
+        if (!vis[i] && (u === -1 || dist[i] < dist[u])) u = i;
+      }
+      if (u === -1 || u === dIdx || dist[u] === Infinity) break;
+      vis[u] = true;
+      for (const [a, b] of edges) {
+        const v = a === u ? b : b === u ? a : -1;
+        if (v === -1 || vis[v]) continue;
+        const w = Math.hypot(nodes[a][0] - nodes[b][0], nodes[a][1] - nodes[b][1]);
+        if (dist[u] + w < dist[v]) {
+          dist[v] = dist[u] + w;
+          prev[v] = u;
+        }
+      }
+    }
+
+    const path: Array<[number, number]> = [];
+    for (let cur = dIdx; cur !== -1; cur = prev[cur]) {
+      path.push(nodes[cur]);
+    }
+    path.reverse();
+    return [[startX, startZ], ...path];
   }
 
   /** Wire up the fullscreen explore map: minimap click opens it. */

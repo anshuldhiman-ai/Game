@@ -199,6 +199,13 @@ export class CityLandmarks {
     uRippleOrigin: { value: new THREE.Vector3(278, 0, 48) },
     uRippleSpeed: { value: 0 },
   };
+  private airportGlowMats: THREE.MeshStandardMaterial[] = [];
+
+  public setNightMode(night: boolean): void {
+    for (const m of this.airportGlowMats) {
+      m.emissiveIntensity = night ? 3.8 : 0.45;
+    }
+  }
 
   constructor(physics: PhysicsWorld) {
     this.physics = physics;
@@ -1295,8 +1302,6 @@ export class CityLandmarks {
 
     const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
-    const amberLightMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
-    const redLightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 
     // Connector road from East Perimeter Road (x = 82, z = 14) onto the Runway
     const conn = new THREE.Mesh(new THREE.PlaneGeometry(42, 14), connMat);
@@ -1348,15 +1353,41 @@ export class CityLandmarks {
     }
     track.add(dashMesh);
 
-    // Runway edge lights (instanced)
+    // Runway edge lights (instanced) + glowing night-mode emissives
+    const amberGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+    });
+    const greenGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+    });
+    const redGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+    });
+    const blueGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+    });
+    this.airportGlowMats.push(amberGlowMat, greenGlowMat, redGlowMat, blueGlowMat);
+
     const lightCount = 80;
-    const lightGeo = new THREE.BoxGeometry(0.32, 0.22, 0.32);
-    const edgeLights = new THREE.InstancedMesh(lightGeo, amberLightMat, lightCount * 2);
+    const lightGeo = new THREE.BoxGeometry(0.36, 0.24, 0.36);
+    const edgeLights = new THREE.InstancedMesh(lightGeo, amberGlowMat, lightCount * 2);
     let li = 0;
     for (let i = 0; i < lightCount; i++) {
       const lz = 20 + i * 25;
       for (const side of [-1, 1]) {
-        dDummy.position.set(rx + side * (rw / 2 + 0.6), 0.11, lz);
+        dDummy.position.set(rx + side * (rw / 2 + 0.6), 0.12, lz);
         dDummy.rotation.set(0, 0, 0);
         dDummy.updateMatrix();
         edgeLights.setMatrixAt(li++, dDummy.matrix);
@@ -1364,9 +1395,26 @@ export class CityLandmarks {
     }
     track.add(edgeLights);
 
+    // Green threshold approach lights at runway start (z = 2)
+    for (let kx = -9; kx <= 9; kx += 3) {
+      const gl = new THREE.Mesh(lightGeo, greenGlowMat);
+      gl.position.set(rx + kx, 0.14, 2);
+      track.add(gl);
+    }
+
+    // Blue taxiway edge lights along x = 152 (apron edge)
+    const taxiLights = new THREE.InstancedMesh(lightGeo, blueGlowMat, 18);
+    for (let i = 0; i < 18; i++) {
+      dDummy.position.set(152.2, 0.12, 24 + i * 12);
+      dDummy.rotation.set(0, 0, 0);
+      dDummy.updateMatrix();
+      taxiLights.setMatrixAt(i, dDummy.matrix);
+    }
+    track.add(taxiLights);
+
     // Red end-of-runway warning lights at z = 2005
     for (let kx = -9; kx <= 9; kx += 3) {
-      const rl = new THREE.Mesh(lightGeo, redLightMat);
+      const rl = new THREE.Mesh(lightGeo, redGlowMat);
       rl.position.set(rx + kx, 0.14, 2005);
       track.add(rl);
     }

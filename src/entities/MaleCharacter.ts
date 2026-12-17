@@ -367,8 +367,8 @@ export class MaleCharacter {
     if (ll) ll.rotation.x = 1.45;
     if (ru) ru.rotation.x = -1.45;
     if (rl) rl.rotation.x = 1.45;
-    if (spine) spine.rotation.x = 0.16;
-    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY - 0.34;
+    if (spine) spine.rotation.x = 0.12;
+    if (hips && this.glbHipsRestY !== null) hips.position.y = this.glbHipsRestY - 0.42;
   }
 
   private resetGlbSeatedPose(): void {
@@ -750,15 +750,16 @@ export class MaleCharacter {
 
     const len = Math.hypot(moveX, moveZ);
     this.isCrouching = Boolean(input.crouch) && (len > 0 || this.battleMode);
-    // Sprint is a latch: one Shift press keeps it on until pressed again.
+    if (len === 0) this.sprintLatched = false;
+    // Sprint is a latch: one Shift press keeps it on while moving.
     if (input.sprintPressed) this.sprintLatched = !this.sprintLatched;
     this.isSprinting = len > 0 && this.sprintLatched && !this.isCrouching;
     const targetSpeed = len > 0
       ? this.isCrouching
-        ? 1.8
+        ? 2.0
         : this.isSprinting
           ? SPRINT_SPEED
-          : 3.6
+          : 4.6
       : 0;
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 14));
 
