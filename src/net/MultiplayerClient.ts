@@ -123,17 +123,17 @@ export function isSupabaseConfigured(): boolean {
 }
 
 const HELI_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
-  [0.34, 0.56, 0.88],   // Seat 1: Co-pilot (front right)
-  [-0.38, 0.52, -0.05], // Seat 2: Rear left
-  [0.38, 0.52, -0.05],  // Seat 3: Rear right (max 4 total including pilot)
+  [0.34, 0.46, 0.88],   // Seat 1: Co-pilot (front right)
+  [-0.36, 0.42, -0.05], // Seat 2: Rear left
+  [0.36, 0.42, -0.05],  // Seat 3: Rear right (max 4 total including pilot)
 ];
 const RAFALE_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
-  [0, 0.72, 1.35],      // Seat 1: Tandem rear WSO cockpit (max 2 total including pilot)
+  [0, 0.56, 1.35],      // Seat 1: Tandem rear WSO cockpit (max 2 total including pilot)
 ];
 const B2_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
-  [0.44, 0.42, 1.55],   // Seat 1: Co-pilot (front right)
-  [-0.44, 0.42, 0.75],  // Seat 2: Rear left crew
-  [0.44, 0.42, 0.75],   // Seat 3: Rear right crew (max 4 total including pilot)
+  [0.42, 0.30, 1.55],   // Seat 1: Co-pilot (front right)
+  [-0.42, 0.30, 0.75],  // Seat 2: Rear left crew
+  [0.42, 0.30, 0.75],   // Seat 3: Rear right crew (max 4 total including pilot)
 ];
 const BUS_PASSENGER_SEATS: ReadonlyArray<[number, number, number]> = [
   [0.62, 0.42, 1.2],
@@ -1187,7 +1187,10 @@ export class MultiplayerClient {
     }
   }
 
-  public updateRemotes(dt: number): void {
+  public updateRemotes(
+    dt: number,
+    localVehicle?: { group: THREE.Object3D; vehicleId: string } | null,
+  ): void {
     const now = performance.now();
     // Fast follow: the interpolation cursor is already smooth, so this pass
     // only has to absorb micro-corrections and teleports — a tight time
@@ -1254,7 +1257,12 @@ export class MultiplayerClient {
             vis.seatAnchor.add(remote.character.group);
             remote.character.group.position.set(0, -0.14, 0);
             remote.character.group.rotation.set(0, 0, 0);
-            remote.character.group.scale.setScalar(0.76);
+            const tightSeat =
+              vid.startsWith('f1-') ||
+              vid === 'supercar' ||
+              vid === 'rafale' ||
+              vid === 'b2-bomber';
+            remote.character.group.scale.setScalar(tightSeat ? 0.58 : 0.62);
           }
           remote.character.playAnimation('Idle', dt);
 
@@ -1319,21 +1327,43 @@ export class MultiplayerClient {
         if (remote.vehicleBody) {
           remote.vehicleBody.setEnabled(false);
         }
+        const isRidingLocal =
+          t.ridingVehiclePeerId === this.localId && Boolean(localVehicle);
         const hostPeer = t.ridingVehiclePeerId ? this.remotes.get(t.ridingVehiclePeerId) : undefined;
+        if (isRidingLocal && localVehicle) {
+          // Attach passenger directly to our local aircraft/vehicle group so
+          // the pilot sees them in 0-lag lockstep with zero network interpolation delay.
+          remote.character.isSeated = true;
+          if (remote.character.group.parent !== localVehicle.group) {
+            localVehicle.group.add(remote.character.group);
+          }
+          const [sx, sy, sz] = getMultiSeatOffset(localVehicle.vehicleId, t.ridingSeatIndex ?? 1);
+          const tightSeat =
+            localVehicle.vehicleId === 'rafale' || localVehicle.vehicleId === 'b2-bomber';
+          remote.character.group.position.set(sx, sy - 0.44, sz);
+          remote.character.group.quaternion.identity();
+          remote.character.group.scale.setScalar(tightSeat ? 0.58 : 0.62);
+          remote.character.playAnimation('Idle', dt);
+          remote.character.group.getWorldPosition(_seatWorld);
+          remote.label.position.set(_seatWorld.x, _seatWorld.y + 1.75, _seatWorld.z);
+          continue;
+        }
         if (hostPeer && hostPeer.target.mode === 'driving' && isMultiSeatVehicle(hostPeer.target.vehicleId)) {
           remote.character.isSeated = true;
           if (remote.character.group.parent !== this.scene) {
             this.scene.add(remote.character.group);
           }
-          const [sx, sy, sz] = getMultiSeatOffset(hostPeer.target.vehicleId, t.ridingSeatIndex ?? 1);
-          const seatWorld = _seatWorld.set(sx, sy - 0.38, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
+          const hostVid = hostPeer.target.vehicleId;
+          const [sx, sy, sz] = getMultiSeatOffset(hostVid, t.ridingSeatIndex ?? 1);
+          const tightSeat = hostVid === 'rafale' || hostVid === 'b2-bomber';
+          const seatWorld = _seatWorld.set(sx, sy - 0.44, sz).applyQuaternion(hostPeer.vehicleGroup.quaternion);
           remote.character.group.position.copy(hostPeer.vehicleGroup.position).add(seatWorld);
           remote.character.group.quaternion.copy(hostPeer.vehicleGroup.quaternion);
-          remote.character.group.scale.setScalar(0.76);
+          remote.character.group.scale.setScalar(tightSeat ? 0.58 : 0.62);
           remote.character.playAnimation('Idle', dt);
           remote.label.position.set(
             remote.character.group.position.x,
-            remote.character.group.position.y + 1.9,
+            remote.character.group.position.y + 1.75,
             remote.character.group.position.z,
           );
           continue;
