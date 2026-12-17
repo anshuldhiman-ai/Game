@@ -657,7 +657,13 @@ export class GameApp {
         const m = av.mass;
         av.physics.body.applyImpulse({ x: (dx / dist) * m * 5.5, y: m * 1.2, z: (dz / dist) * m * 5.5 }, true);
         this.sound.playCrash(0.7, 'metal');
-        this.gta.reportCrash(0.35);
+        // Deliberately NOT reportCrash(): a cop ramming you is their crime,
+        // not yours — reporting it reset the decay timer and made wanted
+        // heat impossible to clear once interceptors reached you.
+      },
+      copDestroyed: (x, z) => {
+        // The cop is already removed from the list, so this cannot recurse.
+        this.triggerExplosion(new THREE.Vector3(x, 1.1, z), 9);
       },
     });
 
@@ -1174,7 +1180,11 @@ export class GameApp {
     // and helicopter passengers read the host's pose inside the fixed-step
     // loop below, so sampling remotes first removes a full frame of lag
     // between the vehicle you are riding and your own camera.
-    this.mp.updateRemotes(frameDt);
+    const localHost =
+      this.mode === 'driving' && avCheck
+        ? { group: avCheck.group, vehicleId: avCheck.definition.id }
+        : null;
+    this.mp.updateRemotes(frameDt, localHost);
 
     // Nearest drivable vehicle, measured to its door rather than its centre.
     const nearest = this.findNearestVehicle();
@@ -1277,7 +1287,7 @@ export class GameApp {
         this.player.group.quaternion.set(0, 0, 0, 1);
       } else {
         const seatLocal = this._scratchVecA
-          .set(busPose.seatLocal[0], busPose.seatLocal[1] - 0.38, busPose.seatLocal[2])
+          .set(busPose.seatLocal[0], busPose.seatLocal[1] - 0.44, busPose.seatLocal[2])
           .applyQuaternion(busPose.quat);
         this.player.group.position.set(
           busPose.pos.x + seatLocal.x,
@@ -1286,7 +1296,9 @@ export class GameApp {
         );
         this.player.yaw = busPose.yaw;
         this.player.group.quaternion.copy(busPose.quat);
-        this.player.group.scale.setScalar(0.76);
+        const tightSeat =
+          busPose.vehicleId === 'rafale' || busPose.vehicleId === 'b2-bomber';
+        this.player.group.scale.setScalar(tightSeat ? 0.58 : 0.62);
         this.player.playAnimation('Idle', frameDt);
       }
     } else {
@@ -2355,6 +2367,15 @@ export class GameApp {
       }
     }
 
+    // Police interceptors are shootable — 3 body shots destroy one.
+    const copHit = this.missions.damageCopAlongRay(muzzlePos, direction, bestDist, 34);
+    if (copHit) {
+      bestDist = muzzlePos.distanceTo(copHit);
+      hitPos = copHit;
+      this.sound.playCrash(0.45, 'metal');
+      this.spawnSlapEffect(copHit);
+    }
+
     // Tight ray check for pedestrians (no wide auto-aim cone)
     const pedProbe = new THREE.Vector3();
     for (let step = 2; step <= Math.min(48, bestDist); step += 2) {
@@ -2943,6 +2964,7 @@ export class GameApp {
     }
 
     // Real Rapier physics shockwave + visible damage & fire on nearby vehicles + destroy structures
+    this.missions.damageCopsInRadius(pos.x, pos.z, blastRadius, 150);
     for (const d of this.world.destructibles) {
       if (d.destroyed) continue;
       if (Math.hypot(d.cx - pos.x, d.cz - pos.z) < blastRadius + d.radius * 0.5) {
@@ -3144,9 +3166,15 @@ export class GameApp {
         this.mode = 'driving';
         this.player.isSeated = true;
         vehicle.seatAnchor.add(this.player.group);
-        this.player.group.position.set(0, 0, 0);
+        const vid = vehicle.definition.id;
+        const tightSeat =
+          vid.startsWith('f1-') ||
+          vid === 'supercar' ||
+          vid === 'rafale' ||
+          vid === 'b2-bomber';
+        this.player.group.position.set(0, tightSeat ? -0.14 : -0.10, 0);
         this.player.group.rotation.set(0, 0, 0);
-        this.player.group.scale.setScalar(0.76);
+        this.player.group.scale.setScalar(tightSeat ? 0.58 : 0.64);
       } else {
         this.activeIndex = -1;
         this.player.group.scale.setScalar(this.currentGiantScale);

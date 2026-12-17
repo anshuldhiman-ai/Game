@@ -20,6 +20,8 @@ export interface MissionsCallbacks {
   reportCrime(intensity: number): void;
   /** A police interceptor rammed the player: push the vehicle + crash FX. */
   policeBump(fromX: number, fromZ: number): void;
+  /** An interceptor was destroyed — GameApp plays the explosion FX here. */
+  copDestroyed(x: number, z: number): void;
 }
 
 export interface MissionsContext {
@@ -70,11 +72,15 @@ const RADAR_FINE = 1000;
 
 interface Cop {
   group: THREE.Group;
+  bodyMat: THREE.MeshStandardMaterial;
   lightRed: THREE.Mesh;
   lightBlue: THREE.Mesh;
   yaw: number;
   bumpCd: number;
   flash: number;
+  hp: number;
+  hitFlash: number;
+  ramCd: number;
 }
 
 export class Missions {
@@ -94,6 +100,7 @@ export class Missions {
   private readonly cops: Cop[] = [];
   private peakLevel = 0;
   private starsCache = -1;
+  private copSpawnCd = 0;
 
   // ---- stunt combo --------------------------------------------------------
   private comboScore = 0;
@@ -321,12 +328,19 @@ export class Missions {
   private updateWanted(dt: number, ctx: MissionsContext): void {
     const level = ctx.wantedLevel;
 
-    // maintain interceptor count: up to min(level, 3) cops
-    const want = Math.min(level, 3);
-    while (this.cops.length < want) this.spawnCop(ctx.playerPos);
-    if (this.cops.length > want) {
-      const cop = this.cops.pop()!;
-      this.removeCop(cop);
+    // Stand down only when heat is fully gone — dropping3→2 must not make a
+    // cop vanish mid-chase (that read as a pop/clash). Spawns trickle in one
+    // at a time so a heat spike doesn't pile three cars on top of you.
+    if (level === 0) {
+      while (this.cops.length > 0) this.removeCop(this.cops.pop()!);
+    } else if (!ctx.wasted && this.cops.length < Math.min(level, 3)) {
+      this.copSpawnCd = Math.max(0, this.copSpawnCd - dt);
+      if (this.copSpawnCd <= 0) {
+        this.spawnCop(ctx.playerPos);
+        this.copSpawnCd = 0.8;
+      }
+    } else {
+      this.copSpawnCd = Math.max(0, this.copSpawnCd - dt);
     }
 
     if (level > 0) {
@@ -353,10 +367,16 @@ export class Missions {
       cop.lightRed.visible = t;
       cop.lightBlue.visible = !t;
 
+      // hit flash decays back to the livery
+      if (cop.hitFlash > 0) {
+        cop.hitFlash = Math.max(0, cop.hitFlash - dt);
+        cop.bodyMat.emissive.setHex(cop.hitFlash > 0 ? 0x8b1a1a : 0x000000);
+      }
+
       const px = ctx.playerPos.x, pz = ctx.playerPos.z;
       let dx = px - cop.group.position.x;
       let dz = pz - cop.group.position.z;
-      const dist = Math.hypot(dx, dz);
+      let dist = Math.hypot(dx, dz);
       if (dist > 0.01) {
         dx /= dist;
         dz /= dist;
@@ -364,8 +384,22 @@ export class Missions {
       const speed = THREE.MathUtils.clamp(ctx.vehicleSpeed + 8, 20, 44);
       cop.group.position.x += dx * speed * dt;
       cop.group.position.z += dz * speed * dt;
-      cop.group.position.x = THREE.MathUtils.clamp(cop.group.position.x, -430, 430);
-      cop.group.position.z = THREE.MathUtils.clamp(cop.group.position.z, -860, 430);
+      // follow the player everywhere they can drive: world edges, the Yas
+      // zone (z −900) and the 2 km runway corridor (z → 2050)
+      cop.group.position.x = THREE.MathUtils.clamp(cop.group.position.x, -455, 455);
+      cop.group.position.z = THREE.MathUtils.clamp(cop.group.position.z, -900, 2050);
+
+      // never sit inside the player's car — hold a standoff radius
+      dx = px - cop.group.position.x;
+      dz = pz - cop.group.position.z;
+      dist = Math.hypot(dx, dz);
+      const minSep = 5.4;
+      if (dist < minSep && dist > 0.001) {
+        cop.group.position.x -= (dx / dist) * (minSep - dist);
+        cop.group.position.z -= (dz / dist) * (minSep - dist);
+        dist = minSep;
+      }
+
       const targetYaw = Math.atan2(dx, dz);
       let dy = targetYaw - cop.yaw;
       while (dy > Math.PI) dy -= Math.PI * 2;
@@ -374,19 +408,108 @@ export class Missions {
       cop.group.rotation.y = cop.yaw;
 
       cop.bumpCd = Math.max(0, cop.bumpCd - dt);
-      if (ctx.driving && dist < 4.6 && cop.bumpCd <= 0) {
+      if (ctx.driving && dist < minSep + 0.8 && cop.bumpCd <= 0) {
         cop.bumpCd = 1.6;
         this.cb.policeBump(cop.group.position.x, cop.group.position.z);
       }
+
+      // ramming them at speed damages the interceptor (they can be destroyed)
+      cop.ramCd = Math.max(0, cop.ramCd - dt);
+      if (ctx.driving && dist < minSep + 1.4 && ctx.vehicleSpeed > 13 && cop.ramCd <= 0) {
+        cop.ramCd = 1.1;
+        this.damageCop(cop, 40);
+      }
+    }
+
+    // keep interceptors from stacking inside each other
+    for (let i = 0; i < this.cops.length; i++) {
+      for (let j = i + 1; j < this.cops.length; j++) {
+        const a = this.cops[i].group.position;
+        const b = this.cops[j].group.position;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 4.4 && d > 0.001) {
+          const push = (4.4 - d) / 2;
+          a.x -= (dx / d) * push;
+          a.z -= (dz / d) * push;
+          b.x += (dx / d) * push;
+          b.z += (dz / d) * push;
+        }
+      }
+    }
+  }
+
+  /** Damage an interceptor; destroys it (and pays out) when hp runs out. */
+  private damageCop(cop: Cop, dmg: number): void {
+    const idx = this.cops.indexOf(cop);
+    if (idx < 0) return; // already destroyed
+    cop.hp -= dmg;
+    cop.hitFlash = 0.14;
+    cop.bodyMat.emissive.setHex(0x8b1a1a);
+    this.cb.reportCrime(0.3); // assaulting police escalates the heat
+    if (cop.hp > 0) return;
+    this.cops.splice(idx, 1);
+    const { x, z } = cop.group.position;
+    this.removeCop(cop);
+    this.cb.award(2500, '🚓 Interceptor destroyed! +₹2,500');
+    this.cb.copDestroyed(x, z); // explosion FX (cop is already gone — no recursion)
+  }
+
+  /**
+   * Battle-shot / missile ray hit test against interceptors. Returns the hit
+   * point (so the tracer can end there) or null.
+   */
+  public damageCopAlongRay(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist: number,
+    dmg: number,
+  ): THREE.Vector3 | null {
+    let best = maxDist;
+    let hit: THREE.Vector3 | null = null;
+    for (const cop of this.cops) {
+      const p = cop.group.position;
+      const toX = p.x - origin.x, toY = 1.2 - origin.y, toZ = p.z - origin.z;
+      const proj = toX * dir.x + toY * dir.y + toZ * dir.z;
+      if (proj <= 0.5 || proj >= best) continue;
+      const pt = origin.clone().addScaledVector(dir, proj);
+      const d = Math.hypot(pt.x - p.x, pt.z - p.z);
+      if (d < 2.5 && Math.abs(pt.y - 1.2) < 2.2) {
+        best = proj;
+        hit = pt;
+      }
+    }
+    if (hit) {
+      // damage the cop this ray actually hit (nearest wins)
+      let target: Cop | null = null;
+      let targetD = Infinity;
+      for (const cop of this.cops) {
+        const p = cop.group.position;
+        const d = Math.hypot(hit.x - p.x, hit.z - p.z);
+        if (d < 2.5 && d < targetD) { targetD = d; target = cop; }
+      }
+      if (target) this.damageCop(target, dmg);
+    }
+    return hit;
+  }
+
+  /** Grenade / missile blast damage against interceptors. */
+  public damageCopsInRadius(x: number, z: number, radius: number, dmg: number): void {
+    for (const cop of [...this.cops]) {
+      const p = cop.group.position;
+      if (Math.hypot(p.x - x, p.z - z) <= radius) this.damageCop(cop, dmg);
     }
   }
 
   private spawnCop(near: THREE.Vector3): void {
     const group = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(2.0, 1.1, 4.4),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.5, roughness: 0.35 }),
-    );
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      metalness: 0.5,
+      roughness: 0.35,
+      emissive: 0x000000,
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.1, 4.4), bodyMat);
     body.position.y = 0.85;
     body.castShadow = true;
     group.add(body);
@@ -415,15 +538,27 @@ export class Missions {
     lightBlue.position.set(0.45, 2.18, -0.2);
     group.add(lightBlue);
 
-    // spawn ~70 m away from the player at a random bearing
+    // spawn 65–95 m away at a random bearing — never right on top of you
     const ang = Math.random() * Math.PI * 2;
+    const dist = 65 + Math.random() * 30;
     group.position.set(
-      THREE.MathUtils.clamp(near.x + Math.sin(ang) * 70, -420, 420),
+      THREE.MathUtils.clamp(near.x + Math.sin(ang) * dist, -445, 445),
       0,
-      THREE.MathUtils.clamp(near.z + Math.cos(ang) * 70, -850, 420),
+      THREE.MathUtils.clamp(near.z + Math.cos(ang) * dist, -890, 2040),
     );
     this.group.add(group);
-    this.cops.push({ group, lightRed, lightBlue, yaw: 0, bumpCd: 0.8, flash: Math.random() });
+    this.cops.push({
+      group,
+      bodyMat,
+      lightRed,
+      lightBlue,
+      yaw: 0,
+      bumpCd: 0.8,
+      flash: Math.random(),
+      hp: 100,
+      hitFlash: 0,
+      ramCd: 0.5,
+    });
   }
 
   private removeCop(cop: Cop): void {
@@ -647,7 +782,7 @@ export class Missions {
       );
     }
     parts.push(
-      `<div class="note">Wanted stars rise with speeding, radar traps &amp; smashed barriers — interceptors chase you; clearing a spree pays up to ₹25,000.</div>`,
+      `<div class="note">Wanted stars rise with speeding, radar traps &amp; smashed barriers — interceptors chase you (shoot, ram or blast them for ₹2,500 each); clearing a spree pays up to ₹25,000.</div>`,
       `<div class="note">Drifts &amp; jumps build the stunt combo (up to ×5) — it banks automatically.</div>`,
     );
     const html = parts.join('');
