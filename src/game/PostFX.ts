@@ -58,25 +58,25 @@ const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
     sharpness: 0,
   },
   balanced: {
-    renderScale: 1.0,
+    renderScale: 0.92,
     msaa: 0,
     bloom: { strength: 0, radius: 0, threshold: 2.0 },
     ao: null,
     sharpness: 0,
   },
   high: {
-    renderScale: 1.0,
-    msaa: 2,
+    renderScale: 0.85,
+    msaa: 0,
     bloom: { strength: 0.44, radius: 0.54, threshold: 0.94 },
     ao: null,
-    sharpness: 0.18,
+    sharpness: 0.42,
   },
   quality: {
-    renderScale: 1.0,
-    msaa: 2,
+    renderScale: 0.88,
+    msaa: 0,
     bloom: { strength: 0.50, radius: 0.60, threshold: 0.90 },
-    ao: { radius: 0.42, blend: 0.48 },
-    sharpness: 0.26,
+    ao: null,
+    sharpness: 0.48,
   },
 };
 
@@ -111,20 +111,35 @@ const SpeedFXShader = {
     uniform vec2 uTexelSize;
     varying vec2 vUv;
 
+    vec3 safeHdr( vec3 c ) {
+      return vec3(
+        ( c.r >= 0.0 && c.r <= 24.0 ) ? c.r : 0.0,
+        ( c.g >= 0.0 && c.g <= 24.0 ) ? c.g : 0.0,
+        ( c.b >= 0.0 && c.b <= 24.0 ) ? c.b : 0.0
+      );
+    }
+
     void main() {
       vec2 dir = vUv - vec2( 0.5 );
       float dist2 = dot( dir, dir );
 
-      vec3 col = texture2D( tDiffuse, vUv ).rgb;
-      col = clamp( col, vec3( 0.0 ), vec3( 24.0 ) );
+      vec3 col = safeHdr( texture2D( tDiffuse, vUv ).rgb );
 
       if ( uSharpness > 0.001 ) {
-        vec3 n = texture2D( tDiffuse, vUv + vec2( 0.0, uTexelSize.y ) ).rgb;
-        vec3 s = texture2D( tDiffuse, vUv - vec2( 0.0, uTexelSize.y ) ).rgb;
-        vec3 e = texture2D( tDiffuse, vUv + vec2( uTexelSize.x, 0.0 ) ).rgb;
-        vec3 w = texture2D( tDiffuse, vUv - vec2( uTexelSize.x, 0.0 ) ).rgb;
+        // Spatial CAS (Contrast-Adaptive Sharpening + anti-ringing clamp) for
+        // crisp native-like reconstruction from lighter internal renderScale.
+        vec3 n = safeHdr( texture2D( tDiffuse, vUv + vec2( 0.0, uTexelSize.y ) ).rgb );
+        vec3 s = safeHdr( texture2D( tDiffuse, vUv - vec2( 0.0, uTexelSize.y ) ).rgb );
+        vec3 e = safeHdr( texture2D( tDiffuse, vUv + vec2( uTexelSize.x, 0.0 ) ).rgb );
+        vec3 w = safeHdr( texture2D( tDiffuse, vUv - vec2( uTexelSize.x, 0.0 ) ).rgb );
+        vec3 minC = min( col, min( min( n, s ), min( e, w ) ) );
+        vec3 maxC = max( col, max( max( n, s ), max( e, w ) ) );
+        float minL = dot( minC, vec3( 0.2126, 0.7152, 0.0722 ) );
+        float maxL = dot( maxC, vec3( 0.2126, 0.7152, 0.0722 ) );
+        float amp = sqrt( clamp( min( minL, max( 0.0, 1.0 - maxL ) ) / max( maxL, 0.0001 ), 0.0, 1.0 ) );
         vec3 blur = ( n + s + e + w ) * 0.25;
-        col = max( vec3( 0.0 ), col + ( col - blur ) * uSharpness );
+        vec3 sharp = col + ( col - blur ) * ( uSharpness * ( 0.45 + 0.85 * amp ) );
+        col = clamp( sharp, minC, maxC );
       }
 
       if ( uIntensity > 0.002 ) {

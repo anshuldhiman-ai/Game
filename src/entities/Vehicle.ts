@@ -106,6 +106,8 @@ export class Vehicle {
 
   private boostActive = false;
   public fuel = 100;
+  public cargoRampOpen = true;
+  private cargoRampCurrent = 1;
   public damageHits = 0;
   public isBurning = false;
   private fireGroup: THREE.Group | null = null;
@@ -199,6 +201,19 @@ export class Vehicle {
     this.fuel = 100;
   }
 
+  public toggleCargoRamp(): boolean {
+    this.cargoRampOpen = !this.cargoRampOpen;
+    return this.cargoRampOpen;
+  }
+
+  /** Reset/repair damage and fire on this single vehicle without refilling fuel. */
+  public repairOnly(): void {
+    this.setDamageLevel(0);
+    const t = this.physics.body.translation();
+    this.physics.teleportTo(t.x, Math.max(0.8, t.y + 0.9), t.z, this.yaw);
+    this.setDoor(false);
+  }
+
   /** Step the physics. Call once per fixed timestep. */
   public step(dt: number, controls: VehicleControls): void {
     this.prevPos.copy(this.physPos);
@@ -214,6 +229,7 @@ export class Vehicle {
         effectiveControls = {
           ...controls,
           throttle: 0,
+          brake: this.physics.forwardSpeed > 0.5 ? controls.brake : 0,
           climb: 0,
         };
       }
@@ -229,6 +245,7 @@ export class Vehicle {
 
     this.syncWheels(dt);
     this.syncDoorVisual(dt);
+    this.syncCargoRamp(dt);
     this.syncDetails(dt);
     this.updateFireAnimation(dt);
     this.updateExhaustBackfire(dt);
@@ -323,22 +340,26 @@ export class Vehicle {
         const specIdx = w.specIndex ?? i;
         if (specIdx >= spec.wheels.length) continue;
         const state = this.physics.wheelVisual(specIdx);
-        const rotation = tuned
-          ? (this.wheelSpin[specIdx] +=
-              (this.physics.forwardSpeed / spec.wheels[specIdx].radius) * dt)
-          : state.rotation;
-        if (!tuned) this.wheelSpin[specIdx] = state.rotation;
+        // Always integrate wheel spin from actual ground speed so GLB wheels
+        // (Fortuner, Defender, etc.) rotate smoothly even across suspension bumps.
+        const radius = Math.max(0.15, spec.wheels[specIdx].radius);
+        const speedSpin = (this.physics.forwardSpeed / radius) * dt;
+        const rotation =
+          tuned || Math.abs(this.physics.forwardSpeed) > 0.04
+            ? (this.wheelSpin[specIdx] += speedSpin)
+            : (this.wheelSpin[specIdx] = state.rotation);
         const smoothSusp = THREE.MathUtils.lerp(
           this.wheelSuspSmooth[specIdx] ?? w.restLen,
           state.suspension,
-          Math.min(1, dt * 26),
+          Math.min(1, dt * 14),
         );
         this.wheelSuspSmooth[specIdx] = smoothSusp;
-        const travel = THREE.MathUtils.clamp(
+        const rawTravel = THREE.MathUtils.clamp(
           (w.restLen - smoothSusp) / scale,
           -0.04,
           (spec.maxSuspensionTravel * 0.72) / scale,
         );
+        const travel = Math.abs(rawTravel) < 0.003 ? 0 : rawTravel;
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);
         _wheelSteerQ.setFromAxisAngle(w.up, state.steer);
         _wheelSpinQ.setFromAxisAngle(w.axle, rotation);
@@ -400,6 +421,19 @@ export class Vehicle {
       // Negative rotation about Y swings the panel outward on the right (+X).
       door.pivot.rotation.y = -door.sign * amount * door.maxAngle;
     }
+  }
+
+  private syncCargoRamp(dt: number): void {
+    const pivot = this.visual.cargoRampPivot;
+    if (!pivot) return;
+    const target = this.cargoRampOpen ? 1 : 0;
+    this.cargoRampCurrent = THREE.MathUtils.lerp(
+      this.cargoRampCurrent,
+      target,
+      Math.min(1, dt * 3.5),
+    );
+    // Open = +0.34 rad (lowered onto ground), Closed = 0.0 rad (flush in modeled closed state)
+    pivot.rotation.x = THREE.MathUtils.lerp(0.0, 0.34, this.cargoRampCurrent);
   }
 
   private syncDetails(dt: number): void {

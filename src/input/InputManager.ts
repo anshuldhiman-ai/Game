@@ -4,8 +4,8 @@ export class InputManager {
   public cameraYaw = 0;
   /** True while a fullscreen UI (explore map) is open — blocks game input. */
   public uiBlocked = false;
-  public cameraPitch = 0.24;
-  public cameraDistance = 6.5;
+  public cameraPitch = 0.18;
+  public cameraDistance = 5.0;
   public cameraSensitivity = 1.0;
   public isDragging = false;
   private isTouchDevice = false;
@@ -153,7 +153,7 @@ export class InputManager {
     this.lastPointerY = e.clientY;
 
     this.cameraYaw -= dx * 0.0055 * this.cameraSensitivity;
-    this.cameraPitch = Math.max(0.12, Math.min(1.15, this.cameraPitch + dy * 0.0045 * this.cameraSensitivity));
+    this.cameraPitch = Math.max(-0.55, Math.min(1.15, this.cameraPitch + dy * 0.0045 * this.cameraSensitivity));
   };
 
   public async toggleMouseMode(): Promise<void> {

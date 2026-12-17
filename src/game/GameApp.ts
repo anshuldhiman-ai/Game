@@ -19,6 +19,7 @@ import { MonsoonWeather } from '../world/MonsoonWeather';
 import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { WetSurfaces } from '../world/WetSurfaces';
 import { DriftMarks } from './DriftMarks';
+import { TireWaterSplash } from './TireWaterSplash';
 import { BattleRoyaleManager } from './BattleRoyale';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { PostFX, type PostQuality } from './PostFX';
@@ -26,10 +27,11 @@ import { PostFX, type PostQuality } from './PostFX';
 const FIXED_DT = 1 / 60;
 
 /** Audio profile the engine synth uses, chosen by vehicle class. */
-type EngineProfile = 'rickshaw' | 'car' | 'bus' | null;
+type EngineProfile = 'rickshaw' | 'car' | 'bus' | 'f1' | null;
 
 function engineProfileFor(v: Vehicle | null): EngineProfile {
   if (!v) return null;
+  if (v.definition.id.startsWith('f1-')) return 'f1';
   if (v.definition.id === 'auto' || v.definition.id === 'minitruck') return 'rickshaw';
   if (v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'scania' || v.definition.id === 'bulldozer') return 'bus';
   return 'car';
@@ -101,6 +103,7 @@ export class GameApp {
   /** Rain response for the world's opaque surfaces. */
   private wet = new WetSurfaces();
   private driftMarks!: DriftMarks;
+  private tireSplashes!: TireWaterSplash;
 
   /** Every drivable vehicle in the world. */
   private vehicles: Vehicle[] = [];
@@ -167,7 +170,18 @@ export class GameApp {
     age: number;
     isBomb: boolean;
     blastRadius: number;
+    ownerVehicle?: Vehicle | null;
   }> = [];
+  private c17CargoVehicles = new Map<
+    Vehicle,
+    { carrier: Vehicle; localOffset: THREE.Vector3; localYaw: number }
+  >();
+  private hudRefuelBtn = document.getElementById('hud-refuel-btn') as HTMLButtonElement | null;
+  private hudRampBtn = document.getElementById('hud-ramp-btn') as HTMLButtonElement | null;
+  private refuelPromptEl = document.getElementById('refuel-prompt');
+  private refuelPromptDescEl = document.getElementById('refuel-prompt-desc');
+  private refuelPayBtn = document.getElementById('refuel-pay-btn') as HTMLButtonElement | null;
+  private refuelCancelBtn = document.getElementById('refuel-cancel-btn') as HTMLButtonElement | null;
   private slapEffects: Array<{ ring: THREE.Mesh; age: number }> = [];
   private grenadeCooking = false;
   private grenadeFuse = 0;
@@ -184,12 +198,13 @@ export class GameApp {
   private fireCooldown = 0;
   private fuelStationCooldown = 0;
   private emaFrameMs = 16.6;
+  private elapsedTime = 0;
   private spatialCells = new Map<string, DestructibleStructure[]>();
   private allDestructibles: DestructibleStructure[] = [];
   private lastSpatialCellKey = '';
   private lastSpatialAirborne = false;
   /** Cash earned by destroying things; spent on FASTag tolls & fuel refills. */
-  private money = 500;
+  private money = 2500000;
   private moneyCache = -1;
   private tollChargeCooldown = 0;
   private hudMoneyEl = document.getElementById('hud-money');
@@ -307,6 +322,7 @@ export class GameApp {
 
   private hudToastEl = document.getElementById('hud-toast');
   private hudToastTimer = 0;
+  private shadowFrameCounter = 0;
 
   constructor(container: HTMLElement, playerName: string, initialQuality?: Exclude<PostQuality, 'off'>) {
     this.playerName = playerName;
@@ -317,6 +333,7 @@ export class GameApp {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     // KTX2/Meshopt car GLBs need the renderer to pick a transcode path.
@@ -327,6 +344,8 @@ export class GameApp {
     this.scene.fog = new THREE.FogExp2(0xc7dce8, 0.0038);
     this.driftMarks = new DriftMarks();
     this.scene.add(this.driftMarks.group);
+    this.tireSplashes = new TireWaterSplash();
+    this.scene.add(this.tireSplashes.group);
 
     // near=0.5 (was 0.1): the depth buffer's precision at 300-800m scales with
     // near², so a tighter near plane kills the long-range z-fighting between
@@ -483,7 +502,36 @@ export class GameApp {
     document.getElementById('hud-reset-cars-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       (e.currentTarget as HTMLButtonElement).blur();
-      this.resetAllCars(true);
+      if (this.mode === 'driving' && this.activeVehicle) {
+        this.resetCurrentCar();
+      } else {
+        this.resetAllCars(true);
+      }
+    });
+    this.hudRefuelBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.openRefuelPrompt();
+    });
+    this.refuelPayBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.executePaidRefuel();
+    });
+    this.refuelCancelBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.refuelPromptEl) this.refuelPromptEl.hidden = true;
+    });
+    this.hudRampBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.toggleNearestC17Ramp();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyK' && !e.repeat) {
+        const t = e.target as HTMLElement | null;
+        if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA') return;
+        this.toggleNearestC17Ramp();
+      }
     });
     this.volGameInput?.addEventListener('input', () => {
       const pct = Number(this.volGameInput!.value);
@@ -722,7 +770,9 @@ export class GameApp {
     this.scene.add(this.crowd.group);
 
     this.player = new MaleCharacter(this.physics);
-    this.player.teleport(12, 0.15, 112);
+    this.player.teleport(255, 0.25, 62);
+    this.camera.position.set(255, 4.2, 52);
+    this.camera.lookAt(255, 1.2, 62);
     this.scene.add(this.player.group);
 
     this.spawnVehicles();
@@ -730,22 +780,43 @@ export class GameApp {
     void this.spawnAITraffic;
     this.buildSpatialCullingIndex();
 
-    onProgress?.(74, 'Decoding 3D vehicle models...');
-    await awaitAllVehicleModels((done, total) => {
-      const pct = 74 + Math.round((done / Math.max(1, total)) * 12);
-      onProgress?.(pct, `Preparing 3D models (${done}/${total})...`);
-    });
+    // Keep Step 3 launch <= 2-3s on refresh by capping decode wait at 1.2s;
+    // remaining models decode smoothly in the background at 1/65ms.
+    onProgress?.(74, 'Preparing vehicles...');
+    await Promise.race([
+      awaitAllVehicleModels((done, total) => {
+        const pct = 74 + Math.round((done / Math.max(1, total)) * 8);
+        onProgress?.(pct, `Preparing vehicles (${done}/${total})...`);
+      }),
+      new Promise<void>((r) => window.setTimeout(r, 1200)),
+    ]);
 
-    onProgress?.(86, 'Pre-compiling GPU shaders...');
+    onProgress?.(78, 'Preparing graphics...');
     await yieldFrame();
-    this.renderer.compile(this.scene, this.camera);
+    const rendererAny = this.renderer as THREE.WebGLRenderer & {
+      compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<void>;
+    };
+    if (typeof rendererAny.compileAsync === 'function') {
+      await Promise.race([
+        rendererAny.compileAsync(this.scene, this.camera),
+        new Promise<void>((r) => window.setTimeout(r, 900)),
+      ]);
+    } else {
+      this.renderer.compile(this.scene, this.camera);
+    }
 
-    onProgress?.(90, 'Connecting to multiplayer room...');
+    onProgress?.(88, 'Connecting to room...');
     await yieldFrame();
     const res = await this.mp.connect(roomCode, this.playerName);
     if (!res.ok) {
       return res;
     }
+
+    // Quick 1-frame pre-warm (keeps total launch <= 5s)
+    onProgress?.(96, 'Entering world...');
+    this.postfx.render(FIXED_DT);
+    await yieldFrame();
+
     onProgress?.(100, 'Entering world!');
     this.addMoney(0); // paint the starting balance into the HUD pill
     this.sound.unlock(); // join click is a user gesture — resume audio & warm caches
@@ -880,6 +951,7 @@ export class GameApp {
     const now = performance.now();
     const frameDt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
+    this.elapsedTime += frameDt;
 
     // FPS counter
     this.fpsFrames++;
@@ -998,7 +1070,11 @@ export class GameApp {
     this.initHdrDetection();
     }
     if (sampled.resetCarsPressed) {
-      this.resetAllCars(true);
+      if (this.mode === 'driving' && this.activeVehicle) {
+        this.resetCurrentCar();
+      } else {
+        this.resetAllCars(true);
+      }
     }
     if (sampled.weatherTogglePressed) {
       const raining = !this.monsoon.active;
@@ -1080,11 +1156,19 @@ export class GameApp {
     // Fixed-timestep physics loop to eliminate road jitter
     this.physicsAccumulator += frameDt;
     while (this.physicsAccumulator >= FIXED_DT) {
-      // Every vehicle steps every frame: parked cars still need to settle on
-      // their suspension and get shoved if something hits them.
+      // Every active, nearby, or moving vehicle steps full 60Hz suspension physics;
+      // distant stationary parked vehicles (>42m away) sleep after settling to save ~80% Rapier raycasts.
+      const activeVeh = this.activeVehicle;
+      const focusX = this.mode === 'driving' && activeVeh ? activeVeh.group.position.x : this.player.group.position.x;
+      const focusZ = this.mode === 'driving' && activeVeh ? activeVeh.group.position.z : this.player.group.position.z;
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         const driven = this.mode === 'driving' && i === this.activeIndex;
+        if (!driven && !v.isBurning && Math.abs(v.speed) < 0.25 && this.elapsedTime > 2.5) {
+          const dx = v.group.position.x - focusX;
+          const dz = v.group.position.z - focusZ;
+          if (dx * dx + dz * dz > 42 * 42) continue;
+        }
         v.setPerformanceTuning(driven && this.speedCheatEnabled ? this.speedCheatTuning : null);
         v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
       }
@@ -1142,8 +1226,10 @@ export class GameApp {
     for (const v of this.vehicles) v.interpolate(alpha);
     if (this.mode === 'driving' && this.activeVehicle) {
       this.driftMarks.update(this.activeVehicle);
+      this.tireSplashes.update(frameDt, this.activeVehicle, this.wet.amount);
     } else {
       this.driftMarks.update(null);
+      this.tireSplashes.update(frameDt, null, this.wet.amount);
     }
 
     // ---- Interaction prompt -------------------------------------------------
@@ -1267,18 +1353,30 @@ export class GameApp {
         this.hudFuelWrapEl.classList.toggle('critical', fuelVal < 10);
         if (fuelVal < 15 && fuelVal > 0 && !this.lowFuelWarned) {
           this.lowFuelWarned = true;
-          this.showHudToast('⚠️ Low Fuel! Visit Bharat Petroleum or Helipad to refuel.');
+          this.openRefuelPrompt();
         }
         if (fuelVal <= 0 && !this.outOfFuelWarned) {
           this.outOfFuelWarned = true;
-          this.showHudToast('⛽ Out of fuel! Coasting...');
+          this.openRefuelPrompt();
         }
         if (fuelVal >= 20) {
           this.lowFuelWarned = false;
           this.outOfFuelWarned = false;
         }
+        if (this.hudRefuelBtn) {
+          this.hudRefuelBtn.hidden = fuelVal >= 98;
+        }
       }
     }
+    if (this.hudRefuelBtn && (this.mode !== 'driving' || !av)) {
+      this.hudRefuelBtn.hidden = true;
+      if (this.refuelPromptEl && !this.refuelPromptEl.hidden) this.refuelPromptEl.hidden = true;
+    }
+    if (this.hudRampBtn) {
+      const nearC17 = this.findNearestC17(26) !== null;
+      this.hudRampBtn.hidden = !nearC17;
+    }
+    this.syncC17CargoVehicles();
 
     if (this.hudToastTimer > 0) {
       this.hudToastTimer = Math.max(0, this.hudToastTimer - frameDt);
@@ -1304,13 +1402,15 @@ export class GameApp {
     }
 
     const remotePosList = this.mp.getRemoteMapPositions();
+    const activeSpeed = this.mode === 'driving' && av ? av.speed : 0;
     (
       this.landmarks.update as (
         dt: number,
         focusPos?: THREE.Vector3,
         remotePositions?: Array<{ x: number; z: number }>,
+        focusSpeed?: number,
       ) => void
-    )(frameDt, activeFocusPos, remotePosList);
+    )(frameDt, activeFocusPos, remotePosList, activeSpeed);
 
     // Refuel & Repair Pads:
     // - Ground vehicles: Bharat Petroleum (56, 68)
@@ -1322,6 +1422,33 @@ export class GameApp {
       const fuelRaw = (av as unknown as { fuel?: number }).fuel;
       const needsFuel = typeof fuelRaw === 'number' && fuelRaw < 99;
       const needsService = av.damageHits > 0 || av.isBurning || needsFuel;
+
+      // Auto-refill anywhere when fuel hits empty:
+      // Cars/SUVs/F1/Auto/Bulldozer: Petrol ₹100/L | Buses: Diesel ₹90/L | Aircraft: Jet Fuel ₹20,000/L
+      if (typeof fuelRaw === 'number' && fuelRaw <= 0 && this.fuelStationCooldown <= 0) {
+        const isBus =
+          av.definition.id === 'bus' ||
+          av.definition.id === 'bus-v2' ||
+          av.definition.id === 'scania';
+        const pricePerLitre = av.isAircraft ? 20000 : isBus ? 90 : 100;
+        const tankLitres = av.isAircraft ? 25 : isBus ? 40 : 30;
+        const fuelLabel = av.isAircraft ? 'Jet Fuel' : isBus ? 'Diesel' : 'Petrol';
+        if (this.money >= pricePerLitre) {
+          const litres = Math.min(tankLitres, Math.floor(this.money / pricePerLitre));
+          const cost = litres * pricePerLitre;
+          this.addMoney(-cost);
+          (av as unknown as { fuel: number }).fuel = Math.min(100, (litres / tankLitres) * 100);
+          this.fuelStationCooldown = 3;
+          this.lowFuelWarned = false;
+          this.outOfFuelWarned = false;
+          this.showHudToast(
+            `⛽ Auto-Refilled ${litres}L ${fuelLabel} @ ₹${pricePerLitre.toLocaleString('en-IN')}/L (-₹${cost.toLocaleString('en-IN')})`,
+          );
+        } else {
+          this.fuelStationCooldown = 4;
+          this.showHudToast(`⛔ Out of ${fuelLabel}! Need ₹${pricePerLitre.toLocaleString('en-IN')}/L`);
+        }
+      }
 
       if (
         !av.isAircraft &&
@@ -1647,7 +1774,7 @@ export class GameApp {
               av.definition.id === 'bulldozer'
                 ? 0.72
                 : av.definition.id.startsWith('f1-')
-                  ? 1.78
+                  ? 1.0
                   : av.definition.id === 'supercar'
                     ? 1.32
                     : av.definition.id === 'scania'
@@ -1797,8 +1924,9 @@ export class GameApp {
       if (!claim) this.pendingParkPose.delete(i);
     }
 
-    // Distance LOD culling for parked high-poly vehicles (>165m away)
+    // Distance LOD culling for parked high-poly vehicles (tighter in Performance mode)
     const camPos = this.camera.position;
+    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 85 : 125) ** 2;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.group.visible) continue;
@@ -1808,7 +1936,7 @@ export class GameApp {
       }
       const dx = v.group.position.x - camPos.x;
       const dz = v.group.position.z - camPos.z;
-      const near = dx * dx + dz * dz < 165 * 165;
+      const near = dx * dx + dz * dz < vehCullSq;
       if (v.driveGroup.visible !== near) v.driveGroup.visible = near;
     }
 
@@ -1817,6 +1945,12 @@ export class GameApp {
 
     // 2D Spatial Hash Cell Visibility Culling (culls distant props/trees/houses)
     this.updateSpatialCulling(camPos.x, camPos.z, isAirborneAircraft);
+    this.world.yasMarinaGroup.visible = camPos.z < -220 || isAirborneAircraft;
+
+    // Throttle shadow map updates to every 2nd frame (~30Hz) to halve GPU shadow load.
+    if ((this.shadowFrameCounter++ & 1) === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     // Speed-driven smear and lens vignette, then the post chain itself (or the
     // plain forward render when post-processing is switched off).
@@ -1848,8 +1982,8 @@ export class GameApp {
     this.lastSpatialCellKey = key;
     this.lastSpatialAirborne = airborne;
 
-    const smallDistSq = (airborne ? 360 : 210) ** 2;
-    const largeDistSq = (airborne ? 520 : 340) ** 2;
+    const smallDistSq = (airborne ? 400 : 280) ** 2;
+    const largeDistSq = (airborne ? 580 : 420) ** 2;
     for (let i = 0; i < this.allDestructibles.length; i++) {
       const d = this.allDestructibles[i];
       if (d.destroyed) continue;
@@ -2236,6 +2370,110 @@ export class GameApp {
     this.grenades.push({ mesh: grp, vx, vy, vz, fuse, age: 0 });
   }
 
+  private resetCurrentCar(): void {
+    const av = this.activeVehicle;
+    if (!av) return;
+    av.repairOnly(); // Repairs fire & damage, keeps current fuel untouched (no free refuel)
+    this.mp.sendCarDamage(this.activeIndex, 0);
+    this.gta.triggerBloodFlash('VEHICLE REPAIRED (FUEL UNCHANGED)');
+  }
+
+  private getRefuelCost(v: Vehicle): { liters: number; cost: number; rateLabel: string } {
+    const missingPct = Math.max(0, 100 - v.fuel);
+    const liters = Math.max(1, Math.ceil(missingPct * 0.6));
+    const isAir = v.isAircraft;
+    const isBus = v.definition.id === 'bus' || v.definition.id === 'bus-v2' || v.definition.id === 'scania';
+    const rate = isAir ? 20000 : isBus ? 90 : 100;
+    const rateLabel = isAir ? '₹20,000/L Jet Fuel' : isBus ? '₹90/L Diesel' : '₹100/L Petrol';
+    return { liters, cost: liters * rate, rateLabel };
+  }
+
+  private openRefuelPrompt(): void {
+    const av = this.activeVehicle;
+    if (!av || av.fuel >= 99) return;
+    const { liters, cost, rateLabel } = this.getRefuelCost(av);
+    if (this.refuelPromptDescEl) {
+      this.refuelPromptDescEl.textContent = `Need ${liters}L (${rateLabel}) • Total: ₹${cost.toLocaleString('en-IN')}`;
+    }
+    if (this.refuelPromptEl) this.refuelPromptEl.hidden = false;
+  }
+
+  private executePaidRefuel(): void {
+    const av = this.activeVehicle;
+    if (!av) return;
+    const { cost } = this.getRefuelCost(av);
+    if (this.money < cost) {
+      this.showHudToast(`❌ Insufficient balance! Need ₹${cost.toLocaleString('en-IN')}`);
+      return;
+    }
+    this.addMoney(-cost);
+    av.refuel();
+    if (this.refuelPromptEl) this.refuelPromptEl.hidden = true;
+    this.showHudToast(`⛽ Paid ₹${cost.toLocaleString('en-IN')} — Tank 100% Refueled!`);
+  }
+
+  private findNearestC17(maxDist: number): Vehicle | null {
+    const av = this.activeVehicle;
+    if (av && av.definition.id === 'c17-globemaster') return av;
+    const p = this.player.group.position;
+    let best: Vehicle | null = null;
+    let bestD = maxDist;
+    for (const v of this.vehicles) {
+      if (v.definition.id !== 'c17-globemaster') continue;
+      const d = v.group.position.distanceTo(p);
+      if (d < bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  private toggleNearestC17Ramp(): void {
+    const c17 = this.findNearestC17(28);
+    if (!c17) return;
+    const open = c17.toggleCargoRamp();
+    if (!open) {
+      // Capture any ground vehicle parked inside the C-17 cargo hold
+      const cPos = c17.group.position;
+      const invQ = c17.group.quaternion.clone().invert();
+      for (const v of this.vehicles) {
+        if (v === c17 || v.isAircraft) continue;
+        const rel = v.group.position.clone().sub(cPos).applyQuaternion(invQ);
+        if (Math.abs(rel.x) < 2.8 && rel.y > -1.5 && rel.y < 3.4 && rel.z > -11 && rel.z < 7) {
+          this.c17CargoVehicles.set(v, {
+            carrier: c17,
+            localOffset: rel,
+            localYaw: v.yaw - c17.yaw,
+          });
+        }
+      }
+      this.showHudToast(
+        this.c17CargoVehicles.size > 0
+          ? `🛫 C-17 Ramp CLOSED — ${this.c17CargoVehicles.size} vehicle(s) secured inside!`
+          : '🛫 C-17 Rear Cargo Ramp CLOSED',
+      );
+    } else {
+      for (const [v, info] of this.c17CargoVehicles) {
+        if (info.carrier === c17) this.c17CargoVehicles.delete(v);
+      }
+      this.showHudToast('🛬 C-17 Rear Cargo Ramp OPEN — Drive vehicles in/out!');
+    }
+  }
+
+  private syncC17CargoVehicles(): void {
+    if (this.c17CargoVehicles.size === 0) return;
+    for (const [v, info] of this.c17CargoVehicles) {
+      if (v === this.activeVehicle) {
+        this.c17CargoVehicles.delete(v);
+        continue;
+      }
+      const worldOffset = info.localOffset.clone().applyQuaternion(info.carrier.group.quaternion);
+      const target = info.carrier.group.position.clone().add(worldOffset);
+      v.teleport(target.x, target.y, target.z, info.carrier.yaw + info.localYaw);
+    }
+  }
+
   private resetAllCars(broadcast: boolean): void {
     if (this.mode === 'driving') {
       this.beginExit();
@@ -2425,9 +2663,14 @@ export class GameApp {
     this.sound.unlock();
     this.sound.playGunshot();
 
-    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(av.group.quaternion).normalize();
-    const spawnPos = av.group.position.clone().addScaledVector(fwd, isBomber ? 1.5 : 4.2);
-    spawnPos.y -= isBomber ? 1.1 : 0.35;
+    const aimDir = new THREE.Vector3();
+    this.camera.getWorldDirection(aimDir);
+    if (aimDir.lengthSq() < 0.01) {
+      aimDir.set(0, 0, 1).applyQuaternion(av.group.quaternion);
+    }
+    aimDir.normalize();
+    const spawnPos = av.group.position.clone().addScaledVector(aimDir, isBomber ? 2.2 : 4.2);
+    spawnPos.y -= isBomber ? 0.9 : 0.35;
 
     const mGroup = new THREE.Group();
     const body = new THREE.Mesh(
@@ -2443,19 +2686,20 @@ export class GameApp {
     tip.position.z = isBomber ? 1.1 : 0.95;
     mGroup.add(body, tip);
     mGroup.position.copy(spawnPos);
-    mGroup.quaternion.copy(av.group.quaternion);
+    mGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), aimDir);
     this.scene.add(mGroup);
 
-    const launchSpeed = isBomber ? Math.max(25, Math.abs(av.speed) * 0.95) : Math.max(95, Math.abs(av.speed) + 65);
+    const launchSpeed = isBomber ? Math.max(85, Math.abs(av.speed) + 45) : Math.max(95, Math.abs(av.speed) + 65);
     this.missiles.push({
       mesh: mGroup,
       pos: spawnPos,
-      vx: fwd.x * launchSpeed,
-      vy: isBomber ? -8 : fwd.y * launchSpeed - 4,
-      vz: fwd.z * launchSpeed,
+      vx: aimDir.x * launchSpeed,
+      vy: aimDir.y * launchSpeed - (isBomber ? 1.5 : 1.0),
+      vz: aimDir.z * launchSpeed,
       age: 0,
       isBomb: isBomber,
       blastRadius: isBomber ? 24 : 16,
+      ownerVehicle: av,
     });
   }
 
@@ -2505,12 +2749,16 @@ export class GameApp {
         expPos.y = Math.max(0.4, expPos.y);
         this.scene.remove(m.mesh);
         this.missiles.splice(i, 1);
-        this.triggerExplosion(expPos, m.blastRadius);
+        this.triggerExplosion(expPos, m.blastRadius, m.ownerVehicle);
       }
     }
   }
 
-  private triggerExplosion(pos: THREE.Vector3, blastRadius = 13.5): void {
+  private triggerExplosion(
+    pos: THREE.Vector3,
+    blastRadius = 13.5,
+    ignoreVehicle?: Vehicle | null,
+  ): void {
     const rm = this.world.ramMandirBounds;
     if (Math.hypot(pos.x - rm.cx, pos.z - rm.cz) < rm.radius + 6) {
       this.warnRamMandir('Do not use explosives near it.');
@@ -2566,7 +2814,7 @@ export class GameApp {
     }
     for (let vi = 0; vi < this.vehicles.length; vi++) {
       const v = this.vehicles[vi];
-      if (!v.group.visible) continue;
+      if (!v.group.visible || v === ignoreVehicle) continue;
       const dist = v.group.position.distanceTo(pos);
       if (dist < blastRadius) {
         v.applyExplosionDamage(1);
@@ -2947,11 +3195,17 @@ export class GameApp {
     const halfLong = activeSpec ? activeSpec.half[2] : 1.4;
     let viewDistOffset =
       halfLong *
-      (activeVid === 'b2-bomber' ? 3.2 : activeSpec?.flightMode ? 1.85 : 1.15);
+      (activeVid === 'b2-bomber'
+        ? 2.6
+        : activeVid === 'c17-globemaster'
+          ? 1.55
+          : activeSpec?.flightMode
+            ? 1.55
+            : 0.65);
     let effectivePitch = this.input.cameraPitch;
     if (this.cameraViewIndex === 1) {
-      viewDistOffset -= 2.6;
-      effectivePitch = Math.max(0.12, this.input.cameraPitch - 0.1);
+      viewDistOffset -= 2.2;
+      effectivePitch = Math.max(-0.55, this.input.cameraPitch - 0.1);
     } else if (this.cameraViewIndex === 3) {
       viewDistOffset += 6.0;
       effectivePitch = 0.85;
@@ -2959,7 +3213,7 @@ export class GameApp {
 
     const baseDist =
       this.mode === 'driving' || passengerPose
-        ? Math.max(4.0, (this.input.cameraDistance + viewDistOffset) * giantMult)
+        ? Math.max(3.2, (this.input.cameraDistance + viewDistOffset) * giantMult)
         : this.battleMode
           ? this.lastAdsHeld ? 2.5 : 3.6
           : Math.max(
@@ -2996,6 +3250,7 @@ export class GameApp {
     // Scratch, not clone(): this runs every frame and the vector dies right
     // after the shake + lerp below.
     const desiredPos = this._camDesired.copy(target).addScaledVector(dir, this.smoothedCamDist);
+    desiredPos.y = Math.max(0.45, desiredPos.y);
     if (this.mode === 'driving' && av && av.crashImpulse > 0.05) {
       const shake = av.crashImpulse * 0.28;
       desiredPos.x += (Math.random() - 0.5) * shake;
@@ -3518,6 +3773,9 @@ export class GameApp {
       this.drsScale = 1.0;
       this.renderer.setPixelRatio(this.baseDpr * this.drsScale);
       this.postfx?.setSize(window.innerWidth, window.innerHeight);
+      const enableShadows = q !== 'performance';
+      this.sunLight.castShadow = enableShadows;
+      this.renderer.shadowMap.enabled = enableShadows;
       // Keep one crisp 1536px shadow map across Medium/High/Ultra so toggling FX (P)
       // never disposes and reallocates the GPU shadow framebuffer mid-frame.
       const sm = q === 'performance' ? 1024 : 1536;
@@ -3908,6 +4166,8 @@ export class GameApp {
     ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
     ctx.fillRect(pkx - 15 * u, pky - 12 * u, 30 * u, 24 * u);
 
+    // North Gateway Highway -> Yas Marina F1 Circuit
+    drawRoad(0, -360, 0, -550, 9.5, '#1e293b');
     // Landmark Pins
     const drawPin = (wx: number, wz: number, bg: string, label: string) => {
       const [mx, my] = toMap(wx, wz);
@@ -3933,7 +4193,7 @@ export class GameApp {
     }
     drawPin(-54, -64, '#ff6b00', 'RAM');
     drawPin(0, 118, '#d97706', 'IG');
-    drawPin(31, 104, '#16a34a', 'P');
+    drawPin(275, 48, '#16a34a', 'P');
     drawPin(-96, 0, '#6366f1', 'FLY');
     drawPin(135, 24, '#0284c7', 'AIR');
     drawPin(0, 228, '#eab308', 'TOLL');
@@ -3942,6 +4202,8 @@ export class GameApp {
     drawPin(265, 250, '#22c55e', 'STAD');
     drawPin(260, -240, '#f59e0b', 'CHAR');
     drawPin(168, 212, '#0ea5e9', 'HELI');
+    drawPin(270, 95, '#14b8a6', 'COBBLE');
+    drawPin(0, -640, '#dc2626', 'F1');
     drawPin(-156, 56, '#dc2626', 'TAJ H');
     drawPin(-42, -138, '#38bdf8', 'TWIN');
 
@@ -4183,6 +4445,7 @@ export class GameApp {
     window.removeEventListener('resize', this.onResize);
     this.input.dispose();
     this.driftMarks.dispose();
+    this.tireSplashes.dispose();
     this.sound.dispose();
     this.ytPlayer?.dispose();
     this.gta.dispose();

@@ -154,6 +154,15 @@ const MODELS = [
     skipWheels: true,
     seat: [0, 1.15, 2.25],
   },
+  {
+    id: 'bulldozer',
+    src: 'Car Models/jcb_backhoe_loader_3cx_tractor.glb',
+    length: 6.4,
+    frontAxis: '+z',
+    targetTris: 68000,
+    skipWheels: true,
+    seat: [0, 1.45, 0.25],
+  },
 ];
 
 // ---------------------------------------------------------------------------

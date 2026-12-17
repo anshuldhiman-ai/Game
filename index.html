@@ -27,66 +27,207 @@
 
     <!-- Lobby Overlay -->
     <div id="lobby-overlay" class="overlay">
+      <!-- Atmospheric Monument & Tricolor Backdrop -->
+      <div class="lobby-scene-bg" aria-hidden="true">
+        <div class="lobby-bg-orb orb-1"></div>
+        <div class="lobby-bg-orb orb-2"></div>
+        <svg class="lobby-monument-left" viewBox="0 0 260 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="igGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.55" />
+              <stop offset="100%" stop-color="#78350f" stop-opacity="0.15" />
+            </linearGradient>
+          </defs>
+          <rect x="42" y="38" width="176" height="18" rx="3" fill="url(#igGrad)" />
+          <rect x="30" y="56" width="200" height="14" rx="2" fill="url(#igGrad)" />
+          <path d="M46 70H214V290H168V185C168 148 152 124 130 124C108 124 92 148 92 185V290H46V70Z" fill="url(#igGrad)" />
+          <rect x="20" y="286" width="220" height="14" fill="url(#igGrad)" />
+        </svg>
+        <svg class="lobby-monument-right" viewBox="0 0 320 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="tajGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#fde68a" stop-opacity="0.45" />
+              <stop offset="100%" stop-color="#334155" stop-opacity="0.12" />
+            </linearGradient>
+          </defs>
+          <path d="M320 28L175 110" stroke="#ff9933" stroke-width="5" stroke-opacity="0.45" stroke-linecap="round" />
+          <path d="M320 40L180 120" stroke="#ffffff" stroke-width="4" stroke-opacity="0.4" stroke-linecap="round" />
+          <path d="M320 52L185 130" stroke="#22c55e" stroke-width="5" stroke-opacity="0.45" stroke-linecap="round" />
+          <rect x="44" y="246" width="232" height="36" rx="4" fill="url(#tajGrad)" />
+          <rect x="52" y="140" width="12" height="106" fill="url(#tajGrad)" />
+          <rect x="256" y="140" width="12" height="106" fill="url(#tajGrad)" />
+          <rect x="92" y="158" width="136" height="88" rx="4" fill="url(#tajGrad)" />
+          <path d="M124 158C124 114 140 94 160 82C180 94 196 114 196 158H124Z" fill="url(#tajGrad)" />
+          <rect x="158" y="64" width="4" height="20" fill="url(#tajGrad)" />
+        </svg>
+      </div>
+
       <div class="lobby-card">
         <div class="brand-row">
-          <span class="badge">MINI INDIA 3D</span>
-          <span class="version-tag">RAPIER PHYSICS • 10P</span>
+          <div class="brand-logo">
+            <div class="brand-logo-top">
+              <span class="brand-mini">MINI</span>
+              <svg class="brand-swoosh" viewBox="0 0 92 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M2 10C28 2 62 2 90 7" stroke="#ff9933" stroke-width="2.6" stroke-linecap="round" />
+                <path d="M4 12C30 5 64 5 88 9.5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M8 13.5C34 8 66 8 86 12" stroke="#22c55e" stroke-width="2.2" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div class="brand-title">
+              <span class="brand-india">INDIA</span>
+              <span class="brand-3d">3D</span>
+            </div>
+          </div>
+          <div class="net-status-pill">
+            <span class="live-dot"></span>
+            <span id="connection-hint">Online Multiplayer Ready • (10 Players)</span>
+          </div>
         </div>
-        <h1>Street &amp; Monument</h1>
-        <p class="subtitle">
-          Explore India Gate, Taj Mahal, Rajasthan Desert, 2 km Airport Runway &amp; Metro in real-time multiplayer.
-        </p>
 
-        <div class="lobby-highlights" aria-label="World Highlights">
-          <span class="highlight-chip">🏜️ Rajasthan Desert</span>
-          <span class="highlight-chip">✈️ 2km Airport &amp; Jet</span>
-          <span class="highlight-chip">🏛️ India Gate &amp; Taj</span>
-          <span class="highlight-chip">🚂 Metro &amp; Railway</span>
+        <div class="lobby-stepper" aria-label="Setup Steps">
+          <div class="step-item active" data-step-indicator="1">
+            <span class="step-dot">1</span>
+            <span class="step-label">Player</span>
+          </div>
+          <div class="step-line"><div id="step-line-fill" class="step-line-fill"></div></div>
+          <div class="step-item" data-step-indicator="2">
+            <span class="step-dot">2</span>
+            <span class="step-label">Quality</span>
+          </div>
+          <div class="step-line"><div id="step-line-fill-2" class="step-line-fill"></div></div>
+          <div class="step-item" data-step-indicator="3">
+            <span class="step-dot">3</span>
+            <span class="step-label">Launch</span>
+          </div>
         </div>
 
-        <form id="join-form">
-          <div class="field-row">
-            <div class="field">
-              <label for="player-name">Player Name</label>
-              <input id="player-name" type="text" maxlength="16" placeholder="e.g. Aarav" required />
+        <form id="join-form" novalidate>
+          <!-- Step 1: Name & Map Code -->
+          <div id="lobby-step-1" class="lobby-step active">
+            <h1>Street &amp; <span class="hero-accent">Monument</span></h1>
+            <p class="subtitle">
+              Enter your player name and map code to join the world.
+            </p>
+
+            <div class="field-row">
+              <div class="input-card">
+                <span class="input-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
+                  </svg>
+                </span>
+                <div class="input-card-body">
+                  <label for="player-name">Your Name</label>
+                  <input id="player-name" type="text" maxlength="16" placeholder="e.g. Aarav" autocomplete="nickname" required />
+                </div>
+              </div>
+
+              <div class="input-card">
+                <span class="input-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" />
+                  </svg>
+                </span>
+                <div class="input-card-body">
+                  <label for="room-code">Map Code</label>
+                  <input id="room-code" type="text" maxlength="20" value="india-1" placeholder="india-1" required />
+                </div>
+                <span class="input-check" aria-hidden="true">✓</span>
+              </div>
             </div>
 
-            <div class="field">
-              <label for="room-code">Room Code</label>
-              <input id="room-code" type="text" maxlength="20" value="india-1" required />
+            <button id="step1-next-btn" type="button" class="lobby-primary-btn next-pill-btn">
+              <span class="next-btn-label">Next <span class="btn-arrow">→</span></span>
+              <svg class="next-btn-skyline" viewBox="0 0 160 44" fill="currentColor" aria-hidden="true">
+                <path d="M18 44V16H36V44H30V28C30 24 28 22 27 22C26 22 24 24 24 28V44H18ZM15 12H39V16H15V12ZM56 44V26H104V44H56ZM70 26C70 14 75 8 80 4C85 8 90 14 90 26H70ZM48 16H52V44H48V16ZM108 16H112V44H108V16Z" />
+              </svg>
+            </button>
+
+            <div class="lobby-bottom-row">
+              <button id="btn-install-app" type="button" class="lobby-install-btn" hidden>
+                <span class="install-play-icon">▶</span>
+                <span>Install App on Phone</span>
+              </button>
+              <button id="lobby-controls-btn" type="button" class="lobby-secondary-btn controls-pill-btn">🎮 Controls</button>
             </div>
           </div>
 
-          <div class="field">
-            <label for="lobby-fx-select">Graphics Quality</label>
-            <select id="lobby-fx-select" class="lobby-select">
-              <option value="performance">Performance (Max FPS)</option>
-              <option value="balanced" selected>Medium (Balanced)</option>
-              <option value="high">High (Bloom &amp; MSAA)</option>
-              <option value="quality">Ultra (AO &amp; Full Shadows)</option>
-            </select>
-          </div>
+          <!-- Step 2: Graphics Quality -->
+          <div id="lobby-step-2" class="lobby-step" hidden>
+            <h1>Select <span class="hero-accent">Quality</span></h1>
+            <p class="subtitle">
+              Choose the visual preset that best fits your device.
+            </p>
 
-          <div id="lobby-progress" class="lobby-progress">
-            <div class="lobby-progress-top">
-              <span id="lobby-progress-label">Downloading 3D Fleet...</span>
-              <strong id="lobby-progress-pct">0%</strong>
+            <div class="quality-grid" role="radiogroup" aria-label="Graphics Quality">
+              <button type="button" class="quality-card" data-quality="performance">
+                <div class="quality-card-top">
+                  <span class="quality-icon">⚡</span>
+                  <span class="quality-badge">MAX FPS</span>
+                </div>
+                <strong>Performance</strong>
+                <span class="quality-desc">Smoothest FPS for mobile &amp; integrated GPUs</span>
+              </button>
+
+              <button type="button" class="quality-card selected" data-quality="balanced">
+                <div class="quality-card-top">
+                  <span class="quality-icon">✨</span>
+                  <span class="quality-badge">RECOMMENDED</span>
+                </div>
+                <strong>Medium</strong>
+                <span class="quality-desc">Balanced lighting &amp; crisp 60–120 FPS</span>
+              </button>
+
+              <button type="button" class="quality-card" data-quality="high">
+                <div class="quality-card-top">
+                  <span class="quality-icon">🌟</span>
+                  <span class="quality-badge">HIGH</span>
+                </div>
+                <strong>High</strong>
+                <span class="quality-desc">Bloom, MSAA &amp; sharp road reflections</span>
+              </button>
+
+              <button type="button" class="quality-card" data-quality="quality">
+                <div class="quality-card-top">
+                  <span class="quality-icon">💎</span>
+                  <span class="quality-badge">ULTRA</span>
+                </div>
+                <strong>Ultra</strong>
+                <span class="quality-desc">Ambient occlusion &amp; full-res shadows</span>
+              </button>
             </div>
-            <div class="lobby-progress-track">
-              <div id="lobby-progress-fill" class="lobby-progress-fill"></div>
+
+            <div class="lobby-actions step2-actions">
+              <button id="step2-back-btn" type="button" class="lobby-secondary-btn">← Back</button>
+              <button id="join-btn" type="submit" class="lobby-primary-btn">
+                <span>Start Game</span>
+                <span class="btn-arrow">→</span>
+              </button>
             </div>
           </div>
 
-          <div id="lobby-error" class="error-msg" hidden></div>
+          <!-- Step 3: Downloading Models & Files -->
+          <div id="lobby-step-3" class="lobby-step" hidden>
+            <div class="loading-hero">
+              <div class="loading-spinner" aria-hidden="true"></div>
+              <h1 id="lobby-progress-label">Downloading models and files...</h1>
+              <p id="lobby-eta" class="loading-eta">Calculating expected time...</p>
+            </div>
 
-          <div class="lobby-actions">
-            <button id="join-btn" type="submit">Enter World</button>
-            <button id="lobby-controls-btn" type="button" class="lobby-secondary-btn">🎮 Controls (H)</button>
+            <div id="lobby-progress" class="lobby-progress">
+              <div class="lobby-progress-top">
+                <span class="lobby-progress-status">Preparing game assets</span>
+                <strong id="lobby-progress-pct">0%</strong>
+              </div>
+              <div class="lobby-progress-track">
+                <div id="lobby-progress-fill" class="lobby-progress-fill"></div>
+              </div>
+            </div>
+
+            <div id="lobby-error" class="error-msg" hidden></div>
+            <button id="step3-back-btn" type="button" class="lobby-secondary-btn step3-back-btn" hidden>← Back</button>
           </div>
-          <button id="btn-install-app" type="button" class="settings-action-btn" hidden>📲 Install App on Phone</button>
         </form>
-
-        <div id="connection-hint" class="hint"></div>
       </div>
     </div>
 
@@ -105,9 +246,20 @@
         <button id="hud-yt-btn" type="button" class="pill mic-btn" title="YouTube Song Player (Y)">🎵 YT Music (Y)</button>
         <button id="hud-battle-btn" type="button" class="pill mic-btn" title="Toggle AK-47 Battle Mode (B)">⚔️ Battle (B)</button>
         <button id="hud-br-btn" type="button" class="pill mic-btn" title="Start Battle Royale Match">🪂 Battle Royale</button>
-        <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset All Cars (U)">🔄 Reset Cars</button>
+        <button id="hud-reset-cars-btn" type="button" class="pill mic-btn" title="Repair & Reset Current/All Cars (U)">🔄 Reset Car (U)</button>
+        <button id="hud-refuel-btn" type="button" class="pill mic-btn" hidden title="Paid Refuel">⛽ Refuel</button>
+        <button id="hud-ramp-btn" type="button" class="pill mic-btn" hidden title="Toggle C-17 Cargo Ramp (K)">🛫 Ramp (K)</button>
         <button id="hud-controls-btn" type="button" class="pill mic-btn" title="Controls Guide (H)">🎮 Controls (H)</button>
         <button id="hud-settings-btn" type="button" class="pill mic-btn" title="Controls & Display Settings">⚙️</button>
+      </div>
+
+      <div id="refuel-prompt" class="audio-mixer-panel refuel-prompt" hidden>
+        <div class="mixer-title">⛽ Refuel Vehicle</div>
+        <p id="refuel-prompt-desc" class="yt-status">Tank is low. Pay to refuel?</p>
+        <div class="yt-controls-row">
+          <button id="refuel-pay-btn" type="button" class="yt-btn primary">💳 Pay &amp; Refuel</button>
+          <button id="refuel-cancel-btn" type="button" class="yt-btn">Dismiss</button>
+        </div>
       </div>
 
       <div id="yt-panel" class="audio-mixer-panel yt-panel" hidden>

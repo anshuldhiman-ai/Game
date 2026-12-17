@@ -6,6 +6,7 @@ import {
   BOXY_SUV,
   BULLDOZER,
   BUSINESS_JET,
+  C17_GLOBEMASTER,
   CESSNA_PLANE,
   CITY_BUS,
   CITY_BUS_V2,
@@ -103,8 +104,8 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
   },
   {
     id: 'bulldozer',
-    name: 'Garuda',
-    prompt: 'Garuda Bulldozer',
+    name: 'JCB 3CX',
+    prompt: 'JCB 3CX Backhoe Loader',
     spec: BULLDOZER,
     drivable: true,
   },
@@ -127,6 +128,13 @@ export const VEHICLE_CATALOGUE: VehicleDefinition[] = [
     name: 'B-2 Stealth Bomber',
     prompt: 'B-2 Stealth Bomber',
     spec: B2_BOMBER,
+    drivable: true,
+  },
+  {
+    id: 'c17-globemaster',
+    name: 'C-17 Globemaster',
+    prompt: 'C-17 Globemaster III',
+    spec: C17_GLOBEMASTER,
     drivable: true,
   },
   {
@@ -236,18 +244,19 @@ export function findVehicle(id: string): VehicleDefinition {
  * carriageway (India drives on the left) and clear of the static geometry.
  */
 export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: number; yaw: number; color?: number }> = [
-  // Unified India Gate Motor Plaza — 4 dedicated rows, separate bay for every ground vehicle
-  // Row 1 (West, x = 20): Supercars & SUV
-  { id: 'supercar', x: 20, z: 92, yaw: -Math.PI / 2 },
-  { id: 'supercar', x: 20, z: 98, yaw: -Math.PI / 2, color: 0x0ea5e9 },
-  { id: 'supercar', x: 20, z: 104, yaw: -Math.PI / 2, color: 0x10b981 },
-  { id: 'premium-suv', x: 20, z: 110, yaw: -Math.PI / 2, color: 0xf8fafc },
-  // Row 3 (Mid-East, x = 36): Auto & F1 Grid
-  { id: 'auto', x: 36, z: 110, yaw: -Math.PI / 2 },
-  // Row 4 (East Heavy Row, x = 47): Bulldozer & Coaches
-  { id: 'bulldozer', x: 47, z: 91, yaw: -Math.PI / 2, color: 0xf59e0b },
-  { id: 'bus', x: 47, z: 98.5, yaw: -Math.PI / 2 },
-  { id: 'bus-v2', x: 47, z: 106, yaw: -Math.PI / 2, color: 0x0ea5e9 },
+  // Unified Airport Cobblestone Motor Plaza — ONE single clean row (z = 48, yaw = 0),
+  // grouped by type, completely clear of the z = 14 raised desert road embankment.
+  // Supercars together (x = 212, 219, 226)
+  { id: 'supercar', x: 212, z: 48, yaw: 0 },
+  { id: 'supercar', x: 219, z: 48, yaw: 0, color: 0x0ea5e9 },
+  { id: 'supercar', x: 226, z: 48, yaw: 0, color: 0x10b981 },
+  { id: 'premium-suv', x: 255, z: 48, yaw: 0, color: 0xf8fafc },
+  // Auto & JCB 3CX (x = 295, 305)
+  { id: 'auto', x: 295, z: 48, yaw: 0 },
+  { id: 'bulldozer', x: 305, z: 48, yaw: 0, color: 0xf59e0b },
+  // Buses together (x = 315, 325)
+  { id: 'bus', x: 315, z: 48, yaw: 0 },
+  { id: 'bus-v2', x: 325, z: 48, yaw: 0, color: 0x0ea5e9 },
   // Expanded Airport Heliport (3 Helipads at x=168, z=192, 212, 232) & 5 Spacious Plane Bays
   { id: 'helicopter', x: 168, z: 192, yaw: -Math.PI / 2, color: 0x1e293b },
   { id: 'chopper-rudra', x: 168, z: 212, yaw: -Math.PI / 2, color: 0x334155 },
@@ -257,15 +266,17 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: numbe
   { id: 'b2-bomber', x: 169, z: 96, yaw: -Math.PI / 2, color: 0x1e293b },
   { id: 'citation', x: 169, z: 130, yaw: -Math.PI / 2, color: 0xf8fafc },
   { id: 'c172', x: 169, z: 160, yaw: -Math.PI / 2, color: 0x38bdf8 },
-  // Row 2 (Mid-West, x = 28): GLB SUVs & MPV (kept in index order for multiplayer sync)
-  { id: 'fortuner', x: 28, z: 92, yaw: -Math.PI / 2 },
-  { id: 'scorpio', x: 28, z: 98, yaw: -Math.PI / 2 },
-  { id: 'defender', x: 28, z: 104, yaw: -Math.PI / 2 },
-  { id: 'alphard', x: 28, z: 110, yaw: -Math.PI / 2 },
-  // Row 3 (Mid-East, x = 36): F1 Grid
-  { id: 'f1-redbull', x: 36, z: 92, yaw: -Math.PI / 2 },
-  { id: 'f1-audi', x: 36, z: 98, yaw: -Math.PI / 2 },
-  { id: 'f1-mercedes', x: 36, z: 104, yaw: -Math.PI / 2 },
-  // Row 4 (East Heavy Row, x = 47): Scania Coach
-  { id: 'scania', x: 47, z: 113.5, yaw: -Math.PI / 2 },
+  // C-17 Globemaster III Heavy Airlifter parked in the Puddled Cobblestone Motor Plaza
+  { id: 'c17-globemaster', x: 278, z: 128, yaw: 0 },
+  // SUVs & MPV together (x = 263, 271, 279, 287 — indices preserved for multiplayer sync)
+  { id: 'fortuner', x: 263, z: 48, yaw: 0 },
+  { id: 'scorpio', x: 271, z: 48, yaw: 0 },
+  { id: 'defender', x: 279, z: 48, yaw: 0 },
+  { id: 'alphard', x: 287, z: 48, yaw: 0 },
+  // F1 Racers together (x = 233, 240, 247)
+  { id: 'f1-redbull', x: 233, z: 48, yaw: 0 },
+  { id: 'f1-audi', x: 240, z: 48, yaw: 0 },
+  { id: 'f1-mercedes', x: 247, z: 48, yaw: 0 },
+  // Buses together: Scania Coach (x = 335)
+  { id: 'scania', x: 335, z: 48, yaw: 0 },
 ];

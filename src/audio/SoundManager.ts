@@ -380,6 +380,7 @@ export class SoundManager {
   }
 
   private buildEngineLayers(ctx: AudioContext, profile: EngineProfile): boolean {
+    if (profile === 'f1') return false;
     if (this.builtProfile === profile && this.engineLayers.length > 0) return true;
 
     const keys = BAND_CENTRES.map((_, band) => `engine.${profile}.${band}`);
@@ -528,8 +529,8 @@ export class SoundManager {
         this.windSource = source;
       });
     }
-    const amount = Math.min(1, Math.max(0, (speedMps - 12) / 30)) * (boosting ? 1.25 : 1);
-    this.windGain?.gain.setTargetAtTime(Math.min(0.3, amount * 0.3), now, 0.15);
+    const amount = Math.min(1, Math.max(0, (speedMps - 14) / 34)) * (boosting ? 1.2 : 1);
+    this.windGain?.gain.setTargetAtTime(Math.min(0.11, amount * 0.11), now, 0.15);
     this.windSource?.playbackRate.setTargetAtTime(0.75 + speedMps / 60, now, 0.2);
   }
 
@@ -835,6 +836,22 @@ export class SoundManager {
       }
     }
 
+    if (profile === 'f1') {
+      // High-revving Formula 1 V6/V10 scream + turbo MGU-H whine, strictly driven by RPM & speed
+      const f1Base = Math.max(95, (rpm / 60) * 3.0 * (boosting ? 1.12 : 1));
+      this.osc1.frequency.setTargetAtTime(f1Base * 0.5, now, 0.03);
+      this.osc2.frequency.setTargetAtTime(f1Base, now, 0.03);
+      this.osc3.frequency.setTargetAtTime(f1Base * 2.0 + Math.abs(speedMps) * 6.5, now, 0.03);
+      this.engineFilter?.frequency.setTargetAtTime(680 + rpmNorm * 3200 + throttle * 900, now, 0.04);
+      this.engineGain.gain.setTargetAtTime(0.08 + rpmNorm * 0.14 + throttle * 0.06, now, 0.04);
+      this.rumbleGain?.gain.setTargetAtTime(
+        Math.min(0.16, 0.02 + throttle * 0.05 + Math.abs(speedMps) * 0.0022),
+        now,
+        0.05,
+      );
+      return;
+    }
+
     // Warm 4-stroke firing frequency (deep V6/V8 purr without harsh high buzz)
     const cylinders = profile === 'car' ? 6 : profile === 'bus' ? 6 : 2;
     const baseHz = Math.max(24, (rpm / 60) * (cylinders / 2) * 0.55 * (boosting ? 1.08 : 1));
@@ -852,7 +869,8 @@ export class SoundManager {
   }
 
   private playSynthHorn(ctx: AudioContext, vehicle: EngineProfile): void {
-    const freqs = vehicle === 'bus' ? [185, 233] : vehicle === 'car' ? [415, 523] : [580, 720];
+    const freqs =
+      vehicle === 'bus' ? [185, 233] : vehicle === 'f1' ? [680, 910] : vehicle === 'car' ? [415, 523] : [580, 720];
     const duration = vehicle === 'bus' ? 0.6 : 0.26;
 
     const gain = ctx.createGain();

@@ -540,8 +540,8 @@ export class RapierVehicle {
         : THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp(speedAbs / 42, 0, 1));
     const maxSteer = Math.min(0.84, spec.maxSteer * 1.85) * speedFactor;
     const counterSteer =
-      this.groundedFraction > 0.1 && Math.abs(vLateral) > 2.2 && Math.abs(controls.steer) < 0.25
-        ? THREE.MathUtils.clamp(-vLateral * 0.045 * Math.sign(vForward || 1), -0.22, 0.22)
+      this.groundedFraction > 0.1 && Math.abs(vLateral) > 1.8 && Math.abs(controls.steer) < 0.25
+        ? THREE.MathUtils.clamp(-vLateral * 0.065 * Math.sign(vForward || 1), -0.28, 0.28)
         : 0;
     const targetSteer = THREE.MathUtils.clamp(controls.steer, -1, 1) * maxSteer + counterSteer;
     const rateMult = Math.abs(controls.steer) < 0.05 ? 3.4 : 2.9;
@@ -684,11 +684,26 @@ export class RapierVehicle {
     const combinedDemand = Math.hypot(longDemand, Math.abs(controls.steer));
     const frictionCircleScale = combinedDemand > 1 ? 1 / combinedDemand : 1;
 
-    // Dynamic drift: handbrake OR hard braking while steering at high speed breaks rear traction
-    const brakeDrift = !spec.flightMode && this.isBraking && speedAbs > 8.5 && Math.abs(controls.steer) > 0.25;
-    const hardCornerDrift = !spec.flightMode && speedAbs > 9 && Math.abs(controls.steer) > 0.65 && this.isDriving;
-    if ((this.isHandbraking || brakeDrift) && speedAbs > 8.5 && Math.abs(controls.steer) > 0.25 && this.groundedFraction > 0.2) {
-      const kick = Math.sign(controls.steer) * spec.mass * 2.2 * Math.min(1, speedAbs / 20) * dt;
+    // Dynamic drift physics:
+    // 1. Sudden braking or handbrake while steering unloads the rear axle (weight transfer).
+    // 2. High-speed sharp turns (>10 m/s, full lock) exceed rear lateral tire grip.
+    const brakeDrift =
+      !spec.flightMode &&
+      (this.isBraking || this.isHandbraking) &&
+      speedAbs > 7.5 &&
+      Math.abs(controls.steer) > 0.18;
+    const hardCornerDrift =
+      !spec.flightMode && speedAbs > 10.5 && Math.abs(controls.steer) > 0.55;
+    if ((brakeDrift || hardCornerDrift) && this.groundedFraction > 0.2) {
+      const yawScale = brakeDrift ? 3.2 : 1.9;
+      const steerDir = Math.sign(controls.steer) * Math.sign(vForward || 1);
+      const kick =
+        steerDir *
+        this.inertia.y *
+        yawScale *
+        Math.min(1.2, speedAbs / 18) *
+        Math.abs(controls.steer) *
+        dt;
       this.body.applyTorqueImpulse({ x: 0, y: kick, z: 0 }, true);
     }
     for (let i = 0; i < spec.wheels.length; i++) {
@@ -721,10 +736,17 @@ export class RapierVehicle {
       }
       controller.setWheelBrake(i, brakeThisWheel);
 
-      // Locking the rears or braking hard into a turn cuts rear lateral grip for drifting
+      // Locking the rears, sudden braking, or high-speed sharp turns break rear lateral grip
+      // while front tyres retain bite so the driver can counter-steer and hold the drift.
       const isRear = w.mount[2] < 0;
       const rearSlipFactor =
-        handbraking || (isRear && brakeDrift) ? 0.22 : isRear && hardCornerDrift ? 0.42 : 1.0;
+        handbraking || (isRear && brakeDrift)
+          ? 0.16
+          : isRear && hardCornerDrift
+            ? 0.26
+            : !isRear && (brakeDrift || hardCornerDrift)
+              ? 0.85
+              : 1.0;
       controller.setWheelSideFrictionStiffness(
         i,
         Math.max(spec.sideFrictionStiffness, this.performanceTuning ? 2.2 : 0) *
@@ -1041,8 +1063,8 @@ export class RapierVehicle {
       }
     }
 
-    // True aerodynamic lift proportional to vForward^2 (below stall speed 12 m/s, lift < weight -> gravity pulls down)
-    const ceilingFade = pos.y > 220 ? THREE.MathUtils.clamp(1 - (pos.y - 220) / 30, 0, 1) : 1;
+    // True aerodynamic lift proportional to vForward^2; 500 m flight ceiling
+    const ceilingFade = pos.y > 475 ? THREE.MathUtils.clamp(1 - (pos.y - 475) / 25, 0, 1) : 1;
     const stallSpeed = 12;
     const cruiseSpeed = 18;
     const speedRatio = Math.max(0, vForward) / cruiseSpeed;
@@ -1165,6 +1187,18 @@ export class RapierVehicle {
     const dive = controls.dive ?? 0;
     const airborne = this.groundedFraction < 0.25;
 
+    // Parked helicopters with spun-down rotors must stay settled on their
+    // skids instead of bouncing if a nearby vehicle wakes up their rigid body.
+    if (!controls.hasDriver && this.rotorSpeed < 0.05 && this.groundedFraction > 0) {
+      if (vel.y > 0.15) {
+        this.body.setLinvel({ x: vel.x * 0.6, y: 0, z: vel.z * 0.6 }, true);
+      }
+      const ang = this.body.angvel();
+      if (Math.abs(ang.x) + Math.abs(ang.z) > 0.1) {
+        this.body.setAngvel({ x: ang.x * 0.3, y: ang.y * 0.5, z: ang.z * 0.3 }, true);
+      }
+    }
+
     // Responsive rotor spool: starting -> idle -> climb/accel -> slowing -> shutdown
     const driveInput = Math.max(controls.throttle, controls.brake);
     let targetRotor = 0;
@@ -1187,7 +1221,7 @@ export class RapierVehicle {
     this.rotorSpeed = THREE.MathUtils.lerp(this.rotorSpeed, targetRotor, Math.min(1, dt * spoolRate));
 
     const liftPower = THREE.MathUtils.clamp((this.rotorSpeed - 0.15) / 0.55, 0, 1);
-    const ceilingFade = pos.y > 210 ? THREE.MathUtils.clamp(1 - (pos.y - 210) / 30, 0, 1) : 1;
+    const ceilingFade = pos.y > 475 ? THREE.MathUtils.clamp(1 - (pos.y - 475) / 25, 0, 1) : 1;
 
     // Collective lift along tilted `up` vector; gravity (-9.81) always acts naturally
     let collectiveThrust = 0;

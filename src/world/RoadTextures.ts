@@ -149,6 +149,26 @@ let cachedJunctionMaps: SurfaceMaps | null = null;
 let cachedGrassMaps: SurfaceMaps | null = null;
 const cachedSandMaps = new Map<number, SurfaceMaps>();
 
+const clonedSurfaceTextures: THREE.Texture[] = [];
+
+function upgradeTextureFromUrl(target: THREE.Texture, url: string, srgb: boolean): void {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    target.image = img;
+    target.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    target.needsUpdate = true;
+    for (const c of clonedSurfaceTextures) {
+      if (c.source === target.source || c.userData?.parentTex === target) {
+        c.image = img;
+        c.colorSpace = target.colorSpace;
+        c.needsUpdate = true;
+      }
+    }
+  };
+  img.src = url;
+}
+
 export function makeAsphaltMaps(): SurfaceMaps {
   if (cachedAsphaltMaps) return cachedAsphaltMaps;
   const S = 256;
@@ -283,7 +303,35 @@ export function makeAsphaltMaps(): SurfaceMaps {
     normal: heightToNormal(hgt.c, 3.4, repeat),
     roughness: finishData(rough.c, repeat),
   };
+  upgradeTextureFromUrl(cachedAsphaltMaps.albedo, '/textures/road/base.webp', true);
+  upgradeTextureFromUrl(cachedAsphaltMaps.normal, '/textures/road/norm.webp', false);
+  upgradeTextureFromUrl(cachedAsphaltMaps.roughness, '/textures/road/orm.webp', false);
   return cachedAsphaltMaps;
+}
+
+let cachedCobbleMaps: SurfaceMaps | null = null;
+export function makeCobblestoneMaps(): SurfaceMaps {
+  if (cachedCobbleMaps) return cachedCobbleMaps;
+  const S = 128;
+  const fallback = canvas(S);
+  fallback.ctx.fillStyle = '#4b5548';
+  fallback.ctx.fillRect(0, 0, S, S);
+  const normFb = canvas(S);
+  normFb.ctx.fillStyle = '#8080ff';
+  normFb.ctx.fillRect(0, 0, S, S);
+  const roughFb = canvas(S);
+  roughFb.ctx.fillStyle = '#888888';
+  roughFb.ctx.fillRect(0, 0, S, S);
+
+  cachedCobbleMaps = {
+    albedo: finishAlbedo(fallback.c, 16),
+    normal: finishData(normFb.c, 16),
+    roughness: finishData(roughFb.c, 16),
+  };
+  upgradeTextureFromUrl(cachedCobbleMaps.albedo, '/textures/cobble/base.webp', true);
+  upgradeTextureFromUrl(cachedCobbleMaps.normal, '/textures/cobble/norm.webp', false);
+  upgradeTextureFromUrl(cachedCobbleMaps.roughness, '/textures/cobble/orm.webp', false);
+  return cachedCobbleMaps;
 }
 
 /** Junction pads: same asphalt, zebra crossings on all four approaches. */
@@ -524,11 +572,13 @@ export function surfaceMaterial(
 ): THREE.MeshStandardMaterial {
   const clone = (t: THREE.Texture): THREE.Texture => {
     const c = t.clone();
+    c.userData.parentTex = t;
     c.needsUpdate = true;
     c.wrapS = THREE.RepeatWrapping;
     c.wrapT = THREE.RepeatWrapping;
     c.repeat.set(opts.repeatX, opts.repeatY);
-    c.anisotropy = 16;
+    c.anisotropy = 4;
+    clonedSurfaceTextures.push(c);
     return c;
   };
 

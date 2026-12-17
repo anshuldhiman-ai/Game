@@ -24,11 +24,22 @@ const hudRoomEl = document.getElementById('hud-room')!;
 const leaveBtn = document.getElementById('leave-btn')!;
 const installLobbyBtn = document.getElementById('btn-install-app') as HTMLButtonElement | null;
 const installHudBtn = document.getElementById('hud-install-btn') as HTMLButtonElement | null;
-const lobbyFxSelect = document.getElementById('lobby-fx-select') as HTMLSelectElement | null;
-const lobbyProgressEl = document.getElementById('lobby-progress');
+const step1El = document.getElementById('lobby-step-1') as HTMLElement | null;
+const step2El = document.getElementById('lobby-step-2') as HTMLElement | null;
+const step3El = document.getElementById('lobby-step-3') as HTMLElement | null;
+const step1NextBtn = document.getElementById('step1-next-btn') as HTMLButtonElement | null;
+const step2BackBtn = document.getElementById('step2-back-btn') as HTMLButtonElement | null;
+const step3BackBtn = document.getElementById('step3-back-btn') as HTMLButtonElement | null;
+const stepLineFill1 = document.getElementById('step-line-fill') as HTMLElement | null;
+const stepLineFill2 = document.getElementById('step-line-fill-2') as HTMLElement | null;
+const stepIndicators = Array.from(document.querySelectorAll<HTMLElement>('[data-step-indicator]'));
+const qualityCards = Array.from(document.querySelectorAll<HTMLButtonElement>('.quality-card'));
+
 const lobbyProgressFill = document.getElementById('lobby-progress-fill');
 const lobbyProgressLabel = document.getElementById('lobby-progress-label');
 const lobbyProgressPct = document.getElementById('lobby-progress-pct');
+const lobbyEtaEl = document.getElementById('lobby-eta');
+const lobbyProgressStatusEl = document.querySelector<HTMLElement>('.lobby-progress-status');
 
 const controlsModal = document.getElementById('controls-modal');
 const lobbyControlsBtn = document.getElementById('lobby-controls-btn');
@@ -46,12 +57,97 @@ const defaultQuality: Exclude<PostQuality, 'off'> =
     : isMobileDevice
       ? 'performance'
       : 'balanced';
-if (lobbyFxSelect) {
-  lobbyFxSelect.value = defaultQuality;
-  lobbyFxSelect.addEventListener('change', () => {
-    localStorage.setItem('mi_fx_quality', lobbyFxSelect.value);
+let selectedQuality: Exclude<PostQuality, 'off'> = defaultQuality;
+const syncQualityCards = (q: Exclude<PostQuality, 'off'>) => {
+  selectedQuality = q;
+  for (const card of qualityCards) {
+    const isMatch = card.dataset.quality === q;
+    card.classList.toggle('selected', isMatch);
+    card.setAttribute('aria-checked', String(isMatch));
+  }
+};
+syncQualityCards(defaultQuality);
+for (const card of qualityCards) {
+  card.addEventListener('click', () => {
+    const q = card.dataset.quality as Exclude<PostQuality, 'off'> | undefined;
+    if (!q) return;
+    syncQualityCards(q);
+    localStorage.setItem('mi_fx_quality', q);
   });
 }
+
+let currentStep = 1;
+let stepAnimTimer: number | null = null;
+const goToStep = (nextStep: 1 | 2 | 3) => {
+  if (nextStep === currentStep) return;
+  if (stepAnimTimer !== null) {
+    window.clearTimeout(stepAnimTimer);
+    stepAnimTimer = null;
+  }
+  const isForward = nextStep > currentStep;
+  const prevStep = currentStep;
+  currentStep = nextStep;
+  const steps = [step1El, step2El, step3El];
+  const prevEl = steps[prevStep - 1] ?? null;
+  const nextEl = steps[nextStep - 1] ?? null;
+
+  stepIndicators.forEach((ind) => {
+    const num = Number(ind.dataset.stepIndicator || 1);
+    ind.classList.toggle('active', num === nextStep);
+    ind.classList.toggle('done', num < nextStep);
+  });
+  if (stepLineFill1) stepLineFill1.style.width = nextStep >= 2 ? '100%' : '0%';
+  if (stepLineFill2) stepLineFill2.style.width = nextStep >= 3 ? '100%' : '0%';
+
+  const enterClass = isForward ? 'enter-forward' : 'enter-back';
+  const exitClass = isForward ? 'exit-forward' : 'exit-back';
+
+  const showNext = () => {
+    steps.forEach((el, idx) => {
+      if (!el) return;
+      el.classList.remove('enter-forward', 'enter-back', 'exit-forward', 'exit-back');
+      el.hidden = idx + 1 !== nextStep;
+    });
+    if (nextEl) {
+      nextEl.hidden = false;
+      void nextEl.offsetWidth;
+      nextEl.classList.add(enterClass);
+    }
+  };
+
+  if (prevEl && !prevEl.hidden) {
+    prevEl.classList.remove('enter-forward', 'enter-back', 'exit-forward', 'exit-back');
+    prevEl.classList.add(exitClass);
+    stepAnimTimer = window.setTimeout(showNext, 180);
+  } else {
+    showNext();
+  }
+};
+
+step1NextBtn?.addEventListener('click', () => {
+  if (!nameInput.value.trim()) {
+    nameInput.focus();
+    nameInput.reportValidity?.();
+    return;
+  }
+  goToStep(2);
+});
+
+const handleStep1Enter = (e: KeyboardEvent) => {
+  if (e.key === 'Enter' && currentStep === 1) {
+    e.preventDefault();
+    step1NextBtn?.click();
+  }
+};
+nameInput.addEventListener('keydown', handleStep1Enter);
+roomInput.addEventListener('keydown', handleStep1Enter);
+
+step2BackBtn?.addEventListener('click', () => goToStep(1));
+step3BackBtn?.addEventListener('click', () => {
+  lobbyError.hidden = true;
+  if (step3BackBtn) step3BackBtn.hidden = true;
+  goToStep(2);
+});
 
 function toggleControlsModal(force?: boolean): void {
   if (!controlsModal) return;
@@ -113,61 +209,110 @@ installLobbyBtn?.addEventListener('click', () => { void handleInstallClick(); })
 installHudBtn?.addEventListener('click', () => { void handleInstallClick(); });
 
 if (isSupabaseConfigured()) {
-  hintEl.textContent = 'Online Multiplayer Ready (10 Players)';
+  hintEl.textContent = 'Online Multiplayer Ready • (10 Players)';
 } else {
   hintEl.textContent = 'Offline Solo Mode';
 }
 
-const updateProgress = (pct: number, label: string) => {
+// Autofill & persist player name and map code in localStorage for instant entry
+const savedPlayerName = localStorage.getItem('mi_player_name');
+if (savedPlayerName) nameInput.value = savedPlayerName;
+const savedRoomCode = localStorage.getItem('mi_room_code');
+if (savedRoomCode) roomInput.value = savedRoomCode;
+nameInput.addEventListener('input', () => {
+  const v = nameInput.value.trim();
+  if (v) localStorage.setItem('mi_player_name', v);
+});
+roomInput.addEventListener('input', () => {
+  const v = roomInput.value.trim();
+  if (v) localStorage.setItem('mi_room_code', v);
+});
+
+const formatEta = (etaSec: number | null): string => {
+  if (etaSec === null) return 'Expected time to start: calculating...';
+  if (etaSec <= 1) return 'Expected time to start: almost ready...';
+  if (etaSec < 60) return `Expected time to start: ~${etaSec}s`;
+  const m = Math.floor(etaSec / 60);
+  const s = etaSec % 60;
+  return `Expected time to start: ~${m}m ${s.toString().padStart(2, '0')}s`;
+};
+
+const updateProgress = (pct: number, heading: string, etaText?: string, statusText?: string) => {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   if (lobbyProgressFill) lobbyProgressFill.style.width = `${clamped}%`;
   if (lobbyProgressPct) lobbyProgressPct.textContent = `${clamped}%`;
-  if (lobbyProgressLabel) lobbyProgressLabel.textContent = label;
+  if (lobbyProgressLabel) lobbyProgressLabel.textContent = heading;
+  if (lobbyEtaEl && etaText !== undefined) lobbyEtaEl.textContent = etaText;
+  if (lobbyProgressStatusEl && statusText !== undefined) lobbyProgressStatusEl.textContent = statusText;
 };
 
 let preloadDone = false;
-let userClickedJoin = false;
-const assetPreloadPromise = preloadAllAssets((pct, label) => {
-  if (!userClickedJoin) {
-    updateProgress(pct, label);
-  } else {
-    updateProgress(pct * 0.55, label);
+let latestPreloadPct = 0;
+let latestEtaText = 'Expected time to start: calculating...';
+const assetPreloadPromise = preloadAllAssets((info) => {
+  latestPreloadPct = info.pct;
+  latestEtaText = formatEta(info.etaSec);
+  if (currentStep === 3) {
+    // Download takes 0% -> 82% of the total launch bar
+    updateProgress(
+      info.pct * 0.82,
+      'Downloading models and files...',
+      latestEtaText,
+      'Downloading game assets',
+    );
   }
 }).then(() => {
   preloadDone = true;
+  latestPreloadPct = 100;
 });
 
 joinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  userClickedJoin = true;
   const playerName = nameInput.value.trim() || 'Player';
   const roomCode = roomInput.value.trim() || 'india-1';
+  localStorage.setItem('mi_player_name', playerName);
+  localStorage.setItem('mi_room_code', roomCode);
 
   lobbyError.hidden = true;
+  if (step3BackBtn) step3BackBtn.hidden = true;
   joinBtn.disabled = true;
-  joinBtn.textContent = preloadDone ? 'Entering World...' : 'Downloading Models...';
-  if (lobbyProgressEl) lobbyProgressEl.hidden = false;
+  goToStep(3);
 
   if (!preloadDone) {
-    await assetPreloadPromise;
+    // Cap blocking download wait to 2.2s so launch ALWAYS completes in <= 5s;
+    // remaining models continue streaming silently in the background.
+    updateProgress(
+      Math.max(12, latestPreloadPct * 0.55),
+      'Downloading models and files...',
+      'Expected time to start: ~3s',
+      'Downloading game assets',
+    );
+    await Promise.race([
+      assetPreloadPromise,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 2200)),
+    ]);
   }
 
-  joinBtn.textContent = 'Building World...';
-  updateProgress(56, 'Initializing engine...');
+  updateProgress(62, 'Downloading models and files...', 'Expected time to start: ~2s', 'Preparing world');
 
-  const selectedQuality = (lobbyFxSelect?.value || defaultQuality) as Exclude<PostQuality, 'off'>;
   const game = new GameApp(appEl, playerName, selectedQuality);
-  const res = await game.start(roomCode, (pct, label) => {
-    updateProgress(56 + pct * 0.44, label);
+  const res = await game.start(roomCode, (pct) => {
+    const mapped = 62 + pct * 0.38;
+    const remSec = Math.max(1, Math.ceil(((100 - pct) / 100) * 2));
+    updateProgress(
+      mapped,
+      pct >= 90 ? 'Entering world...' : 'Downloading models and files...',
+      pct >= 95 ? 'Expected time to start: almost ready...' : `Expected time to start: ~${remSec}s`,
+      pct >= 90 ? 'Connecting to room' : 'Initializing world',
+    );
   });
 
   if (!res.ok) {
     await game.dispose();
     lobbyError.textContent = res.error || 'Could not join room.';
     lobbyError.hidden = false;
+    if (step3BackBtn) step3BackBtn.hidden = false;
     joinBtn.disabled = false;
-    joinBtn.textContent = 'Enter World';
-    userClickedJoin = false;
     return;
   }
 
@@ -178,7 +323,6 @@ joinForm.addEventListener('submit', async (e) => {
   }
   hudRoomEl.textContent = roomCode;
   lobbyOverlay.hidden = true;
-  if (lobbyProgressEl) lobbyProgressEl.hidden = true;
   hudEl.hidden = false;
 
   // On mobile phones, auto-enter fullscreen landscape for seamless play
@@ -190,7 +334,6 @@ joinForm.addEventListener('submit', async (e) => {
   }
 
   joinBtn.disabled = false;
-  joinBtn.textContent = 'Enter World';
 });
 
 leaveBtn.addEventListener('click', async () => {
@@ -201,6 +344,7 @@ leaveBtn.addEventListener('click', async () => {
   delete (window as unknown as { __game?: GameApp }).__game;
   hudEl.hidden = true;
   lobbyOverlay.hidden = false;
+  goToStep(1);
 });
 
 window.addEventListener('pagehide', () => {

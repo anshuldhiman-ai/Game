@@ -1,5 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfWithCache } from '../entities/vehicle/VehicleBuilders';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
@@ -159,12 +162,11 @@ import { wetTag } from './WetSurfaces';
 export const WORLD_HALF_SIZE = 440;
 
 /**
- * Top of the raised Rajasthan desert-road embankments. The deck planes ride
- * just above this; sand slopes and end wedges fall away to the sand at 0.022.
- * Kept under the character controller's 0.55 autostep so players walk up
- * onto it, and low enough that cars bump over the edge like a curb.
+ * Top of the Rajasthan desert-road decks. Kept low (0.045m, flush with the
+ * city road network) so vehicles never hit a vertical step/invisible wall when
+ * driving onto or off any desert boulevard or highway.
  */
-const DESERT_ROAD_Y = 0.22;
+const DESERT_ROAD_Y = 0.045;
 
 function makeNoiseBumpTexture(size = 256, contrast = 40): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -362,7 +364,8 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
 export class IndiaWorld {
   public readonly group = new THREE.Group();
   public readonly destructibles: DestructibleStructure[] = [];
-  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 18 };
+  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 14 };
+  public readonly yasMarinaGroup = new THREE.Group();
   private physics: PhysicsWorld;
   private stoneBump = makeNoiseBumpTexture(256, 30);
   private asphaltMaps: SurfaceMaps = makeAsphaltMaps();
@@ -383,6 +386,7 @@ export class IndiaWorld {
     this.stoneBump.repeat.set(4, 4);
 
     this.buildGroundAndRoads();
+    this.buildYasMarinaCircuit();
     this.build3DRoadDetailsAndRoundabout();
     this.buildTajMahal();
     this.buildRamMandir();
@@ -454,6 +458,9 @@ export class IndiaWorld {
       rotY: number,
       raised = false,
     ) => {
+      if (!raised) {
+        width = width >= 14 ? Math.min(18, width + 3) : Math.min(16, width + 2);
+      }
       const mat = surfaceMaterial(this.asphaltMaps, {
         repeatX: 1,
         repeatY: Math.max(1, length / TILE),
@@ -462,9 +469,6 @@ export class IndiaWorld {
         normalScale: 1.1,
         wet: 'road',
       });
-      // Depth-win over the desert sand patches (which carry a -1 polygon
-      // offset): without this the sand bias flips the depth test at range
-      // and the asphalt disappears under the sand.
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -2;
       mat.polygonOffsetUnits = -2;
@@ -474,7 +478,9 @@ export class IndiaWorld {
       mesh.position.set(cx, raised ? DESERT_ROAD_Y + 0.004 : ROAD_Y, cz);
       mesh.receiveShadow = true;
       this.group.add(mesh);
-      if (raised) this.desertRoadSegs.push({ cx, cz, w: width, len: length, rotY });
+      if (raised) {
+        this.desertRoadSegs.push({ cx, cz, w: width, len: length, rotY });
+      }
     };
 
     // Main east-west avenue, split at x = 0 junction so zero planes overlap.
@@ -537,6 +543,7 @@ export class IndiaWorld {
     addRoad(0, -240.5, 14, 109, 0, true); // North Outer Radial (z = -293..-188)
     addRoad(0, 240.5, 14, 105, 0, true); // South Outer Radial (z = 188..293)
     addRoad(0, 329.5, 14, 45, 0, true); // South Outer Radial (z = 307..352)
+    addRoad(0, -455, 18, 190, 0); // North Gateway Highway -> Yas Marina F1 Circuit (z = -550..-360)
     addRoad(270, 14, 14, 164, Math.PI / 2, true); // East Desert Boulevard (x = 188..352)
     addRoad(404, 14, 14, 72, Math.PI / 2); // East Gateway Extension (x = 368..440)
     // POI Boulevard Spurs connecting Hawa Mahal (-260,-260), Charminar (260,-240), and Cricket Stadium (265,250)
@@ -1516,102 +1523,58 @@ export class IndiaWorld {
     const rx = this.ramMandirBounds.cx;
     const rz = this.ramMandirBounds.cz;
     const temple = new THREE.Group();
-    const sandstoneMat = wetTag(
-      new THREE.MeshStandardMaterial({
-        color: 0xe2a87e,
-        roughness: 0.78,
-        bumpMap: this.stoneBump,
-        bumpScale: 0.03,
-      }),
-      'stone',
-    );
-    const trimMat = wetTag(
-      new THREE.MeshStandardMaterial({ color: 0xc97b53, roughness: 0.8 }),
-      'stone',
-    );
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      metalness: 0.88,
-      roughness: 0.2,
-      emissive: 0xb45309,
-      emissiveIntensity: 0.15,
-    });
-    const saffronMat = new THREE.MeshStandardMaterial({
-      color: 0xff6b00,
-      emissive: 0xff6b00,
-      emissiveIntensity: 0.35,
-      roughness: 0.5,
-      side: THREE.DoubleSide,
-    });
-
-    // Stepped Jagati Sandstone Plinth
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(28, 1.8, 32), trimMat);
-    plinth.position.set(rx, 0.9, rz);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    temple.add(plinth);
-    this.physics.addStaticBox(rx, 0.9, rz, 28, 1.8, 32);
-
-    // Grand Entry Steps (+Z facing)
-    for (let s = 0; s < 5; s++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(8, 0.36, 0.9), sandstoneMat);
-      step.position.set(rx, 0.18 + s * 0.36, rz + 16 + (4 - s) * 0.85);
-      temple.add(step);
-    }
-
-    // Sanctum & Mandapa Halls
-    const hall = new THREE.Mesh(new THREE.BoxGeometry(16, 7.2, 20), sandstoneMat);
-    hall.position.set(rx, 1.8 + 3.6, rz - 1);
-    hall.castShadow = true;
-    hall.receiveShadow = true;
-    temple.add(hall);
-    this.physics.addStaticBox(rx, 5.4, rz - 1, 16, 7.2, 20);
-
-    // Ornate Carved Columns along Perimeter
-    for (const sx of [-7.5, -3.5, 3.5, 7.5]) {
-      for (const sz of [-10, -4, 2, 8]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 7.2, 10), trimMat);
-        col.position.set(rx + sx, 5.4, rz + sz);
-        col.castShadow = true;
-        temple.add(col);
-      }
-    }
-
-    // 3 Tiered Mandapa Domes (Nritya, Rang, Gudh Mandapa)
-    for (const [dz, r, h] of [
-      [7.5, 2.8, 3.4],
-      [2.5, 3.4, 4.4],
-      [-2.5, 3.8, 5.2],
-    ] as const) {
-      const dome = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), sandstoneMat);
-      dome.position.set(rx, 9.0 + h / 2, rz + dz);
-      dome.castShadow = true;
-      temple.add(dome);
-      const kalash = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 1.1, 8), goldMat);
-      kalash.position.set(rx, 9.0 + h + 0.5, rz + dz);
-      temple.add(kalash);
-    }
-
-    // Towering Nagara Shikhara Spire over Garbhagriha
-    const shikhara = new THREE.Mesh(new THREE.ConeGeometry(4.6, 13.5, 8), trimMat);
-    shikhara.position.set(rx, 9.0 + 6.75, rz - 7.5);
-    shikhara.castShadow = true;
-    temple.add(shikhara);
-
-    const amalaka = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.7, 12), goldMat);
-    amalaka.position.set(rx, 22.8, rz - 7.5);
-    temple.add(amalaka);
-
-    const mainKalash = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.35, 2.6, 10), goldMat);
-    mainKalash.position.set(rx, 24.4, rz - 7.5);
-    temple.add(mainKalash);
-
-    // Saffron Dhwaja Flag at Apex
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.3), saffronMat);
-    flag.position.set(rx + 1.4, 25.0, rz - 7.5);
-    temple.add(flag);
-
     this.group.add(temple);
+
+    // Physics colliders for the Ram Mandir complex (scaled to real-world 380:250:161 ft ratio)
+    this.physics.addStaticBox(rx, 0.7, rz, 17, 1.4, 24);
+    this.physics.addStaticBox(rx, 5.0, rz - 0.5, 12, 8.5, 17);
+
+    // Lightweight 12-tri shadow hull so the temple casts a crisp ground shadow with zero lag
+    const shadowHull = new THREE.Mesh(
+      new THREE.BoxGeometry(12, 9, 17),
+      new THREE.MeshBasicMaterial({ color: 0xc97b53 }),
+    );
+    shadowHull.position.set(rx, 4.6, rz);
+    shadowHull.castShadow = true;
+    temple.add(shadowHull);
+
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/ram_temple.glb`)
+      .then((gltf) => {
+        const model = gltf.scene;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = false;
+          m.receiveShadow = true;
+          const mat = m.material as THREE.MeshStandardMaterial & { transmission?: number };
+          if (mat) {
+            if (typeof mat.transmission === 'number' && mat.transmission > 0) {
+              mat.transmission = 0;
+              mat.transparent = true;
+              mat.opacity = 0.5;
+            }
+            if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.12, mat.roughness);
+          }
+        });
+        // Real Ayodhya Ram Mandir is 116m (380 ft) L x 76m (250 ft) W x 49m (161 ft) H.
+        // Fit to 24m length (~1:4.85 mini-India landmark scale) while preserving exact proportions.
+        const rawBox = new THREE.Box3().setFromObject(model);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        const rawMaxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
+        const targetLength = 24;
+        const fitScale = targetLength / rawMaxHoriz;
+        model.scale.setScalar(fitScale);
+        model.updateMatrixWorld(true);
+        const fittedBox = new THREE.Box3().setFromObject(model);
+        model.position.set(rx, -fittedBox.min.y + 0.05, rz);
+        shadowHull.visible = false;
+        temple.add(model);
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] ram_temple.glb failed to load:', err);
+      });
   }
 
   private buildIndianNeighborhood(): void {
@@ -2687,8 +2650,9 @@ export class IndiaWorld {
     addSandPatch(-115, 270, 474, 164);
     // West: x -352..-233, z -188..188 (meets Marine Drive sea road at x=-233)
     addSandPatch(-292.5, 0, 119, 376);
-    // East: x 188..352, z -188..352 (meets East Ring at x=188 & Heritage at 352)
-    addSandPatch(270, 82, 164, 540);
+    // East: split around z = -20..180 so the Puddled Cobblestone Motor Plaza has zero overlap
+    addSandPatch(270, -104, 164, 168);
+    addSandPatch(270, 266, 164, 172);
 
     // 2. Sculpted Golden Sand Dunes — tall ridges that never swallow the road.
     const duneGeo = new THREE.SphereGeometry(1, 16, 10);
@@ -2741,7 +2705,6 @@ export class IndiaWorld {
       [-45, 270, 38, 6.8, 24, 0.25],
       [55, 282, 34, 6.4, 22, -0.35],
       [265, -90, 32, 6.4, 28, 0.2],
-      [275, 130, 36, 7.4, 28, -0.25],
       [325, 315, 38, 7.6, 24, 0.3],
       // New dramatic ridges
       [-140, -330, 50, 11, 30, 0.2],
@@ -3496,8 +3459,9 @@ export class IndiaWorld {
     });
     const len = WORLD_HALF_SIZE * 2;
     const walls: Array<[number, number, number, number]> = [
-      // North wall (z = -440)
-      [0, -WORLD_HALF_SIZE, len, 1.5],
+      // North wall (z = -440), split at x = -14..+14 for North Gateway to Yas Marina F1 Circuit
+      [-227, -WORLD_HALF_SIZE, 426, 1.5],
+      [227, -WORLD_HALF_SIZE, 426, 1.5],
       // South wall (z = +440), split cleanly around x = 120..150 for the 2 km Airport Runway at x = 135
       [-160, WORLD_HALF_SIZE, 560, 1.5],
       [295, WORLD_HALF_SIZE, 290, 1.5],
@@ -3515,5 +3479,43 @@ export class IndiaWorld {
       this.group.add(wall);
       this.physics.addStaticBox(x, 1.6, z, w, 3.2, d);
     }
+  }
+
+  /**
+   * Merge Yas Marina F1 Circuit (yas_marina.glb) cleanly north of the city
+   * wall at (0, 0.03, -690), linked via the North Gateway Boulevard (z = -440).
+   */
+  private buildYasMarinaCircuit(): void {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/yas_marina.glb`)
+      .then((gltf) => {
+        const model = gltf.scene;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = false;
+          m.receiveShadow = true;
+          const mat = m.material as THREE.MeshStandardMaterial;
+          if (mat && typeof mat.roughness === 'number') {
+            mat.roughness = Math.max(0.12, mat.roughness);
+          }
+        });
+        const rawBox = new THREE.Box3().setFromObject(model);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        const maxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
+        // Scale circuit to a 360m x 360m F1 layout north of the city wall
+        const fitScale = 360 / maxHoriz;
+        model.scale.setScalar(fitScale);
+        model.updateMatrixWorld(true);
+        const fittedBox = new THREE.Box3().setFromObject(model);
+        const center = fittedBox.getCenter(new THREE.Vector3());
+        model.position.set(-center.x, -fittedBox.min.y + 0.03, -690 - center.z);
+        this.yasMarinaGroup.add(model);
+        this.group.add(this.yasMarinaGroup);
+      })
+      .catch((err: unknown) => {
+        console.warn('[world] yas_marina.glb failed to load:', err);
+      });
   }
 }

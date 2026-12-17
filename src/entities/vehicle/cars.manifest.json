@@ -108,5 +108,16 @@
     "tris": 61507,
     "prims": 8,
     "bytes": 14498924
+  },
+  "bulldozer": {
+    "file": "bulldozer.glb",
+    "seat": [
+      0,
+      1.45,
+      0.25
+    ],
+    "tris": 68000,
+    "prims": 1,
+    "bytes": 38820896
   }
 }

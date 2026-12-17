@@ -1,9 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfWithCache } from '../entities/vehicle/VehicleBuilders';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { DestructibleStructure } from './IndiaWorld';
-import { makeAsphaltMaps, surfaceMaterial } from './RoadTextures';
+import { makeAsphaltMaps, makeCobblestoneMaps, surfaceMaterial } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
 
 /**
@@ -176,7 +179,7 @@ export class CityLandmarks {
   private tollPlazas: Array<{
     x: number;
     z: number;
-    lanes: Array<{ z: number; pivot: THREE.Group; angle: number }>;
+    lanes: Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody }>;
     beacons: THREE.Mesh[];
   }> = [];
   /** World positions of every plaza — GameApp charges FASTag tolls here. */
@@ -190,13 +193,19 @@ export class CityLandmarks {
   private fatakBarrierAngle = Math.PI * 0.45; // starts open
   private expressTrainSpeedZ = 0;
 
+  // Animated puddle water shader uniforms
+  private puddleUniforms = {
+    uPuddleTime: { value: 0 },
+    uRippleOrigin: { value: new THREE.Vector3(278, 0, 48) },
+    uRippleSpeed: { value: 0 },
+  };
+
   constructor(physics: PhysicsWorld) {
     this.physics = physics;
     this.buildMetroViaduct(physics);
     this.buildRajMandirTalkies(physics);
     this.buildBharatFuelStation(physics);
     this.buildIndiaGatePlaza(physics);
-    this.buildIndiaGateParking(physics);
     this.buildHighwayFlyover(physics);
     this.buildMarineDriveWaterfront(physics);
     this.buildAirportSpeedTrack(physics);
@@ -240,8 +249,23 @@ export class CityLandmarks {
   /**
    * Advances animated landmark elements (Metro train, Toll Plaza barriers, Railway Fatak & Express train).
    */
-  public update(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
+  public update(
+    dt: number,
+    focusPos?: THREE.Vector3,
+    remotePositions?: THREE.Vector3[],
+    focusSpeed = 0,
+  ): void {
     this.metroTime += dt;
+    this.puddleUniforms.uPuddleTime.value = this.metroTime;
+    if (focusPos) {
+      this.puddleUniforms.uRippleOrigin.value.copy(focusPos);
+    }
+    const targetSpeed = Math.min(1, Math.max(0, focusSpeed / 12));
+    this.puddleUniforms.uRippleSpeed.value = THREE.MathUtils.lerp(
+      this.puddleUniforms.uRippleSpeed.value,
+      targetSpeed,
+      Math.min(1, dt * 6),
+    );
     // Smooth back-and-forth glide between z = -88 and z = +88 with gentle station dwell at ends
     const cycle = this.metroTime * 0.24;
     const raw = Math.sin(cycle);
@@ -1258,95 +1282,6 @@ export class CityLandmarks {
   }
 
   // ---------------------------------------------------------------------------
-  // 7. India Gate Parking Plaza (x = 28, z = 112) — All Vehicles Accessible Here
-  // ---------------------------------------------------------------------------
-  private buildIndiaGateParking(physics: PhysicsWorld): void {
-    const px = 35;
-    const pz = 102;
-    const lot = new THREE.Group();
-
-    const tarmacMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 4, repeatY: 3 });
-    const lineMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.82 });
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
-
-    // Flush tarmac pad (top at y = 0.015) so tyres sit cleanly on the road surface
-    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(46, 0.02, 32), tarmacMat);
-    tarmac.position.set(px, 0.005, pz);
-    tarmac.receiveShadow = true;
-    lot.add(tarmac);
-
-    // 3 Car/SUV/F1 Rows (x = 20, 28, 36): 4 spacious 6m bays each (z = 92, 98, 104, 110)
-    for (const rowX of [20, 28, 36]) {
-      for (const lineZ of [89, 95, 101, 107, 113]) {
-        const line = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.01, 0.16), lineMat);
-        line.position.set(rowX, 0.02, lineZ);
-        lot.add(line);
-      }
-      for (const bayZ of [92, 98, 104, 110]) {
-        const stop = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 1.8), curbMat);
-        stop.position.set(rowX + 2.8, 0.035, bayZ);
-        lot.add(stop);
-      }
-    }
-
-    // East Heavy Row (x = 47): 4 spacious 7.5m heavy-vehicle bays (Bulldozer, Bus v1, Bus v2, Scania)
-    for (const lineZ of [87.25, 94.75, 102.25, 109.75, 117.25]) {
-      const line = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.01, 0.18), lineMat);
-      line.position.set(47, 0.02, lineZ);
-      lot.add(line);
-    }
-    for (const bayZ of [91, 98.5, 106, 113.5]) {
-      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 2.4), curbMat);
-      stop.position.set(54.2, 0.04, bayZ);
-      lot.add(stop);
-    }
-
-    // Center drive-aisle dashed guide lines between rows
-    for (const aisleX of [24, 32, 40]) {
-      for (let z = 90; z <= 114; z += 4) {
-        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.01, 1.6), lineMat);
-        dash.position.set(aisleX, 0.02, z);
-        lot.add(dash);
-      }
-    }
-
-    // Entrance Gantry Sign at West entrance (x = 13.5, z = 104)
-    for (const zOff of [-3.4, 3.4]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.4, 10), poleMat);
-      post.position.set(13.2, 2.2, pz + zOff);
-      post.castShadow = true;
-      lot.add(post);
-      physics.addStaticBox(13.2, 2.2, pz + zOff, 0.35, 4.4, 0.35);
-    }
-
-    const signTex = makeCanvasTexture(512, 128, (ctx, w, h) => {
-      ctx.fillStyle = '#0f2942';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 6;
-      ctx.strokeRect(4, 4, w - 8, h - 8);
-      ctx.fillStyle = '#facc15';
-      ctx.font = 'bold 30px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('INDIA GATE • KARTAVYA PATH', w / 2, h * 0.42);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 20px sans-serif';
-      ctx.fillText('P • ALL VEHICLES AVAILABLE HERE', w / 2, h * 0.76);
-    });
-
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 1.4, 7.2),
-      new THREE.MeshBasicMaterial({ map: signTex }),
-    );
-    board.position.set(13.2, 4.4, pz);
-    lot.add(board);
-
-    this.group.add(lot);
-  }
-
-  // ---------------------------------------------------------------------------
   // 8. 2 km Airport Runway / Top-Speed Test Track (x = 135, z = 0..2000)
   // ---------------------------------------------------------------------------
   private buildAirportSpeedTrack(physics: PhysicsWorld): void {
@@ -1527,6 +1462,80 @@ export class CityLandmarks {
     apron.position.set(169, 0.04, 133);
     apron.receiveShadow = true;
     complex.add(apron);
+
+    // Unified Airport Heritage Puddled Cobblestone Motor Plaza (x = 202..354, z = -20..180)
+    // Split sand in IndiaWorld ensures zero overlap and razor-sharp puddle reflections.
+    const cobbleMat = surfaceMaterial(makeCobblestoneMaps(), {
+      repeatX: 22,
+      repeatY: 28,
+      roughness: 0.65,
+      normalScale: 1.35,
+      envMapIntensity: 1.7,
+      wet: 'stone',
+    });
+    cobbleMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPuddleTime = this.puddleUniforms.uPuddleTime;
+      shader.uniforms.uRippleOrigin = this.puddleUniforms.uRippleOrigin;
+      shader.uniforms.uRippleSpeed = this.puddleUniforms.uRippleSpeed;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vPuddleWorldPos;',
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          '#include <worldpos_vertex>\nvPuddleWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uPuddleTime;\nuniform vec3 uRippleOrigin;\nuniform float uRippleSpeed;\nvarying vec3 vPuddleWorldPos;',
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          {
+            // Strict water-only mask: near-mirror puddle pixels in orm.webp only,
+            // and never on the z = 14 asphalt road corridor.
+            float offRoad = smoothstep(7.2, 8.8, abs(vPuddleWorldPos.z - 14.0));
+            float puddleMask = smoothstep(0.11, 0.03, roughnessFactor) * offRoad;
+            if (puddleMask > 0.01) {
+              vec2 wp = vPuddleWorldPos.xz;
+              // Advected natural wind-driven capillary waves across standing water
+              float p1 = dot(wp, vec2(4.2, 2.9)) - uPuddleTime * 1.85;
+              float p2 = dot(wp, vec2(-3.1, 4.7)) + uPuddleTime * 1.45;
+              float p3 = dot(wp, vec2(7.8, -5.6)) - uPuddleTime * 2.6;
+              float wx = cos(p1) * 0.022 + cos(p2) * 0.018 + cos(p3) * 0.010;
+              float wz = sin(p1) * 0.022 - sin(p2) * 0.018 + sin(p3) * 0.010;
+              // Speed-coupled tire wake displacement (zero when stationary)
+              if (uRippleSpeed > 0.02) {
+                vec2 d = wp - uRippleOrigin.xz;
+                float dist = length(d) + 0.001;
+                float wakeEnv = exp(-dist * 0.28) * smoothstep(10.0, 0.4, dist) * uRippleSpeed;
+                float wake = cos(dist * 13.0 - uPuddleTime * 10.5) * wakeEnv;
+                vec2 dir = d / dist;
+                wx += dir.x * wake * 0.11;
+                wz += dir.y * wake * 0.11;
+              }
+              normal = normalize(normal + vec3(wx, 0.0, wz) * puddleMask);
+            }
+          }`,
+        );
+    };
+    const cobblePlaza = new THREE.Mesh(new THREE.PlaneGeometry(152, 200), cobbleMat);
+    cobblePlaza.rotation.x = -Math.PI / 2;
+    cobblePlaza.position.set(278, 0.036, 80);
+    cobblePlaza.receiveShadow = true;
+    complex.add(cobblePlaza);
+
+    // Single-row clean parking stripes along z = 48 (clear of z = 14 raised road embankment)
+    const plazaLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    for (const lx of [208.5, 215.5, 222.5, 229.5, 236.5, 243.5, 250.5, 259, 267, 275, 283, 291, 299.5, 310, 320, 330, 341]) {
+      const divider = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 12.5), plazaLineMat);
+      divider.rotation.x = -Math.PI / 2;
+      divider.position.set(lx, 0.052, 48);
+      complex.add(divider);
+    }
 
     const taxiway = new THREE.Mesh(new THREE.PlaneGeometry(18, 224), apronMat);
     taxiway.rotation.x = -Math.PI / 2;
@@ -1743,22 +1752,51 @@ export class CityLandmarks {
   // ---------------------------------------------------------------------------
   // 10. NHAI FASTag Toll Plaza (x = -90, z = -180 on North Outer Expressway)
   // ---------------------------------------------------------------------------
+  private static tollPlazaPromise: Promise<THREE.Group | null> | null = null;
+
+  private static loadTollPlazaGlb(): Promise<THREE.Group | null> {
+    if (!CityLandmarks.tollPlazaPromise) {
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      CityLandmarks.tollPlazaPromise = loadGltfWithCache(
+        loader,
+        `${import.meta.env.BASE_URL}models/toll_plaza.glb`,
+      )
+        .then((gltf) => {
+          const root = gltf.scene;
+          root.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            m.castShadow = false;
+            m.receiveShadow = true;
+            const mat = m.material as THREE.MeshStandardMaterial & { transmission?: number };
+            if (mat) {
+              if (typeof mat.transmission === 'number' && mat.transmission > 0) {
+                mat.transmission = 0;
+                mat.transparent = true;
+                mat.opacity = 0.45;
+              }
+              if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.12, mat.roughness);
+            }
+          });
+          return root;
+        })
+        .catch(() => null);
+    }
+    return CityLandmarks.tollPlazaPromise;
+  }
+
   private buildTollPlaza(physics: PhysicsWorld, tollX: number, tollZ: number, id: string): void {
     const plaza = new THREE.Group();
     this.group.add(plaza);
-    const plazaRecord = { x: tollX, z: tollZ, lanes: [] as Array<{ z: number; pivot: THREE.Group; angle: number }>, beacons: [] as THREE.Mesh[] };
+    const plazaRecord = {
+      x: tollX,
+      z: tollZ,
+      lanes: [] as Array<{ z: number; pivot: THREE.Group; angle: number; body: RAPIER.RigidBody }>,
+      beacons: [] as THREE.Mesh[],
+    };
     this.tollPlazas.push(plazaRecord);
     this.tollPositions.push({ x: tollX, z: tollZ });
-
-    // Widened asphalt apron covering 4 toll lanes cleanly at ROAD_Y
-    const apronMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 2, repeatY: 2 });
-    apronMat.polygonOffset = true;
-    apronMat.polygonOffsetFactor = -1;
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(34, 24), apronMat);
-    apron.rotation.x = -Math.PI / 2;
-    apron.position.set(tollX, 0.047, tollZ);
-    apron.receiveShadow = true;
-    plaza.add(apron);
 
     const concreteMat = wetTag(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 }), 'stone');
     const nhaiBlueMat = new THREE.MeshStandardMaterial({ color: 0x0f3b82, roughness: 0.42, metalness: 0.15 });
@@ -1772,48 +1810,95 @@ export class CityLandmarks {
     });
     const boomRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
     const boomWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const roadMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 4, repeatY: 4 });
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
 
-    // 5 Toll Islands separating 4 wide lanes (offsets ±10..±5 from plaza centre)
+    // Wider 4-lane asphalt plaza deck (28m wide along Z, 34m long along X)
+    // with smooth tapered flare wedges merging back into the 16m 2-lane road.
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(34, 28), roadMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(tollX, 0.042, tollZ);
+    apron.receiveShadow = true;
+    plaza.add(apron);
+
+    for (const side of [-1, 1]) {
+      const flareGeo = new THREE.BufferGeometry();
+      const xInner = tollX + side * 17;
+      const xOuter = tollX + side * 41;
+      const wIn = 14; // half of 28m (4 lanes)
+      const wOut = 8; // half of 16m (2 lanes)
+      const verts = new Float32Array([
+        xInner, 0.041, tollZ - wIn,
+        xOuter, 0.041, tollZ - wOut,
+        xOuter, 0.041, tollZ + wOut,
+        xInner, 0.041, tollZ - wIn,
+        xOuter, 0.041, tollZ + wOut,
+        xInner, 0.041, tollZ + wIn,
+      ]);
+      flareGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      flareGeo.setAttribute(
+        'uv',
+        new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0.2, 2, 0.8, 0, 0, 2, 0.8, 0, 1]), 2),
+      );
+      flareGeo.computeVertexNormals();
+      const flare = new THREE.Mesh(flareGeo, roadMat);
+      flare.receiveShadow = true;
+      plaza.add(flare);
+    }
+
+    // Crisp 4-lane markings & stop bars across the toll plaza
+    for (const laneCenterZ of [-10.1, -3.38, 3.38, 10.1]) {
+      for (const side of [-1, 1]) {
+        const stopBar = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 4.6), lineMat);
+        stopBar.rotation.x = -Math.PI / 2;
+        stopBar.position.set(tollX + side * 5.2, 0.048, tollZ + laneCenterZ);
+        plaza.add(stopBar);
+      }
+    }
+
+    // Toll islands & booths collider structure (procedural visuals swap to toll_plaza.glb on load)
     const tollStruct = new THREE.Group();
     plaza.add(tollStruct);
+    const fallbackGroup = new THREE.Group();
+    tollStruct.add(fallbackGroup);
     const tollBodies: RAPIER.RigidBody[] = [];
-    const islandZs = [-10, -5, 0, 5, 10].map((o) => tollZ + o);
+    const islandZs = [-13.5, -6.75, 0, 6.75, 13.5].map((o) => tollZ + o);
     for (const [idx, iz] of islandZs.entries()) {
       const island = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.36, 0.82), concreteMat);
       island.position.set(tollX, 0.18, iz);
       island.castShadow = true;
       island.receiveShadow = true;
-      tollStruct.add(island);
+      fallbackGroup.add(island);
       tollBodies.push(physics.addStaticBox(tollX, 0.18, iz, 7.6, 0.36, 0.82));
 
       // Canopy support pillar on every island
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
       col.position.set(tollX - 2.6, 2.75, iz);
       col.castShadow = true;
-      tollStruct.add(col);
+      fallbackGroup.add(col);
       tollBodies.push(physics.addStaticBox(tollX - 2.6, 2.75, iz, 0.45, 5.2, 0.45));
 
       const col2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), nhaiBlueMat);
       col2.position.set(tollX + 2.6, 2.75, iz);
       col2.castShadow = true;
-      tollStruct.add(col2);
+      fallbackGroup.add(col2);
       tollBodies.push(physics.addStaticBox(tollX + 2.6, 2.75, iz, 0.45, 5.2, 0.45));
 
-      // Toll Booth cabin on the 3 inner islands + outer islands
+      // Toll Booth cabin on the 3 inner islands
       if (idx > 0 && idx < islandZs.length - 1) {
         const booth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.5, 0.78), concreteMat);
         booth.position.set(tollX, 1.55, iz);
         booth.castShadow = true;
-        tollStruct.add(booth);
+        fallbackGroup.add(booth);
         tollBodies.push(physics.addStaticBox(tollX, 1.55, iz, 2.8, 2.5, 0.78));
 
         const win = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.1, 0.82), boothGlassMat);
         win.position.set(tollX, 1.85, iz);
-        tollStruct.add(win);
+        fallbackGroup.add(win);
 
         const trim = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.28, 0.84), nhaiOrangeMat);
         trim.position.set(tollX, 2.85, iz);
-        tollStruct.add(trim);
+        fallbackGroup.add(trim);
       }
     }
     this.destructibles.push({
@@ -1828,16 +1913,26 @@ export class CityLandmarks {
       destroyed: false,
     });
 
-    // Overhead NHAI FASTag Canopy
+    // Overhead NHAI FASTag Canopy (in fallbackGroup so toll_plaza.glb cleanly replaces it)
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.75, 22.8), nhaiBlueMat);
     canopy.position.set(tollX, 5.6, tollZ);
     canopy.castShadow = true;
     canopy.receiveShadow = true;
-    plaza.add(canopy);
+    fallbackGroup.add(canopy);
 
     const canopyStripe = new THREE.Mesh(new THREE.BoxGeometry(9.75, 0.22, 22.9), nhaiOrangeMat);
     canopyStripe.position.set(tollX, 5.28, tollZ);
-    plaza.add(canopyStripe);
+    fallbackGroup.add(canopyStripe);
+
+    void CityLandmarks.loadTollPlazaGlb().then((model) => {
+      if (!model) return;
+      const glbToll = model.clone(true);
+      glbToll.position.set(tollX, 0.04, tollZ);
+      glbToll.rotation.y = Math.PI / 2;
+      glbToll.scale.set(1.05, 1.08, 1.38);
+      fallbackGroup.visible = false;
+      tollStruct.add(glbToll);
+    });
 
     const signTex = makeCanvasTexture(1024, 160, (ctx, w, h) => {
       ctx.fillStyle = '#0f3b82';
@@ -1855,7 +1950,7 @@ export class CityLandmarks {
     for (const side of [-1, 1]) {
       const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 19.5), signMat);
       board.position.set(tollX + side * 4.85, 5.85, tollZ);
-      plaza.add(board);
+      fallbackGroup.add(board);
     }
 
     // Amber warning beacons on top of canopy
@@ -1870,10 +1965,10 @@ export class CityLandmarks {
       plazaRecord.beacons.push(beacon);
     }
 
-    // 4 Animated Boom Barriers (no blocking collider on arm so cars pass freely when open)
-    const laneZs = [-7.5, -2.5, 2.5, 7.5].map((o) => tollZ + o);
+    // 4 Animated Boom Barriers with solid Rapier colliders when closed
+    const laneZs = [-10.1, -3.38, 3.38, 10.1].map((o) => tollZ + o);
     for (const lz of laneZs) {
-      const pivotZ = lz - 2.05;
+      const pivotZ = lz - 2.65;
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), nhaiOrangeMat);
       post.position.set(tollX + 2.1, 0.72, pivotZ);
       plaza.add(post);
@@ -1882,7 +1977,7 @@ export class CityLandmarks {
       pivot.position.set(tollX + 2.1, 1.12, pivotZ);
       plaza.add(pivot);
 
-      const armLen = 3.9;
+      const armLen = 5.3;
       const segs = 6;
       const segLen = armLen / segs;
       for (let s = 0; s < segs; s++) {
@@ -1894,24 +1989,25 @@ export class CityLandmarks {
         pivot.add(seg);
       }
 
-      plazaRecord.lanes.push({ z: lz, pivot, angle: 0 });
+      const barrierBody = physics.addStaticBox(tollX + 2.1, 1.12, lz, 0.35, 1.6, 5.4);
+      plazaRecord.lanes.push({ z: lz, pivot, angle: 0, body: barrierBody });
     }
   }
 
   private updateTollPlaza(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
-    const triggerDistSq = 14 * 14;
+    const triggerDistSq = 28 * 28;
     const openAngle = Math.PI * 0.46;
-    const speed = 3.8;
+    const speed = 7.8;
 
     for (const plaza of this.tollPlazas) {
       // Gather bodies near THIS plaza once per frame.
       const nearby: Array<{ x: number; z: number }> = [];
-      if (focusPos && Math.abs(focusPos.x - plaza.x) <= 16 && Math.abs(focusPos.z - plaza.z) <= 24) {
+      if (focusPos && Math.abs(focusPos.x - plaza.x) <= 28 && Math.abs(focusPos.z - plaza.z) <= 26) {
         nearby.push({ x: focusPos.x, z: focusPos.z });
       }
       if (remotePositions) {
         for (const rp of remotePositions) {
-          if (Math.abs(rp.x - plaza.x) <= 16 && Math.abs(rp.z - plaza.z) <= 24) {
+          if (Math.abs(rp.x - plaza.x) <= 28 && Math.abs(rp.z - plaza.z) <= 26) {
             nearby.push({ x: rp.x, z: rp.z });
           }
         }
@@ -1920,7 +2016,7 @@ export class CityLandmarks {
         if (!body.isDynamic() && !body.isKinematic()) return;
         const t = body.translation();
         if (t.y < -0.5 || t.y > 6.5) return;
-        if (Math.abs(t.x - plaza.x) <= 16 && Math.abs(t.z - plaza.z) <= 24) {
+        if (Math.abs(t.x - plaza.x) <= 28 && Math.abs(t.z - plaza.z) <= 26) {
           nearby.push({ x: t.x, z: t.z });
         }
       });
@@ -1947,6 +2043,7 @@ export class CityLandmarks {
         const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
         lane.angle += step;
         lane.pivot.rotation.x = -lane.angle;
+        lane.body.setEnabled(lane.angle < 0.75);
       }
 
       // Pulse amber beacons

@@ -12,7 +12,7 @@
  * rise again under load is most of the effect.
  */
 
-export type EngineProfile = 'rickshaw' | 'car' | 'bus';
+export type EngineProfile = 'rickshaw' | 'car' | 'bus' | 'f1';
 
 export interface EngineSpec {
   /** rpm per m/s in each gear, indexed by gear. Set so top gear reaches redline at top speed. */
@@ -30,6 +30,8 @@ export const ENGINE_SPECS: Record<EngineProfile, EngineSpec> = {
   bus: { idle: 600, redline: 2700, launchFlare: 0.5, rpmPerMps: [442, 270, 172, 123] },
   // ~50 km/h, four gears, and it has to scream to make any power at all.
   rickshaw: { idle: 1100, redline: 5200, launchFlare: 0.8, rpmPerMps: [1237, 742, 495, 371] },
+  // ~345 km/h Formula 1 V6/V10 hybrid: 8 paddle-shift gears screaming to 15,200 RPM.
+  f1: { idle: 3800, redline: 15200, launchFlare: 0.78, rpmPerMps: [620, 440, 340, 275, 228, 192, 166, 148] },
 };
 
 const UPSHIFT_AT = 0.94;

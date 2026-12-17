@@ -165,13 +165,13 @@ export const BOXY_SUV: VehicleSpec = {
   wheels: fourWheels(3.35, 1.98, 0.45, 'awd', 0.4),
 };
 
-/** Premium seven-seat 4x4 — the Fortuner/Endeavour class. */
+/** Premium seven-seat 4x4 — the Fortuner/Endeavour class (1:1 GLB scale). */
 export const PREMIUM_SUV: VehicleSpec = {
   label: 'Samrat 4x4',
-  half: [1.12, 0.98, 2.9],
-  colliderOffset: [0, 0.2, 0],
+  half: [0.95, 0.88, 2.38],
+  colliderOffset: [0, 0.34, 0],
   mass: 2150,
-  centerOfMass: [0, -0.4, 0.05],
+  centerOfMass: [0, -0.35, 0.05],
   engineForce: 17500,
   handbrakeForce: 8800,
   reverseForce: 7200,
@@ -187,17 +187,17 @@ export const PREMIUM_SUV: VehicleSpec = {
   suspensionCompression: 2.4,
   suspensionRelaxation: 1.8,
   maxSuspensionForce: 58000,
-  maxSuspensionTravel: 0.26,
-  wheels: fourWheels(3.35, 1.95, 0.45, 'awd', 0.4),
+  maxSuspensionTravel: 0.22,
+  wheels: fourWheels(2.73, 1.53, 0.37, 'awd', 0.26),
 };
 
-/** Retro body-on-frame off-roader — the Defender class. */
+/** Retro body-on-frame off-roader — the Defender class (1.04x GLB scale). */
 export const OFFROADER: VehicleSpec = {
   label: 'Bhima Off-Roader',
-  half: [1.32, 1.16, 3.12],
-  colliderOffset: [0, 0.26, 0],
+  half: [0.98, 0.92, 2.28],
+  colliderOffset: [0, 0.38, 0],
   mass: 2450,
-  centerOfMass: [0, -0.45, 0],
+  centerOfMass: [0, -0.38, 0],
   engineForce: 20500,
   handbrakeForce: 9800,
   reverseForce: 8200,
@@ -213,15 +213,15 @@ export const OFFROADER: VehicleSpec = {
   suspensionCompression: 2.4,
   suspensionRelaxation: 1.7,
   maxSuspensionForce: 64000,
-  maxSuspensionTravel: 0.3,
-  wheels: fourWheels(3.6, 2.32, 0.52, 'awd', 0.44),
+  maxSuspensionTravel: 0.24,
+  wheels: fourWheels(2.56, 1.44, 0.35, 'awd', 0.28),
 };
 
 /** Full-size luxury MPV — the Alphard class. */
 export const MPV: VehicleSpec = {
   label: 'Alphard MPV',
   half: [1.18, 1.04, 3.05],
-  colliderOffset: [0, 0.22, 0],
+  colliderOffset: [0, 0.32, 0],
   mass: 2310,
   centerOfMass: [0, -0.42, 0.05],
   engineForce: 16500,
@@ -246,10 +246,10 @@ export const MPV: VehicleSpec = {
 /** Formula car — light, stiff, huge downforce, tiny contact patches. */
 export const F1: VehicleSpec = {
   label: 'F1 Racer',
-  half: [1.15, 0.42, 3.16],
-  colliderOffset: [0, 0.04, 0],
+  half: [0.95, 0.42, 2.65],
+  colliderOffset: [0, 0.06, 0],
   mass: 798,
-  centerOfMass: [0, -0.26, 0.05],
+  centerOfMass: [0, -0.24, 0.05],
   engineForce: 16800,
   handbrakeForce: 7200,
   reverseForce: 3200,
@@ -266,7 +266,7 @@ export const F1: VehicleSpec = {
   suspensionRelaxation: 2.5,
   maxSuspensionForce: 38000,
   maxSuspensionTravel: 0.1,
-  wheels: fourWheels(4.38, 2.08, 0.41, 'awd', 0.16),
+  wheels: fourWheels(3.28, 1.5, 0.34, 'awd', 0.14),
 };
 
 export const AUTO_RICKSHAW: VehicleSpec = {
@@ -425,7 +425,7 @@ export const BULLDOZER: VehicleSpec = {
   label: 'Garuda Bulldozer',
   flightMode: 'helicopter',
   half: [1.55, 1.35, 2.75],
-  colliderOffset: [0, 0.15, 0.1],
+  colliderOffset: [0, 0.56, 0.1],
   mass: 18500,
   centerOfMass: [0, -0.55, 0.1],
   engineForce: 145000,
@@ -480,7 +480,7 @@ export const JET_PLANE: VehicleSpec = {
 export const HELICOPTER: VehicleSpec = {
   label: 'Chetak Chopper',
   half: [1.2, 1.05, 3.3],
-  colliderOffset: [0, 0.35, 0],
+  colliderOffset: [0, 0.72, 0],
   mass: 2400,
   centerOfMass: [0, -0.35, 0],
   engineForce: 18000,
@@ -592,7 +592,7 @@ export const ATTACK_CHOPPER: VehicleSpec = {
 export const VIP_CHOPPER: VehicleSpec = {
   label: 'Bell 206 VIP',
   half: [1.18, 1.02, 3.4],
-  colliderOffset: [0, 0.35, 0],
+  colliderOffset: [0, 0.72, 0],
   mass: 2100,
   centerOfMass: [0, -0.34, 0],
   engineForce: 17000,
@@ -672,5 +672,36 @@ export const RAFALE_JET: VehicleSpec = {
     { mount: [0, 0, 3.25], steer: true, drive: false, handbrake: false, radius: 0.32, suspensionRest: 0.34, label: 'F' },
     { mount: [-1.32, 0, -1.2], steer: false, drive: true, handbrake: true, radius: 0.36, suspensionRest: 0.34, label: 'RL' },
     { mount: [1.32, 0, -1.2], steer: false, drive: true, handbrake: true, radius: 0.36, suspensionRest: 0.34, label: 'RR' },
+  ],
+};
+
+/** Boeing C-17 Globemaster III strategic airlifter (53m L x 51.75m W x 16.8m H) with vehicle cargo bay. */
+export const C17_GLOBEMASTER: VehicleSpec = {
+  label: 'C-17 Globemaster',
+  half: [3.1, 2.5, 16.5],
+  colliderOffset: [0, 3.8, 0], // raised above cargo bay floor so cars can drive cleanly inside!
+  mass: 22000,
+  centerOfMass: [0, -0.6, 0.2],
+  engineForce: 260000,
+  handbrakeForce: 68000,
+  reverseForce: 32000,
+  topSpeed: 145,
+  antiRollStiffness: 95000,
+  downforce: 0,
+  maxSteer: 0.38,
+  steerRate: 2.6,
+  brakeDecel: 12.5,
+  frictionSlip: 3.1,
+  sideFrictionStiffness: 1.8,
+  suspensionStiffness: 88,
+  suspensionCompression: 3.8,
+  suspensionRelaxation: 2.8,
+  maxSuspensionForce: 380000,
+  maxSuspensionTravel: 0.32,
+  flightMode: 'plane',
+  wheels: [
+    { mount: [0, 0, 14.2], steer: true, drive: false, handbrake: false, radius: 0.56, suspensionRest: 0.42, label: 'F' },
+    { mount: [-3.1, 0, -2.2], steer: false, drive: true, handbrake: true, radius: 0.62, suspensionRest: 0.42, label: 'RL' },
+    { mount: [3.1, 0, -2.2], steer: false, drive: true, handbrake: true, radius: 0.62, suspensionRest: 0.42, label: 'RR' },
   ],
 };

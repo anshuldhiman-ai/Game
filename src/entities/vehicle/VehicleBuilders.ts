@@ -67,7 +67,7 @@ const glbCarCache = new Map<string, Promise<THREE.Group | null>>();
 const preloadedAssetBuffers = new Map<string, ArrayBuffer>();
 let preloadPromise: Promise<void> | null = null;
 
-function loadGltfWithCache(loader: GLTFLoader, url: string) {
+export function loadGltfWithCache(loader: GLTFLoader, url: string) {
   const buf = preloadedAssetBuffers.get(url);
   if (buf) {
     const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
@@ -76,66 +76,174 @@ function loadGltfWithCache(loader: GLTFLoader, url: string) {
   return loader.loadAsync(url);
 }
 
+export interface PreloadProgress {
+  pct: number;
+  etaSec: number | null;
+  loadedBytes: number;
+  totalBytes: number;
+}
+
+const ASSET_CACHE_NAME = 'mini-india-assets-v1';
+
 /**
- * Pre-download all vehicle & character GLBs during the login screen in small
- * batches so the browser UI stays responsive and gameplay starts with zero lag.
+ * Pre-download all 3D models & files in parallel batches with Cache API
+ * persistence and byte-level streaming so progress & ETA stay exact.
  */
 export function preloadAllAssets(
-  onProgress?: (pct: number, label: string) => void,
+  onProgress?: (info: PreloadProgress) => void,
 ): Promise<void> {
   if (preloadPromise) return preloadPromise;
 
   const base = import.meta.env.BASE_URL;
   const manifestEntries = Object.entries(carsManifest as Record<string, GlbCarEntry>);
-  const items: Array<{ url: string; label: string }> = [
-    ...manifestEntries.map(([id, entry]) => ({
+  const items: Array<{ url: string; estBytes: number }> = [
+    ...manifestEntries.map(([, entry]) => ({
       url: `${base}models/cars/${entry.file}`,
-      label: id.replace(/-/g, ' ').toUpperCase(),
+      estBytes: entry.bytes ?? 8_000_000,
     })),
-    { url: '/models/c172.glb', label: 'Cessna 172' },
-    { url: '/models/citation2.glb', label: 'Citation II' },
-    { url: '/models/helicopter2.glb', label: 'Rudra Chopper' },
-    { url: '/models/bell206.glb', label: 'Bell 206 VIP' },
-    { url: '/models/CarConcept.glb', label: 'Rath Supercar' },
-    { url: '/character.glb', label: 'Player Avatar' },
+    { url: '/models/c172.glb', estBytes: 4_500_000 },
+    { url: '/models/citation2.glb', estBytes: 6_500_000 },
+    { url: '/models/helicopter2.glb', estBytes: 5_000_000 },
+    { url: '/models/bell206.glb', estBytes: 5_000_000 },
+    { url: '/models/CarConcept.glb', estBytes: 5_500_000 },
+    { url: '/models/ram_temple.glb', estBytes: 4_500_000 },
+    { url: '/models/toll_plaza.glb', estBytes: 3_500_000 },
+    { url: '/models/yas_marina.glb', estBytes: 14_000_000 },
+    { url: '/models/c17_globemaster.glb', estBytes: 3_700_000 },
+    { url: '/character.glb', estBytes: 2_500_000 },
   ];
 
   preloadPromise = (async () => {
-    let completed = 0;
-    let totalBytes = 0;
-    const total = items.length;
-    onProgress?.(2, `Downloading 3D Fleet (0/${total})...`);
+    let totalBytes = items.reduce((sum, it) => sum + it.estBytes, 0);
+    let loadedBytes = 0;
+    const startTime = performance.now();
+    let lastEmit = 0;
+    let emaSpeed = 0; // bytes/sec
+    let lastSampleTime = startTime;
+    let lastSampleBytes = 0;
 
-    const batchSize = 3;
+    const emit = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastEmit < 80) return;
+      lastEmit = now;
+
+      const dt = (now - lastSampleTime) / 1000;
+      if (dt >= 0.25) {
+        const instSpeed = (loadedBytes - lastSampleBytes) / dt;
+        emaSpeed = emaSpeed > 0 ? emaSpeed * 0.65 + instSpeed * 0.35 : instSpeed;
+        lastSampleTime = now;
+        lastSampleBytes = loadedBytes;
+      }
+
+      const pct = totalBytes > 0 ? Math.min(100, (loadedBytes / totalBytes) * 100) : 0;
+      const remaining = Math.max(0, totalBytes - loadedBytes);
+      let etaSec: number | null = null;
+      if (emaSpeed > 50_000 && remaining > 0) {
+        etaSec = Math.ceil(remaining / emaSpeed);
+      } else if (now - startTime > 1500 && loadedBytes > 0 && remaining > 0) {
+        const avgSpeed = loadedBytes / ((now - startTime) / 1000);
+        if (avgSpeed > 10_000) etaSec = Math.ceil(remaining / avgSpeed);
+      }
+      onProgress?.({ pct, etaSec, loadedBytes, totalBytes });
+    };
+
+    emit(true);
+
+    let cache: Cache | null = null;
+    try {
+      if ('caches' in window) {
+        cache = await caches.open(ASSET_CACHE_NAME);
+      }
+    } catch {
+      cache = null;
+    }
+
+    const batchSize = 6;
     for (let i = 0; i < items.length; i += batchSize) {
       const batch = items.slice(i, i + batchSize);
       await Promise.all(
         batch.map(async (item) => {
           try {
-            if (!preloadedAssetBuffers.has(item.url)) {
-              const res = await fetch(item.url);
-              if (res.ok) {
-                const buf = await res.arrayBuffer();
+            if (preloadedAssetBuffers.has(item.url)) {
+              const len = preloadedAssetBuffers.get(item.url)!.byteLength;
+              totalBytes += len - item.estBytes;
+              loadedBytes += len;
+              emit();
+              return;
+            }
+
+            // 1. Fast path: local Cache API (near-instant on repeat visits)
+            if (cache) {
+              const cached = await cache.match(item.url);
+              if (cached) {
+                const buf = await cached.arrayBuffer();
                 preloadedAssetBuffers.set(item.url, buf);
-                totalBytes += buf.byteLength;
+                totalBytes += buf.byteLength - item.estBytes;
+                loadedBytes += buf.byteLength;
+                emit();
+                return;
               }
             }
+
+            // 2. Network path with byte-level streaming for exact progress & ETA
+            const res = await fetch(item.url);
+            if (!res.ok) return;
+
+            const cl = Number(res.headers.get('content-length') || 0);
+            if (cl > 0) {
+              totalBytes += cl - item.estBytes;
+            }
+
+            if (res.body) {
+              const reader = res.body.getReader();
+              const chunks: Uint8Array[] = [];
+              let fileBytes = 0;
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) {
+                  chunks.push(value);
+                  fileBytes += value.byteLength;
+                  loadedBytes += value.byteLength;
+                  emit();
+                }
+              }
+              const merged = new Uint8Array(fileBytes);
+              let offset = 0;
+              for (const c of chunks) {
+                merged.set(c, offset);
+                offset += c.byteLength;
+              }
+              const buf = merged.buffer;
+              if (cl <= 0) {
+                totalBytes += fileBytes - item.estBytes;
+              }
+              preloadedAssetBuffers.set(item.url, buf);
+              if (cache) {
+                void cache.put(
+                  item.url,
+                  new Response(buf, {
+                    headers: { 'Content-Type': 'model/gltf-binary' },
+                  }),
+                ).catch(() => {});
+              }
+            } else {
+              const buf = await res.arrayBuffer();
+              totalBytes += buf.byteLength - item.estBytes;
+              loadedBytes += buf.byteLength;
+              preloadedAssetBuffers.set(item.url, buf);
+            }
+            emit();
           } catch {
             // Non-fatal: loader will retry on demand if offline/transient
-          } finally {
-            completed++;
-            const mb = (totalBytes / (1024 * 1024)).toFixed(1);
-            const pct = Math.round((completed / total) * 100);
-            onProgress?.(
-              pct,
-              completed >= total
-                ? `All ${total} models ready (${mb} MB) — 0-lag launch!`
-                : `Downloading ${item.label} (${completed}/${total} • ${mb} MB)...`,
-            );
+            loadedBytes += item.estBytes;
+            emit();
           }
         }),
       );
     }
+
+    onProgress?.({ pct: 100, etaSec: 0, loadedBytes: totalBytes, totalBytes });
   })();
 
   return preloadPromise;
@@ -159,10 +267,37 @@ export async function awaitAllVehicleModels(
   );
 }
 
+const decodeQueue: Array<() => void> = [];
+let activeDecodes = 0;
+const MAX_CONCURRENT_DECODES = 1;
+
+function enqueueGlbDecode<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      activeDecodes++;
+      // Stagger heavy Draco/Meshopt decodes with a 65ms breathing gap so
+      // the first 30 seconds after spawn stay silky-smooth at 60-120 FPS.
+      window.setTimeout(() => {
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            activeDecodes--;
+            const next = decodeQueue.shift();
+            if (next) next();
+          });
+      }, 65);
+    };
+    if (activeDecodes < MAX_CONCURRENT_DECODES) run();
+    else decodeQueue.push(run);
+  });
+}
+
 function loadGlbCar(file: string): Promise<THREE.Group | null> {
   const existing = glbCarCache.get(file);
   if (existing) return existing;
-  const p = loadGltfWithCache(getGltfLoader(), `${import.meta.env.BASE_URL}models/cars/${file}`)
+  const p = enqueueGlbDecode(() =>
+    loadGltfWithCache(getGltfLoader(), `${import.meta.env.BASE_URL}models/cars/${file}`),
+  )
     .then((gltf) => {
       const root = gltf.scene;
       root.traverse((o) => {
@@ -178,8 +313,23 @@ function loadGlbCar(file: string): Promise<THREE.Group | null> {
         if (mesh.geometry?.attributes?.tangent) {
           mesh.geometry.deleteAttribute('tangent');
         }
-        const mat = mesh.material as THREE.MeshStandardMaterial & { clearcoatRoughness?: number };
+        const mat = mesh.material as THREE.MeshStandardMaterial & {
+          clearcoatRoughness?: number;
+          transmission?: number;
+        };
         if (mat) {
+          // KHR_materials_transmission triggers a full extra scene render pass per frame in Three.js;
+          // swap to fast alpha glass on windows, and force opaque on bulldozer.glb (lambert1).
+          if (file === 'bulldozer.glb') {
+            mat.transmission = 0;
+            mat.transparent = false;
+            mat.opacity = 1;
+            mat.depthWrite = true;
+          } else if (typeof mat.transmission === 'number' && mat.transmission > 0) {
+            mat.transmission = 0;
+            mat.transparent = true;
+            mat.opacity = Math.min(mat.opacity ?? 1, 0.44);
+          }
           if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.08, mat.roughness);
           if (typeof mat.clearcoatRoughness === 'number') {
             mat.clearcoatRoughness = Math.max(0.08, mat.clearcoatRoughness);
@@ -229,6 +379,42 @@ export const GLB_CAR_IDS = new Set([
   'f1-mercedes',
 ]);
 
+/** Extra aftermarket accessories & baked shadow quads to strip from Defender. */
+const DEFENDER_EXTRA_NODES = new Set([
+  'Object_128', // Baked ground shadow quad
+  'Object_159', // Roof rack shadow quad
+  'Object_31',  // Expedition roof rack bars
+  'Object_153', // Roof rack frame
+  'Object_155', // Roof rack chrome trim
+  'Object_157', // Roof rack normals
+  'Object_166', // Front A-frame bullbar (VPLE90AFP01)
+  'Object_177', // Raised air intake snorkel (VPLEP0435)
+  'Object_149', // Deployable side steps (VPLEP0434)
+  'Object_183', // Rear scuff/tow guard (VPLEP0447)
+  'Object_200', // Rear tow hitch (VPLWY0084)
+  'Object_187', // Side gear carrier chrome
+  'Object_189', // Side gear carrier lock
+  'Object_191', // Side gear carrier badge
+  'Object_195', // Side gear carrier bracket
+  'Object_197', // Side gear carrier box
+]);
+
+/**
+ * Strip extra aftermarket components from defender.glb while keeping its body
+ * geometry 100% intact with zero torn or missing meshes.
+ */
+function prepareDefenderModel(loaded: THREE.Group): void {
+  const toRemove: THREE.Object3D[] = [];
+  loaded.traverse((o) => {
+    if (DEFENDER_EXTRA_NODES.has(o.name)) {
+      toRemove.push(o);
+    }
+  });
+  for (const obj of toRemove) {
+    obj.parent?.remove(obj);
+  }
+}
+
 /**
  * Build a car around a normalized GLB from the asset pipeline. The file is
  * already rotated (nose +Z), scaled to metres and grounded on y = 0, with
@@ -250,12 +436,13 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
   box(placeholder, spec.half[0] * 1.9, spec.half[1] * 1.4, spec.half[2] * 1.9, paint, 0, 0.62, 0, 0.16);
   root.add(placeholder);
 
-  // Lightweight 12-triangle shadow-caster hull tucked inside the GLB body
+  // Lightweight 12-triangle shadow-caster hull (colorWrite:false so it is
+  // 100% invisible to the camera while still casting a crisp ground shadow).
   const shadowHull = new THREE.Mesh(
-    new THREE.BoxGeometry(spec.half[0] * 1.45, spec.half[1] * 1.15, spec.half[2] * 1.65),
-    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+    new THREE.BoxGeometry(spec.half[0] * 1.15, spec.half[1] * 0.9, spec.half[2] * 1.3),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
   );
-  shadowHull.position.set(0, spec.half[1] * 0.85, 0);
+  shadowHull.position.set(0, spec.half[1] * 0.72, 0);
   shadowHull.castShadow = true;
   root.add(shadowHull);
 
@@ -270,21 +457,17 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
     root.add(rev);
   }
 
-  const glbScale =
-    spec.label === 'Scania Touring'
-      ? 1.0
-      : spec.label === 'Bhima Off-Roader'
-        ? 1.38
-        : 1.22;
+  // True 1:1 real-world meter scale relative to the 6ft (1.83m) player character.
+  const glbScale = spec.label === 'Bhima Off-Roader' ? 1.04 : 1.0;
   const susp = spec.wheels[0].suspensionRest;
   const sagComp = Math.min(0.12, susp * 0.36);
   const groundDropY = -(susp + spec.wheels[0].radius - sagComp);
 
   const seatAnchor = new THREE.Object3D();
-  const seatDrop = spec.label === 'F1 Racer' ? 0.30 : 0.24;
+  const seatDrop = spec.label === 'F1 Racer' ? 0.14 : 0.16;
   seatAnchor.position.set(
     entry.seat[0] * glbScale,
-    Math.max(0.12, entry.seat[1] * glbScale - seatDrop),
+    Math.max(0.16, entry.seat[1] * glbScale - seatDrop),
     entry.seat[2] * glbScale,
   );
   root.add(seatAnchor);
@@ -306,7 +489,11 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
   void loadGlbCar(entry.file).then((model) => {
     if (!model) return;
     const loaded = model.clone(true);
+    if (entry.file === 'defender.glb') {
+      prepareDefenderModel(loaded);
+    }
     loaded.scale.setScalar(glbScale);
+    loaded.updateMatrixWorld(true);
     root.remove(placeholder);
 
     // Wheel/door pivots are computed in model-local space with the model not
@@ -316,6 +503,26 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
     for (const [name, specIndex] of Object.entries(map)) {
       const obj = loaded.getObjectByName(name);
       if (!obj || !obj.parent) continue;
+
+      // Normalize any elliptical Y/Z aspect on F1 tyres around their true axle
+      // without shifting the pivot position so all wheels stay aligned in arches.
+      if (entry.file.startsWith('f1-')) {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh && mesh.geometry) {
+          mesh.geometry = mesh.geometry.clone();
+          mesh.geometry.computeBoundingBox();
+          const bb = mesh.geometry.boundingBox;
+          if (bb) {
+            const sizeY = bb.max.y - bb.min.y;
+            const sizeZ = bb.max.z - bb.min.z;
+            if (sizeY > 0.01 && sizeZ > 0.01 && Math.abs(sizeY - sizeZ) / Math.max(sizeY, sizeZ) > 0.015) {
+              const targetD = (sizeY + sizeZ) * 0.5;
+              mesh.geometry.scale(1, targetD / sizeY, targetD / sizeZ);
+            }
+          }
+        }
+      }
+
       const objWorldQ = new THREE.Quaternion();
       obj.getWorldQuaternion(objWorldQ);
       const rootToObj = objWorldQ.clone().invert();
@@ -477,6 +684,8 @@ export interface VehicleVisual {
   /** True when the wheels belong to the model and must only be rotated. */
   wheelsAreInPlace?: boolean;
   inPlaceWheels?: InPlaceWheel[];
+  /** Rear hydraulic cargo ramp pivot (C-17 Globemaster). */
+  cargoRampPivot?: THREE.Group;
 }
 
 let cachedSupercar: Promise<THREE.Group | null> | null = null;
@@ -1990,12 +2199,13 @@ function buildGlbVehicle(
   box(placeholder, spec.half[0] * 1.9, spec.half[1] * 1.4, spec.half[2] * 1.9, paint, 0, 0.62, 0, 0.16);
   root.add(placeholder);
 
-  // Lightweight 12-triangle shadow-caster hull tucked inside the GLB body
+  // Lightweight 12-triangle shadow-caster hull (colorWrite:false so it is
+  // 100% invisible to the camera while still casting a crisp ground shadow).
   const shadowHull = new THREE.Mesh(
-    new THREE.BoxGeometry(spec.half[0] * 1.45, spec.half[1] * 1.15, spec.half[2] * 1.65),
-    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+    new THREE.BoxGeometry(spec.half[0] * 1.15, spec.half[1] * 0.9, spec.half[2] * 1.3),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
   );
-  shadowHull.position.set(0, spec.half[1] * 0.85, 0);
+  shadowHull.position.set(0, spec.half[1] * 0.72, 0);
   shadowHull.castShadow = true;
   root.add(shadowHull);
 
@@ -2986,9 +3196,11 @@ export function buildVehicleVisual(
     case 'supercar':
       visual = buildSupercar(spec, color);
       break;
-    case 'bulldozer':
-      visual = buildBulldozer(spec);
+    case 'bulldozer': {
+      const entry = (carsManifest as Record<string, GlbCarEntry>)['bulldozer'];
+      visual = entry ? buildGlbJet(spec, entry, false, 1.0) : buildBulldozer(spec);
       break;
+    }
     case 'plane':
       visual = buildPlane(spec, color);
       break;
@@ -3002,6 +3214,9 @@ export function buildVehicleVisual(
       visual = entry ? buildGlbJet(spec, entry, false, 1.65) : buildB2Bomber(spec, color);
       break;
     }
+    case 'c17-globemaster':
+      visual = buildC17Globemaster(spec);
+      break;
     case 'helicopter':
       visual = buildHelicopter(spec, color);
       break;
@@ -3063,4 +3278,89 @@ export function buildVehicleVisual(
     visual.wheelsAreInPlace = false;
   }
   return visual;
+}
+
+/**
+ * Boeing C-17 Globemaster III (real 53m L x 51.75m W x 16.8m H) loaded from
+ * optimized `public/models/c17_globemaster.glb`, using its own `backdoor_16`
+ * ramp node grounded cleanly on y = 0.
+ */
+function buildC17Globemaster(spec: VehicleSpec): VehicleVisual {
+  const root = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.25 });
+  const brakeMat = VEHICLE_MATERIALS.brake();
+
+  // Lightweight placeholder shell while c17_globemaster.glb streams in
+  const placeholder = new THREE.Group();
+  box(placeholder, 5.0, 4.2, 34.0, bodyMat, 0, 2.5, 0);
+  root.add(placeholder);
+
+  const cargoRampPivot = new THREE.Group();
+  cargoRampPivot.rotation.x = 0.34; // starts open
+  root.add(cargoRampPivot);
+
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.position.set(-0.7, 3.2, 18.0);
+  root.add(seatAnchor);
+
+  const draco = new DRACOLoader();
+  draco.setDecoderPath('/draco/');
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/c17_globemaster.glb`)
+    .then((gltf) => {
+      const model = gltf.scene.clone(true);
+      model.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = false;
+        m.receiveShadow = true;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (mat && typeof mat.roughness === 'number') {
+          mat.roughness = Math.max(0.1, mat.roughness);
+        }
+      });
+      const rawBox = new THREE.Box3().setFromObject(model);
+      const rawSize = rawBox.getSize(new THREE.Vector3());
+      const maxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
+      // Scale to real-world 53m C-17 Globemaster III length
+      const fitScale = 53 / maxHoriz;
+      model.scale.setScalar(fitScale);
+      model.updateMatrixWorld(true);
+      const fittedBox = new THREE.Box3().setFromObject(model);
+      const center = fittedBox.getCenter(new THREE.Vector3());
+      // Seat landing gear flush on ground (y = 0 in root local space)
+      model.position.set(-center.x, -fittedBox.min.y - 0.12, -center.z);
+      model.updateMatrixWorld(true);
+
+      // Attach C-17's own `backdoor_16` node onto `cargoRampPivot` at its hinge
+      const backdoor = model.getObjectByName('backdoor_16');
+      if (backdoor) {
+        const dBox = new THREE.Box3().setFromObject(backdoor);
+        const dCenter = dBox.getCenter(new THREE.Vector3());
+        cargoRampPivot.position.set(dCenter.x, dBox.min.y + 0.05, dBox.max.z);
+        cargoRampPivot.updateMatrixWorld(true);
+        cargoRampPivot.attach(backdoor);
+      }
+
+      root.remove(placeholder);
+      root.add(model);
+    })
+    .catch((err: unknown) => {
+      console.warn('[vehicles] c17_globemaster.glb failed to load:', err);
+    });
+
+  return {
+    root,
+    wheels: [],
+    doors: [],
+    seatAnchor,
+    steeringWheel: null,
+    brakeLightMat: brakeMat,
+    groundDropY: -(spec.wheels[0].suspensionRest + spec.wheels[0].radius),
+    wheelsAreInPlace: true,
+    inPlaceWheels: [],
+    cargoRampPivot,
+  };
 }
