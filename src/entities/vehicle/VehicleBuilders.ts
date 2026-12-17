@@ -68,12 +68,18 @@ const preloadedAssetBuffers = new Map<string, ArrayBuffer>();
 let preloadPromise: Promise<void> | null = null;
 
 export function loadGltfWithCache(loader: GLTFLoader, url: string) {
-  const buf = preloadedAssetBuffers.get(url);
-  if (buf) {
-    const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
-    return loader.loadAsync(blobUrl).finally(() => URL.revokeObjectURL(blobUrl));
-  }
-  return loader.loadAsync(url);
+  return enqueueGlbDecode(() => {
+    const buf = preloadedAssetBuffers.get(url);
+    if (buf) {
+      const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+      return loader.loadAsync(blobUrl).finally(() => {
+        URL.revokeObjectURL(blobUrl);
+        // Free duplicate raw GLB buffer from JS heap after parse (Cache API keeps disk copy)
+        preloadedAssetBuffers.delete(url);
+      });
+    }
+    return loader.loadAsync(url);
+  });
 }
 
 export interface PreloadProgress {
@@ -110,11 +116,9 @@ export function preloadAllAssets(
     { url: '/models/toll_plaza.glb', estBytes: 3_500_000 },
     { url: '/models/yas_marina.glb', estBytes: 14_000_000 },
     { url: '/models/c17_globemaster.glb', estBytes: 3_700_000 },
-    { url: '/models/grass_chunks.glb', estBytes: 10_000_000 },
     { url: '/models/low_poly_trees.glb', estBytes: 8_000_000 },
     { url: '/models/peak_house.glb', estBytes: 900_000 },
     { url: '/models/clock_tower.glb', estBytes: 7_000_000 },
-    { url: '/models/road_avenue.glb', estBytes: 500_000 },
     { url: '/character.glb', estBytes: 2_500_000 },
   ];
 
@@ -280,8 +284,8 @@ function enqueueGlbDecode<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const run = () => {
       activeDecodes++;
-      // Stagger heavy Draco/Meshopt decodes with a 65ms breathing gap so
-      // the first 30 seconds after spawn stay silky-smooth at 60-120 FPS.
+      // Stagger heavy Draco/Meshopt decodes with a 95ms breathing gap so
+      // startup never spikes RAM/VRAM or crashes WebGL.
       window.setTimeout(() => {
         task()
           .then(resolve, reject)
@@ -290,7 +294,7 @@ function enqueueGlbDecode<T>(task: () => Promise<T>): Promise<T> {
             const next = decodeQueue.shift();
             if (next) next();
           });
-      }, 65);
+      }, 95);
     };
     if (activeDecodes < MAX_CONCURRENT_DECODES) run();
     else decodeQueue.push(run);
@@ -300,9 +304,7 @@ function enqueueGlbDecode<T>(task: () => Promise<T>): Promise<T> {
 function loadGlbCar(file: string): Promise<THREE.Group | null> {
   const existing = glbCarCache.get(file);
   if (existing) return existing;
-  const p = enqueueGlbDecode(() =>
-    loadGltfWithCache(getGltfLoader(), `${import.meta.env.BASE_URL}models/cars/${file}`),
-  )
+  const p = loadGltfWithCache(getGltfLoader(), `${import.meta.env.BASE_URL}models/cars/${file}`)
     .then((gltf) => {
       const root = gltf.scene;
       root.traverse((o) => {
@@ -338,6 +340,9 @@ function loadGlbCar(file: string): Promise<THREE.Group | null> {
           if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.08, mat.roughness);
           if (typeof mat.clearcoatRoughness === 'number') {
             mat.clearcoatRoughness = Math.max(0.08, mat.clearcoatRoughness);
+          }
+          for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
+            if (tex) tex.anisotropy = 2;
           }
           if (typeof mat.emissiveIntensity === 'number') {
             mat.emissiveIntensity = Math.min(2.5, mat.emissiveIntensity);

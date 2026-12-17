@@ -136,10 +136,10 @@ const PATROL_SPECS: readonly PatrolSpec[] = [
     speed: 1.24,
     initialProgress: 0.6,
   },
-  // Taj Mahal plaza (z = -20..-35)
+  // Ram Mandir plaza approach (south of the temple)
   {
-    start: [-12, 0, -22],
-    end: [0, 0, -22],
+    start: [-12, 0, 26],
+    end: [0, 0, 26],
     style: 'saree',
     topColor: 0xb91c1c, // sindoor red
     bottomColor: 0x991b1b,

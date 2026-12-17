@@ -174,7 +174,8 @@ window.addEventListener('keydown', (e) => {
     target?.tagName === 'SELECT' ||
     target?.isContentEditable;
   if (isTyping) return;
-  if (e.code === 'KeyH' && !e.repeat) {
+  if ((e.code === 'F1' || e.code === 'Slash') && !e.repeat) {
+    e.preventDefault();
     toggleControlsModal();
   } else if (e.code === 'Escape' && controlsModal && !controlsModal.hidden) {
     toggleControlsModal(false);

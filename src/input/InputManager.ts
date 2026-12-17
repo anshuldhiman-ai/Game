@@ -13,6 +13,7 @@ export class InputManager {
   private keys = new Set<string>();
   private interactQueued = false;
   private cameraSwitchQueued = false;
+  private crouchToggleQueued = false;
   private hornQueued = false;
   private timeToggleQueued = false;
   private radioQueued = false;
@@ -56,8 +57,11 @@ export class InputManager {
     if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyF')) {
       this.interactQueued = true;
     }
-    if (!e.repeat && e.code === 'KeyC') {
+    if (!e.repeat && e.code === 'KeyZ') {
       this.cameraSwitchQueued = true;
+    }
+    if (!e.repeat && e.code === 'KeyC') {
+      this.crouchToggleQueued = true;
     }
     if (!e.repeat && e.code === 'KeyH') {
       this.hornQueued = true;
@@ -207,7 +211,8 @@ export class InputManager {
         this.keys.add(code);
         if (code === 'KeyQ') this.slapQueued = true;
         else if (code === 'KeyL') this.headlightToggleQueued = true;
-        else if (code === 'KeyC') this.cameraSwitchQueued = true;
+        else if (code === 'KeyZ') this.cameraSwitchQueued = true;
+        else if (code === 'KeyC') this.crouchToggleQueued = true;
         else if (code === 'KeyR') this.radioQueued = true;
         else if (code === 'KeyV') this.voiceToggleQueued = true;
         else if (code === 'KeyH') this.hornQueued = true;
@@ -329,6 +334,8 @@ export class InputManager {
     this.ytToggleQueued = false;
     const sprintPressed = this.sprintToggleQueued;
     this.sprintToggleQueued = false;
+    const crouchTogglePressed = this.crouchToggleQueued;
+    this.crouchToggleQueued = false;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -338,6 +345,7 @@ export class InputManager {
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       sprintPressed,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
+      crouchTogglePressed,
       jump: this.keys.has('Space'),
       interactPressed,
       cameraSwitchPressed,

@@ -150,6 +150,7 @@ export class GameApp {
   private transitionVehicle: Vehicle | null = null;
   private transitionDoorSide = 1;
   private doorClosed = false;
+  private crouchToggled = false;
   private ridingBusRemoteId: string | null = null;
   /** Vehicle slots peers hold a claim on (driving or mid enter/exit) → pose. */
   private readonly peerVehicleClaims = new Map<
@@ -851,30 +852,16 @@ export class GameApp {
     void this.spawnAITraffic;
     this.buildSpatialCullingIndex();
 
-    // Keep Step 3 launch <= 2-3s on refresh by capping decode wait at 1.2s;
-    // remaining models decode smoothly in the background at 1/65ms.
-    onProgress?.(74, 'Preparing vehicles...');
+    // Keep Step 3 launch fast & crash-free: decode only up to 400ms before
+    // entering the world; remaining GLBs stream in 1-by-1 in the background.
+    onProgress?.(76, 'Preparing vehicles...');
     await Promise.race([
       awaitAllVehicleModels((done, total) => {
-        const pct = 74 + Math.round((done / Math.max(1, total)) * 8);
+        const pct = 76 + Math.round((done / Math.max(1, total)) * 8);
         onProgress?.(pct, `Preparing vehicles (${done}/${total})...`);
       }),
-      new Promise<void>((r) => window.setTimeout(r, 1200)),
+      new Promise<void>((r) => window.setTimeout(r, 400)),
     ]);
-
-    onProgress?.(78, 'Preparing graphics...');
-    await yieldFrame();
-    const rendererAny = this.renderer as THREE.WebGLRenderer & {
-      compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<void>;
-    };
-    if (typeof rendererAny.compileAsync === 'function') {
-      await Promise.race([
-        rendererAny.compileAsync(this.scene, this.camera),
-        new Promise<void>((r) => window.setTimeout(r, 900)),
-      ]);
-    } else {
-      this.renderer.compile(this.scene, this.camera);
-    }
 
     onProgress?.(88, 'Connecting to room...');
     await yieldFrame();
@@ -1047,8 +1034,9 @@ export class GameApp {
       this.drsFrames = 0;
       this.drsLastEval = now;
       let nextDrs = this.drsScale;
-      if (this.emaFrameMs > 19.2) {
-        nextDrs = Math.max(0.84, Math.round((this.drsScale - 0.04) * 100) / 100);
+      if (this.emaFrameMs > 18.8) {
+        // deeper floor (0.72) so weak GPUs shed resolution instead of lagging
+        nextDrs = Math.max(0.72, Math.round((this.drsScale - 0.04) * 100) / 100);
       } else if (this.emaFrameMs < 17.0 && this.drsScale < 1.0) {
         nextDrs = Math.min(1.0, Math.round((this.drsScale + 0.03) * 100) / 100);
       }
@@ -1092,6 +1080,12 @@ export class GameApp {
     }
     if (sampled.cameraSwitchPressed) {
       this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
+    }
+    if (sampled.crouchTogglePressed && this.mode === 'foot' && !this.ridingBusRemoteId && this.player.transitionMode === 'none') {
+      this.crouchToggled = !this.crouchToggled;
+    }
+    if (this.mode !== 'foot' || sampled.jump) {
+      this.crouchToggled = false;
     }
     if (sampled.timeTogglePressed) {
       this.timeOfDayIndex = (this.timeOfDayIndex + 1) % 4;
@@ -1257,6 +1251,7 @@ export class GameApp {
       if (this.ridingBusRemoteId) {
         // Passenger pose is synced once per render frame AFTER interpolateVisual(alpha)
       } else if (this.mode === 'foot') {
+        if (this.crouchToggled) sampled.crouch = true;
         if (this.battleMode && this.player.transitionMode === 'none') {
           this.player.setAimPitch(THREE.MathUtils.clamp(0.18 - Math.sin(this.input.cameraPitch) * 0.9, -0.65, 0.65));
         }
@@ -1622,16 +1617,19 @@ export class GameApp {
       activeFocusPos.x >= 115 && activeFocusPos.x <= 155 && activeFocusPos.z > 460 && activeFocusPos.z <= 2050;
     const inYasMarinaZone =
       Math.abs(activeFocusPos.x) <= 230 && activeFocusPos.z >= -860 && activeFocusPos.z < -440;
+    const inClockTowerZone =
+      activeFocusPos.x >= -960 && activeFocusPos.x < -440 && Math.abs(activeFocusPos.z) <= 280;
     const outOfMap =
       this.br.phase !== 'dropship' &&
       this.br.phase !== 'skydiving' &&
       (isAirborneAircraft
-        ? Math.abs(activeFocusPos.x) > 520 ||
+        ? (activeFocusPos.x > 520 || (activeFocusPos.x < -520 && !inClockTowerZone)) ||
           activeFocusPos.z < -920 ||
           activeFocusPos.z > 2050 ||
           activeFocusPos.y < -4 ||
           activeFocusPos.y > 530
-        : (Math.abs(activeFocusPos.x) > 460 && !inYasMarinaZone) ||
+        : (activeFocusPos.x > 460 && !inYasMarinaZone) ||
+          (activeFocusPos.x < -460 && !inYasMarinaZone && !inClockTowerZone) ||
           (activeFocusPos.z < -460 && !inYasMarinaZone) ||
           (activeFocusPos.z > 460 && !inRunwayCorridor) ||
           activeFocusPos.y < -4 ||
@@ -2073,30 +2071,35 @@ export class GameApp {
       fwdX /= fwdLen;
       fwdZ /= fwdLen;
     }
-    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 34 : 46) ** 2;
+    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 38 : 52) ** 2;
+    const vehProxyMaxSq = 240 * 240;
     const airCullSq = 260 * 260;
+    const airProxyMaxSq = 650 * 650;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.group.visible) continue;
       if (v === av || v.isBurning || Math.abs(v.speed) > 0.5 || (v.isAircraft && v.isAirborne)) {
         if (!v.driveGroup.visible) v.driveGroup.visible = true;
+        if (v.lodProxy.visible) v.lodProxy.visible = false;
         continue;
       }
       const dx = v.group.position.x - camPos.x;
       const dz = v.group.position.z - camPos.z;
       const distSq = dx * dx + dz * dz;
       const maxSq = v.isAircraft ? airCullSq : vehCullSq;
-      let near = distSq < maxSq;
-      if (near) {
-        const minBehindSq = v.isAircraft ? 32 * 32 : 18 * 18;
-        if (distSq > minBehindSq) {
-          const dot = dx * fwdX + dz * fwdZ;
-          if (dot < 0 && dot * dot > (v.isAircraft ? 0.12 : 0.04) * distSq) {
-            near = false;
-          }
+      const proxyMaxSq = v.isAircraft ? airProxyMaxSq : vehProxyMaxSq;
+      let behind = false;
+      const minBehindSq = v.isAircraft ? 32 * 32 : 20 * 20;
+      if (distSq > minBehindSq) {
+        const dot = dx * fwdX + dz * fwdZ;
+        if (dot < 0 && dot * dot > (v.isAircraft ? 0.12 : 0.04) * distSq) {
+          behind = true;
         }
       }
-      if (v.driveGroup.visible !== near) v.driveGroup.visible = near;
+      const showFull = !behind && distSq < maxSq;
+      const showProxy = !behind && !showFull && distSq < proxyMaxSq;
+      if (v.driveGroup.visible !== showFull) v.driveGroup.visible = showFull;
+      if (v.lodProxy.visible !== showProxy) v.lodProxy.visible = showProxy;
     }
 
     // Skip GPU render when browser tab is hidden (0% background GPU load)
@@ -4388,16 +4391,11 @@ export class GameApp {
       ctx.textBaseline = 'middle';
       ctx.fillText(label, mx, my + 0.5 * u);
     };
-    drawPin(0, -64, '#e2e8f0', 'TAJ');
     drawPin(0, 114, '#fb923c', 'GATE');
     drawPin(56, 68, '#f97316', 'FUEL');
     drawPin(-140, -140, '#0ea5e9', 'H2');
     drawPin(166, 54, '#6366f1', 'AIR');
-    ctx.fillStyle = '#0f172a';
-    if (tx >= -10 && tx <= size + 10 && ty >= -10 && ty <= size + 10) {
-      ctx.fillText('TAJ', tx, ty + 0.5);
-    }
-    drawPin(-54, -64, '#ff6b00', 'RAM');
+    drawPin(0, -14, '#ff6b00', 'RAM');
     drawPin(0, 118, '#d97706', 'IG');
     drawPin(275, 48, '#16a34a', 'P');
     drawPin(-96, 0, '#6366f1', 'FLY');

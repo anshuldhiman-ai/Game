@@ -1548,7 +1548,8 @@ export class CityLandmarks {
             // and never on the z = 14 asphalt road corridor.
             float offRoad = smoothstep(7.2, 8.8, abs(vPuddleWorldPos.z - 14.0));
             float puddleMask = smoothstep(0.11, 0.03, roughnessFactor) * offRoad;
-            if (puddleMask > 0.02) {
+            vec2 camDistXZ = vPuddleWorldPos.xz - cameraPosition.xz;
+            if (dot(camDistXZ, camDistXZ) < 4225.0 && puddleMask > 0.02) {
               vec2 wp = vPuddleWorldPos.xz;
               // Fast 2-wave capillary ripple across standing water
               float p1 = dot(wp, vec2(4.2, 2.9)) - uPuddleTime * 1.85;
@@ -1977,11 +1978,47 @@ export class CityLandmarks {
     void CityLandmarks.loadTollPlazaGlb().then((model) => {
       if (!model) return;
       const glbToll = model.clone(true);
-      glbToll.position.set(tollX, 0.04, tollZ);
+      // 0.07 clears the procedural asphalt below — the old 0.04 sat close
+      // enough to z-fight with the road the plaza overlays.
+      glbToll.position.set(tollX, 0.07, tollZ);
       glbToll.rotation.y = Math.PI / 2;
       glbToll.scale.set(1.05, 1.08, 1.38);
       fallbackGroup.visible = false;
       tollStruct.add(glbToll);
+      glbToll.updateMatrixWorld(true);
+
+      // Swap collision to match the GLB: the fallback island/booth boxes sat
+      // where the PROCEDURAL layout was, so players walked through every GLB
+      // component. Disable those, then one box per solid GLB mesh (skipping
+      // the flat road deck and any oversized terrain base).
+      for (const b of tollBodies) b.setEnabled(false);
+      glbToll.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const bb = new THREE.Box3().setFromObject(m);
+        const w = bb.max.x - bb.min.x;
+        const h = bb.max.y - bb.min.y;
+        const d = bb.max.z - bb.min.z;
+        if (h < 0.8) return; // road deck / painted lines
+        if (w > 60 || d > 60) return; // terrain base
+        if (w < 0.4 || d < 0.4) return; // hairline geometry
+        tollBodies.push(
+          physics.addStaticBox(
+            (bb.min.x + bb.max.x) / 2,
+            (bb.min.y + bb.max.y) / 2,
+            (bb.min.z + bb.max.z) / 2,
+            w,
+            h,
+            d,
+          ),
+        );
+      });
+
+      // perf: freeze after the async load (startup freeze already ran)
+      glbToll.traverse((o) => {
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+      });
     });
 
     const signTex = makeCanvasTexture(1024, 160, (ctx, w, h) => {
@@ -2502,7 +2539,7 @@ export class CityLandmarks {
       makeBoardTex('NHAI EXPRESSWAY • EASTBOUND', '#0f3b82', '#0b6b3a', [
         '↑ AIRPORT 2KM & TEJAS JET',
         '→ BHARAT PETROLEUM (50m)',
-        '← TAJ MAHAL CHARBAGH',
+        '← RAM MANDIR TEMPLE',
       ]),
       makeBoardTex('NHAI CITY CORRIDOR • WESTBOUND', '#0f3b82', '#0b6b3a', [
         '↑ INDIA GATE • KARTAVYA PATH',
@@ -2519,7 +2556,7 @@ export class CityLandmarks {
       makeBoardTex('NHAI HIGHWAY • NORTHBOUND', '#166534', '#0f3b82', [
         '↑ RAJASTHAN THAR DESERT',
         '↖ NHAI TOLL PLAZA (90m)',
-        '↓ TAJ MAHAL CHARBAGH',
+        '↓ RAM MANDIR TEMPLE',
       ]),
       makeBoardTex('NEW DELHI • SOUTHBOUND', '#166534', '#0f3b82', [
         '↑ INDIA GATE • KARTAVYA PATH',

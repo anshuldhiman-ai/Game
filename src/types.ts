@@ -56,6 +56,7 @@ export interface InputState {
   /** Edge: Shift was pressed this sample — toggles the sprint latch. */
   sprintPressed?: boolean;
   crouch: boolean;
+  crouchTogglePressed?: boolean;
   jump: boolean;
   interactPressed: boolean;
   cameraSwitchPressed?: boolean;

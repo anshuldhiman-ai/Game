@@ -1,4 +1,4 @@
-import type RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -104,7 +104,12 @@ export class MaleCharacter {
   public collider: RAPIER.Collider | null = null;
 
   private body: RAPIER.RigidBody | null = null;
+  private physicsWorld: PhysicsWorld | null = null;
   private controller: RAPIER.KinematicCharacterController | null = null;
+  private wasCrouchingCollider = false;
+  private vaultTimer = 0;
+  private vaultStartPos = new THREE.Vector3();
+  private vaultEndPos = new THREE.Vector3();
   private slapTimer = 0;
   private throwTimer = 0;
   private fireRecoilTimer = 0;
@@ -154,6 +159,7 @@ export class MaleCharacter {
 
   constructor(physics?: PhysicsWorld, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     if (physics) {
+      this.physicsWorld = physics;
       const ctrl = physics.createCharacterController();
       this.body = ctrl.body;
       this.collider = ctrl.collider;
@@ -763,14 +769,14 @@ export class MaleCharacter {
     if (input.right) moveX += 1;
 
     const len = Math.hypot(moveX, moveZ);
-    this.isCrouching = Boolean(input.crouch) && (len > 0 || this.battleMode);
+    this.isCrouching = Boolean(input.crouch);
     if (len === 0) this.sprintLatched = false;
     // Sprint is a latch: one Shift press keeps it on while moving.
     if (input.sprintPressed) this.sprintLatched = !this.sprintLatched;
     this.isSprinting = len > 0 && this.sprintLatched && !this.isCrouching;
     const targetSpeed = len > 0
       ? this.isCrouching
-        ? 2.0
+        ? 2.4
         : this.isSprinting
           ? SPRINT_SPEED
           : 4.6
@@ -808,7 +814,78 @@ export class MaleCharacter {
     }
 
     if (this.body && this.collider && this.controller) {
+      if (this.isCrouching !== this.wasCrouchingCollider) {
+        this.wasCrouchingCollider = this.isCrouching;
+        this.collider.setHalfHeight(this.isCrouching ? 0.22 : 0.5);
+        this.collider.setTranslationWrtParent({
+          x: 0,
+          y: this.isCrouching ? -0.28 : 0,
+          z: 0,
+        });
+      }
+
+      if (this.vaultTimer > 0) {
+        this.vaultTimer = Math.max(0, this.vaultTimer - dt);
+        const p = 1 - this.vaultTimer / 0.32;
+        const smoothP = p * p * (3 - 2 * p);
+        this.prevPos.copy(this.physPos);
+        const vx = THREE.MathUtils.lerp(this.vaultStartPos.x, this.vaultEndPos.x, smoothP);
+        const vz = THREE.MathUtils.lerp(this.vaultStartPos.z, this.vaultEndPos.z, smoothP);
+        const vy =
+          THREE.MathUtils.lerp(this.vaultStartPos.y, this.vaultEndPos.y, smoothP) +
+          Math.sin(p * Math.PI) * 0.45;
+        this.body.setNextKinematicTranslation({ x: vx, y: vy + 0.85, z: vz });
+        this.physPos.set(vx, vy, vz);
+        this.group.rotation.y = this.yaw;
+        return;
+      }
+
       this.isGrounded = this.controller.computedGrounded();
+      if (
+        this.isGrounded &&
+        this.physicsWorld &&
+        (input.jump || (this.isCrouching && len > 0))
+      ) {
+        const dirX = len > 0 ? worldMoveX : Math.sin(this.yaw);
+        const dirZ = len > 0 ? worldMoveZ : Math.cos(this.yaw);
+        const feetX = this.physPos.x;
+        const feetY = this.physPos.y;
+        const feetZ = this.physPos.z;
+        const world = this.physicsWorld.world;
+        const sillRay = new RAPIER.Ray(
+          { x: feetX, y: feetY + 0.92, z: feetZ },
+          { x: dirX, y: 0, z: dirZ },
+        );
+        const headRay = new RAPIER.Ray(
+          { x: feetX, y: feetY + 1.58, z: feetZ },
+          { x: dirX, y: 0, z: dirZ },
+        );
+        const sillHit = world.castRay(sillRay, 1.35, true, undefined, undefined, this.collider);
+        const headHit = world.castRay(headRay, 1.45, true, undefined, undefined, this.collider);
+        if (
+          sillHit &&
+          sillHit.timeOfImpact >= 0.2 &&
+          sillHit.timeOfImpact <= 1.25 &&
+          (!headHit || headHit.timeOfImpact > 1.35)
+        ) {
+          const landX = feetX + dirX * 1.65;
+          const landZ = feetZ + dirZ * 1.65;
+          const downRay = new RAPIER.Ray({ x: landX, y: feetY + 1.75, z: landZ }, { x: 0, y: -1, z: 0 });
+          const downHit = world.castRay(downRay, 4.0, true, undefined, undefined, this.collider);
+          let endY = feetY + 0.2;
+          if (downHit && downHit.timeOfImpact <= 3.0) {
+            endY = feetY + 1.75 - downHit.timeOfImpact;
+          } else {
+            this.velocityY = 2.0;
+          }
+          this.vaultTimer = 0.32;
+          this.vaultStartPos.copy(this.physPos);
+          this.vaultEndPos.set(landX, endY, landZ);
+          this.isGrounded = false;
+          return;
+        }
+      }
+
       if (input.jump && this.isGrounded) {
         this.velocityY = 7.4;
         this.isGrounded = false;

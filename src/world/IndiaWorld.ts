@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadGltfWithCache } from '../entities/vehicle/VehicleBuilders';
+import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
@@ -66,6 +67,7 @@ function mergeStaticMeshesByMaterial(root: THREE.Object3D, skipSet?: Set<THREE.O
     try {
       geo = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
       relMatrix.multiplyMatrices(invRoot, obj.matrixWorld);
+      const flipWinding = relMatrix.determinant() < 0;
       geo.applyMatrix4(relMatrix);
       geo.clearGroups();
 
@@ -73,6 +75,24 @@ function mergeStaticMeshesByMaterial(root: THREE.Object3D, skipSet?: Set<THREE.O
       if (!posAttr) {
         geo.dispose();
         return;
+      }
+      if (flipWinding) {
+        // Mirrored (negative-scale) sub-meshes invert triangle winding; swap
+        // vertices 1<->2 per triangle so walls never turn inside-out ("ghost" faces).
+        for (const attr of Object.values(geo.attributes)) {
+          const itemSize = attr.itemSize;
+          const arr = attr.array as Float32Array;
+          for (let i = 0; i + 2 < attr.count; i += 3) {
+            const b = (i + 1) * itemSize;
+            const c = (i + 2) * itemSize;
+            for (let k = 0; k < itemSize; k++) {
+              const tmp = arr[b + k];
+              arr[b + k] = arr[c + k];
+              arr[c + k] = tmp;
+            }
+          }
+          attr.needsUpdate = true;
+        }
       }
       if (!geo.getAttribute('normal')) {
         geo.computeVertexNormals();
@@ -185,54 +205,6 @@ function makeNoiseBumpTexture(size = 256, contrast = 40): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-function makeMarbleTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#f3efe6';
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Subtle marble veining
-  ctx.strokeStyle = 'rgba(195, 188, 175, 0.38)';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < 18; i++) {
-    ctx.beginPath();
-    let x = Math.random() * 512;
-    let y = Math.random() * 512;
-    ctx.moveTo(x, y);
-    for (let s = 0; s < 6; s++) {
-      x += (Math.random() - 0.5) * 60;
-      y += (Math.random() - 0.5) * 60;
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
-  // Tile grid
-  ctx.strokeStyle = 'rgba(175, 165, 150, 0.45)';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i <= 512; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -364,7 +336,7 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
 export class IndiaWorld {
   public readonly group = new THREE.Group();
   public readonly destructibles: DestructibleStructure[] = [];
-  public readonly ramMandirBounds = { cx: -54, cz: -64, radius: 40 };
+  public readonly ramMandirBounds = { cx: 0, cz: -14, radius: 40 };
   public readonly yasMarinaGroup = new THREE.Group();
   private physics: PhysicsWorld;
   private stoneBump = makeNoiseBumpTexture(256, 30);
@@ -388,7 +360,6 @@ export class IndiaWorld {
     this.buildGroundAndRoads();
     this.buildYasMarinaCircuit();
     this.build3DRoadDetailsAndRoundabout();
-    this.buildTajMahal();
     this.buildRamMandir();
     this.buildHelipad();
     this.buildExpandedCityAndRooftopHelipad();
@@ -399,9 +370,11 @@ export class IndiaWorld {
     this.buildRajasthanTharDesert();
     this.buildHawaMahal();
     this.buildNewLandmarks();
+    this.buildRamMandirGrounds();
     this.buildCricketStadium();
     this.buildCharminarChowk();
-    this.build3DGrassTufts();
+    // 3D grass chunks removed per user request (trees remain intact)
+    void this.build3DGrassTufts;
     this.buildBoundaryWalls();
 
     // Merge static meshes inside each destructible structure, then merge the rest of the static world
@@ -919,7 +892,7 @@ export class IndiaWorld {
     sctx.fillStyle = '#ffffff';
     sctx.font = 'bold 34px sans-serif';
     sctx.textAlign = 'center';
-    sctx.fillText('TAJ MAHAL PLAZA  ↑', 256, 54);
+    sctx.fillText('RAM MANDIR PLAZA  ↑', 256, 54);
     sctx.font = 'bold 22px sans-serif';
     sctx.fillStyle = '#fef08a';
     sctx.fillText('← BAZAAR ROAD   •   CITY CHOWK →', 256, 94);
@@ -1037,507 +1010,25 @@ export class IndiaWorld {
     this.lampBulbMat.emissiveIntensity = isNight ? 3.2 : 0.4;
   }
 
-  private buildTajMahal(): void {
-    // Detailed & Interior-Accessible Taj Mahal Complex centered at (0, -64) facing South (+Z)
-    const tajZ = -64;
-    const marbleTex = makeMarbleTexture();
-    const marbleMat = wetTag(
-      new THREE.MeshStandardMaterial({
-        map: marbleTex,
-        color: 0xece3d3,
-        roughness: 0.42,
-        metalness: 0.04,
-      }),
-      'stone',
-    );
-    const trimMarbleMat = new THREE.MeshStandardMaterial({
-      color: 0xc9bca6,
-      roughness: 0.55,
-    });
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xd4af37,
-      metalness: 0.85,
-      roughness: 0.25,
-    });
-    const sandstoneMat = wetTag(
-      new THREE.MeshStandardMaterial({
-        color: 0xb05b3b,
-        roughness: 0.85,
-        bumpMap: this.stoneBump,
-        bumpScale: 0.04,
-      }),
-      'stone',
-    );
-
-    // Red sandstone forecourt base (z = -17.5 .. -88)
-    const forecourt = new THREE.Mesh(new THREE.BoxGeometry(58, 0.24, 71), sandstoneMat);
-    forecourt.position.set(0, 0.12, tajZ + 11.5);
-    forecourt.receiveShadow = true;
-    this.group.add(forecourt);
-
-    // ---- Mughal Charbagh Garden (z = -18 .. -46) ----------------------------
-    const charbaghLawnMat = wetTag(
-      new THREE.MeshStandardMaterial({ color: 0x2f6b2f, roughness: 0.92 }),
-      'grass',
-    );
-    const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x1e4d23, roughness: 0.88 });
-    const cypressMat = new THREE.MeshStandardMaterial({ color: 0x173f1e, roughness: 0.85 });
-    const lanternGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xffefc2,
-      emissive: 0xffb84d,
-      emissiveIntensity: 1.4,
-      roughness: 0.3,
-    });
-    const brassLanternMat = new THREE.MeshStandardMaterial({
-      color: 0xb8862d,
-      metalness: 0.8,
-      roughness: 0.3,
-    });
-
-    // 4 Symmetric Charbagh Lawn Quadrants (flanking N-S pool & E-W cross walkway at z = -32)
-    const lawnQuadrants: Array<[number, number, number, number]> = [
-      [-15.5, -25.0, 17.5, 10.5],
-      [15.5, -25.0, 17.5, 10.5],
-      [-15.5, -39.5, 17.5, 11.0],
-      [15.5, -39.5, 17.5, 11.0],
-    ];
-    for (const [lx, lz, lw, ld] of lawnQuadrants) {
-      const lawn = new THREE.Mesh(new THREE.BoxGeometry(lw, 0.06, ld), charbaghLawnMat);
-      lawn.position.set(lx, 0.25, lz);
-      lawn.receiveShadow = true;
-      this.group.add(lawn);
-
-      // Trimmed boxwood hedge border around each lawn quadrant
-      for (const zOff of [-ld / 2 + 0.35, ld / 2 - 0.35]) {
-        const hedgeZ = new THREE.Mesh(new THREE.BoxGeometry(lw - 0.4, 0.46, 0.55), hedgeMat);
-        hedgeZ.position.set(lx, 0.5, lz + zOff);
-        hedgeZ.castShadow = true;
-        this.group.add(hedgeZ);
-      }
-      for (const xOff of [-lw / 2 + 0.35, lw / 2 - 0.35]) {
-        const hedgeX = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.46, ld - 1.2), hedgeMat);
-        hedgeX.position.set(lx + xOff, 0.5, lz);
-        hedgeX.castShadow = true;
-        this.group.add(hedgeX);
-      }
-    }
-
-    // Central Turquoise Reflecting Pool with raised marble stone coping (z = -19 .. -45)
-    const poolFrame = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.38, 27.6), marbleMat);
-    poolFrame.position.set(0, 0.2, -32.2);
-    poolFrame.receiveShadow = true;
-    this.group.add(poolFrame);
-
-    const waterMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0e8aa3,
-      roughness: 0.05,
-      metalness: 0.14,
-      clearcoat: 1.0,
-    });
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 26.0), waterMat);
-    water.rotation.x = -Math.PI / 2;
-    water.position.set(0, 0.4, -32.2);
-    this.group.add(water);
-
-    // Central Marble Hauz (raised viewing platform) at Charbagh intersection (0, -32.2)
-    const hauz = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.44, 4.4), marbleMat);
-    hauz.position.set(0, 0.22, -32.2);
-    hauz.receiveShadow = true;
-    this.group.add(hauz);
-
-    // Sculpted Marble Lotus Fountain Bowls & Water Jets along the Reflecting Pool
-    const waterJetMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f7ff,
-      emissive: 0x67e8f9,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.78,
-    });
-    for (const fz of [-21.5, -25.5, -29.0, -35.4, -39.0, -43.0]) {
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.24, 0.34, 12), trimMarbleMat);
-      bowl.position.set(0, 0.46, fz);
-      this.group.add(bowl);
-
-      const jet = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.25, 8), waterJetMat);
-      jet.position.set(0, 1.2, fz);
-      this.group.add(jet);
-    }
-
-    // Manicured Cypress Trees lining the Reflecting Pool
-    for (const side of [-1, 1]) {
-      for (const cz of [-21.5, -26.5, -37.5, -42.5]) {
-        const cx = side * 5.4;
-        const cPot = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.36, 10), trimMarbleMat);
-        cPot.position.set(cx, 0.42, cz);
-        this.group.add(cPot);
-
-        const cTier1 = new THREE.Mesh(new THREE.ConeGeometry(0.75, 2.5, 10), cypressMat);
-        cTier1.position.set(cx, 1.85, cz);
-        cTier1.castShadow = true;
-        this.group.add(cTier1);
-
-        const cTier2 = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.2, 10), cypressMat);
-        cTier2.position.set(cx, 3.05, cz);
-        cTier2.castShadow = true;
-        this.group.add(cTier2);
-
-        const cTip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.4, 8), cypressMat);
-        cTip.position.set(cx, 4.15, cz);
-        this.group.add(cTip);
-      }
-    }
-
-    // Warm Heritage Courtyard Lanterns along Charbagh Pathways
-    const lanternCoords: Array<[number, number]> = [
-      [-5.2, -19.5], [5.2, -19.5],
-      [-14.0, -30.0], [14.0, -30.0],
-      [-14.0, -34.4], [14.0, -34.4],
-      [-5.2, -44.8], [5.2, -44.8],
-    ];
-    for (const [lx, lz] of lanternCoords) {
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.2, 8), sandstoneMat);
-      ped.position.set(lx, 0.84, lz);
-      ped.castShadow = true;
-      this.group.add(ped);
-
-      const capBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.14, 8), brassLanternMat);
-      capBase.position.set(lx, 1.5, lz);
-      this.group.add(capBase);
-
-      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.42, 8), lanternGlowMat);
-      glass.position.set(lx, 1.78, lz);
-      this.group.add(glass);
-
-      const domeCap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.26, 8), brassLanternMat);
-      domeCap.position.set(lx, 2.12, lz);
-      this.group.add(domeCap);
-    }
-
-    // Grand Mughal Gateway (Darwaza-i-Rauza) framing the South Entrance at z = -17.5
-    const darwazaZ = -17.5;
-    const darwaza = new THREE.Group();
-    this.group.add(darwaza);
-
-    for (const side of [-1, 1]) {
-      const px = side * 6.9;
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(5.2, 8.6, 4.2), sandstoneMat);
-      pier.position.set(px, 4.3, darwazaZ);
-      pier.castShadow = true;
-      pier.receiveShadow = true;
-      darwaza.add(pier);
-      this.physics.addStaticBox(px, 4.3, darwazaZ, 5.2, 8.6, 4.2);
-
-      // White marble inlay border panels on the gateway piers
-      const inlay = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5.8, 4.32), trimMarbleMat);
-      inlay.position.set(px, 4.1, darwazaZ);
-      darwaza.add(inlay);
-
-      // Octagonal flanking corner turret
-      const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 10.0, 8), sandstoneMat);
-      turret.position.set(px + side * 2.6, 5.0, darwazaZ + 2.0);
-      turret.castShadow = true;
-      darwaza.add(turret);
-
-      const tDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.65, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
-        marbleMat,
-      );
-      tDome.position.set(px + side * 2.6, 10.1, darwazaZ + 2.0);
-      darwaza.add(tDome);
-    }
-
-    // Gateway upper Pishtaq arch lintel (leaving 8.6m wide x 6.2m tall open portal!)
-    const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.2, 4.0), sandstoneMat);
-    gateLintel.position.set(0, 7.8, darwazaZ);
-    gateLintel.castShadow = true;
-    darwaza.add(gateLintel);
-    this.physics.addStaticBox(0, 7.8, darwazaZ, 8.6, 3.2, 4.0);
-
-    const gateInlay = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 4.12), marbleMat);
-    gateInlay.position.set(0, 7.9, darwazaZ);
-    darwaza.add(gateInlay);
-
-    // Roofline marble chhatri domes atop the Darwaza
-    for (const cx of [-4.2, 0, 4.2]) {
-      const chBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.3, 8), trimMarbleMat);
-      chBase.position.set(cx, 9.55, darwazaZ);
-      darwaza.add(chBase);
-
-      for (let k = 0; k < 4; k++) {
-        const ang = (k * Math.PI) / 2 + Math.PI / 4;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.4, 8), marbleMat);
-        col.position.set(cx + Math.cos(ang) * 0.65, 10.4, darwazaZ + Math.sin(ang) * 0.65);
-        darwaza.add(col);
-      }
-
-      const chDome = new THREE.Mesh(
-        new THREE.SphereGeometry(1.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
-        marbleMat,
-      );
-      chDome.position.set(cx, 11.1, darwazaZ);
-      chDome.castShadow = true;
-      darwaza.add(chDome);
-
-      const chFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.08, 0.75, 8), goldMat);
-      chFinial.position.set(cx, 12.4, darwazaZ);
-      darwaza.add(chFinial);
-    }
-
-    // Main White Marble Plinth (36m x 36m x 1.6m)
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(36, 1.6, 36), marbleMat);
-    plinth.position.set(0, 0.8, tajZ);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    this.group.add(plinth);
-    this.physics.addStaticBox(0, 0.8, tajZ, 36, 1.6, 36);
-
-    // Walkable marble stairs on South side (using Rapier autostep steps!)
-    for (let s = 0; s < 5; s++) {
-      const stepH = 0.32;
-      const stepY = s * stepH + stepH / 2;
-      const stepZ = tajZ + 18 + (5 - s) * 0.7;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(8.5, stepH, 0.75), marbleMat);
-      step.position.set(0, stepY, stepZ);
-      step.receiveShadow = true;
-      step.castShadow = true;
-      this.group.add(step);
-      this.physics.addStaticBox(0, stepY, stepZ, 8.5, stepH, 0.75);
-    }
-
-    // 4 Corner Minarets + Main Mausoleum (destructible by Bulldozer!)
-    const tajGroup = new THREE.Group();
-    this.group.add(tajGroup);
-    const tajBodies: RAPIER.RigidBody[] = [];
-
-    const minaretOffsets: Array<[number, number]> = [
-      [-15.5, -15.5],
-      [15.5, -15.5],
-      [-15.5, 15.5],
-      [15.5, 15.5],
-    ];
-    for (const [mx, mz] of minaretOffsets) {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, 1.2, 8), marbleMat);
-      base.position.set(mx, 2.2, tajZ + mz);
-      base.castShadow = true;
-      tajGroup.add(base);
-
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.45, 18, 16), marbleMat);
-      shaft.position.set(mx, 11.8, tajZ + mz);
-      shaft.castShadow = true;
-      tajGroup.add(shaft);
-
-      // 3 minaret balconies
-      for (const by of [7.5, 13.0, 18.5]) {
-        const bal = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.35, 0.45, 16), trimMarbleMat);
-        bal.position.set(mx, by, tajZ + mz);
-        bal.castShadow = true;
-        tajGroup.add(bal);
-      }
-
-      // Minaret chhatri dome
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), marbleMat);
-      cap.position.set(mx, 21.6, tajZ + mz);
-      tajGroup.add(cap);
-
-      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 1.4, 8), goldMat);
-      finial.position.set(mx, 23.1, tajZ + mz);
-      tajGroup.add(finial);
-
-      tajBodies.push(this.physics.addStaticBox(mx, 10, tajZ + mz, 3.0, 18, 3.0));
-    }
-
-    // Main Mausoleum Structure (20m x 20m, open on all 4 sides with central doorways so you can walk inside!)
-    const wallH = 12.5;
-    const baseTop = 1.6;
-    const wallCenterY = baseTop + wallH / 2;
-
-    // 4 Corner Solid Wall Piers (leaving 5m wide open portals on N/S/E/W!)
-    const cornerOffsets: Array<[number, number]> = [
-      [-6.5, -6.5],
-      [6.5, -6.5],
-      [-6.5, 6.5],
-      [6.5, 6.5],
-    ];
-    for (const [cx, cz] of cornerOffsets) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(7.0, wallH, 7.0), marbleMat);
-      pier.position.set(cx, wallCenterY, tajZ + cz);
-      pier.castShadow = true;
-      pier.receiveShadow = true;
-      tajGroup.add(pier);
-      tajBodies.push(this.physics.addStaticBox(cx, wallCenterY, tajZ + cz, 7.0, wallH, 7.0));
-    }
-
-    // Upper lintels / Pishtaq arches above the 4 open doorways (leaving 5.5m high entrance!)
-    const lintelH = 7.0;
-    const lintelY = baseTop + 5.5 + lintelH / 2;
-    const lintelSpecs: Array<[number, number, number, number]> = [
-      [0, tajZ + 8.5, 6.0, 3.0],
-      [0, tajZ - 8.5, 6.0, 3.0],
-      [-8.5, tajZ, 3.0, 6.0],
-      [8.5, tajZ, 3.0, 6.0],
-    ];
-    for (const [lx, lz, lw, ld] of lintelSpecs) {
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(lw, lintelH, ld), marbleMat);
-      lintel.position.set(lx, lintelY, lz);
-      lintel.castShadow = true;
-      tajGroup.add(lintel);
-    }
-
-    // Roof slab & Pietra-dura cornice
-    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(20.6, 1.0, 20.6), trimMarbleMat);
-    roofSlab.position.set(0, baseTop + wallH + 0.5, tajZ);
-    roofSlab.castShadow = true;
-    roofSlab.receiveShadow = true;
-    tajGroup.add(roofSlab);
-
-    // Projecting Pishtaq Grand Arch Portals on all 4 sides
-    const pishtaqSpecs: Array<[number, number, number]> = [
-      [0, tajZ + 10.2, 0],
-      [0, tajZ - 10.2, Math.PI],
-      [-10.2, tajZ, -Math.PI / 2],
-      [10.2, tajZ, Math.PI / 2],
-    ];
-    for (const [px, pz, rotY] of pishtaqSpecs) {
-      const pGrp = new THREE.Group();
-      pGrp.position.set(px, baseTop, pz);
-      pGrp.rotation.y = rotY;
-      // Tall Pishtaq frame rising above main parapet
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.4, 0.7), marbleMat);
-      topBar.position.set(0, wallH + 1.1, 0);
-      pGrp.add(topBar);
-      for (const sx of [-3.6, 3.6]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.0, wallH + 2.2, 0.7), marbleMat);
-        jamb.position.set(sx, (wallH + 2.2) / 2, 0);
-        pGrp.add(jamb);
-        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.4, 8), goldMat);
-        spire.position.set(sx, wallH + 2.9, 0);
-        pGrp.add(spire);
-      }
-      tajGroup.add(pGrp);
-    }
-
-    // Drum & True Bulbous Mughal Onion Dome (LatheGeometry)
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.7, 3.8, 32), marbleMat);
-    drum.position.set(0, baseTop + wallH + 2.8, tajZ);
-    drum.castShadow = true;
-    tajGroup.add(drum);
-
-    const domePoints: THREE.Vector2[] = [
-      new THREE.Vector2(5.45, 0.0),
-      new THREE.Vector2(5.95, 1.2),
-      new THREE.Vector2(6.35, 2.8),
-      new THREE.Vector2(6.1, 4.6),
-      new THREE.Vector2(4.9, 6.5),
-      new THREE.Vector2(2.8, 8.2),
-      new THREE.Vector2(1.0, 9.3),
-      new THREE.Vector2(0.15, 9.9),
-      new THREE.Vector2(0.0, 10.1),
-    ];
-    const onionDomeGeo = new THREE.LatheGeometry(domePoints, 32);
-    const onionDome = new THREE.Mesh(onionDomeGeo, marbleMat);
-    onionDome.position.set(0, baseTop + wallH + 4.4, tajZ);
-    onionDome.castShadow = true;
-    tajGroup.add(onionDome);
-
-    const mainFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.36, 4.0, 12), goldMat);
-    mainFinial.position.set(0, baseTop + wallH + 16.2, tajZ);
-    tajGroup.add(mainFinial);
-
-    // 4 Corner Roof Chhatri Pavilions (columns + dome + gold finial)
-    for (const [cx, cz] of [[-6.5, -6.5], [6.5, -6.5], [-6.5, 6.5], [6.5, 6.5]]) {
-      const chhatri = new THREE.Group();
-      chhatri.position.set(cx, baseTop + wallH + 1.0, tajZ + cz);
-      for (let k = 0; k < 6; k++) {
-        const ang = (k * Math.PI * 2) / 6;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 2.2, 8), marbleMat);
-        col.position.set(Math.cos(ang) * 1.5, 1.1, Math.sin(ang) * 1.5);
-        chhatri.add(col);
-      }
-      const cDome = new THREE.Mesh(new THREE.SphereGeometry(1.85, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65), marbleMat);
-      cDome.position.y = 2.15;
-      cDome.castShadow = true;
-      chhatri.add(cDome);
-      const cFinial = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.12, 1.1, 8), goldMat);
-      cFinial.position.y = 4.3;
-      chhatri.add(cFinial);
-      tajGroup.add(chhatri);
-    }
-
-    this.destructibles.push({
-      id: 'taj-mahal',
-      name: 'Taj Mahal',
-      mesh: tajGroup,
-      bodies: tajBodies,
-      cx: 0,
-      cz: tajZ,
-      radius: 17.5,
-      color: 0xf6f3eb,
-      destroyed: false,
-    });
-
-    // Flanking Red Sandstone Mosque (West) & Jawab (East) Pavilions
-    const redSandMat = wetTag(
-      new THREE.MeshStandardMaterial({ color: 0xa64b36, roughness: 0.85 }),
-      'stone',
-    );
-    for (const [pIdx, sideX] of ([-26, 26] as const).entries()) {
-      const pav = new THREE.Group();
-      pav.position.set(sideX, 0, tajZ);
-      const pavBody = new THREE.Mesh(new THREE.BoxGeometry(8.5, 6.8, 14.0), redSandMat);
-      pavBody.position.y = 3.4;
-      pavBody.castShadow = true;
-      pavBody.receiveShadow = true;
-      pav.add(pavBody);
-      for (const dz of [-4.2, 0, 4.2]) {
-        const pDome = new THREE.Mesh(new THREE.SphereGeometry(dz === 0 ? 2.4 : 1.6, 16, 12), marbleMat);
-        pDome.position.set(0, 7.3, dz);
-        pav.add(pDome);
-      }
-      this.group.add(pav);
-      const pavBodyCol = this.physics.addStaticBox(sideX, 3.4, tajZ, 8.5, 6.8, 14.0);
-      this.destructibles.push({
-        id: `taj-pav-${pIdx}`,
-        name: pIdx === 0 ? 'West Mosque' : 'East Jawab',
-        mesh: pav,
-        bodies: [pavBodyCol],
-        cx: sideX,
-        cz: tajZ,
-        radius: 8.5,
-        color: 0xa64b36,
-        destroyed: false,
-      });
-    }
-
-    // Interior Cenotaphs (visible & accessible when you walk inside!)
-    const cenotaph1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 2.6), trimMarbleMat);
-    cenotaph1.position.set(-1.1, baseTop + 0.55, tajZ);
-    cenotaph1.castShadow = true;
-    const cenotaph2 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.95, 2.3), trimMarbleMat);
-    cenotaph2.position.set(1.1, baseTop + 0.48, tajZ);
-    cenotaph2.castShadow = true;
-    this.group.add(cenotaph1, cenotaph2);
-    this.physics.addStaticBox(-1.1, baseTop + 0.55, tajZ, 1.4, 1.1, 2.6);
-    this.physics.addStaticBox(1.1, baseTop + 0.48, tajZ, 1.2, 0.95, 2.3);
-  }
-
+  // Taj Mahal complex removed — the Ram Mandir now stands at the plaza.
   private buildRamMandir(): void {
     const rx = this.ramMandirBounds.cx;
     const rz = this.ramMandirBounds.cz;
     const temple = new THREE.Group();
     this.group.add(temple);
 
-    // Physics colliders for the Ram Mandir complex (scaled to real-world 380:250:161 ft ratio)
-    // Sized for the 70m target below: grow = 70/24 ≈ 2.92× the old 24m fit.
-    const grow = 70 / 24;
-    this.physics.addStaticBox(rx, 0.7 * grow, rz, 17 * grow, 1.4 * grow, 24 * grow);
-    this.physics.addStaticBox(rx, 14.4, rz - 0.5 * grow, 12 * grow, 8.5 * grow, 17 * grow);
+    // Warm interior light so visits inside are properly lit
+    const innerLight = new THREE.PointLight(0xfff0d0, 400, 80, 1.5);
+    innerLight.position.set(rx, 14, rz);
+    temple.add(innerLight);
 
-    // Lightweight 12-tri shadow hull so the temple casts a crisp ground shadow with zero lag
+    // Lightweight shadow hull so the temple casts a crisp ground shadow with zero lag
+    // (stretches with the extra 1.3x height below)
     const shadowHull = new THREE.Mesh(
-      new THREE.BoxGeometry(12 * grow, 9 * grow, 17 * grow),
+      new THREE.BoxGeometry(35, 34, 49.5),
       new THREE.MeshBasicMaterial({ color: 0xc97b53 }),
     );
-    shadowHull.position.set(rx, 4.6 * grow, rz);
+    shadowHull.position.set(rx, 17, rz);
     shadowHull.castShadow = true;
     temple.add(shadowHull);
 
@@ -1562,19 +1053,27 @@ export class IndiaWorld {
           }
         });
         // Real Ayodhya Ram Mandir is 116m (380 ft) L x 76m (250 ft) W x 49m (161 ft) H.
-        // Fit to 70m length — a monumental, near-real-life presence that still
-        // clears the north-south road (x ±10.5) and the Taj complex at (0,-14).
+        // Fit to 70m length with an extra 1.3x height stretch (~40m tall tower)
+        // standing at the Taj Mahal plaza (ramMandirBounds = 0, -14).
         const rawBox = new THREE.Box3().setFromObject(model);
         const rawSize = rawBox.getSize(new THREE.Vector3());
         const rawMaxHoriz = Math.max(rawSize.x, rawSize.z, 0.001);
         const targetLength = 70;
         const fitScale = targetLength / rawMaxHoriz;
-        model.scale.setScalar(fitScale);
+        model.scale.set(fitScale, fitScale * 1.3, fitScale);
         model.updateMatrixWorld(true);
         const fittedBox = new THREE.Box3().setFromObject(model);
         model.position.set(rx, -fittedBox.min.y + 0.05, rz);
         shadowHull.visible = false;
         temple.add(model);
+        // Exact trimesh collider so stairs, courtyards, and entrances are
+        // walkable with zero invisible blocking walls on the z = 14 road.
+        this.addTrimeshCollider(model);
+        // perf: freeze after the async load (startup freeze already ran)
+        model.traverse((o) => {
+          o.updateMatrix();
+          o.matrixAutoUpdate = false;
+        });
       })
       .catch((err: unknown) => {
         console.warn('[world] ram_temple.glb failed to load:', err);
@@ -2022,20 +1521,23 @@ export class IndiaWorld {
       this.group.add(planter);
     }
 
-    // Roadside pony trees down both verges of the main streets.
+    // Roadside pony trees — boundary verges only, a full 10m clear of the
+    // asphalt centrelines and never near the airport/runway corridor.
     const roadside: Array<[number, number]> = [];
     for (let x = -160; x <= 160; x += 20) {
       if (Math.abs(x) < 16) continue; // main crossroads
       if (x >= 22 && x <= 72) continue; // neighborhood plots
-      roadside.push([x, -1], [x, 29]);
+      if (x >= 100 && x <= 195) continue; // airport corridor
+      roadside.push([x, -7], [x, 35]);
     }
     for (let z = -150; z <= 150; z += 20) {
       if (Math.abs(z - 14) < 16) continue; // main crossroads
-      if (z >= -95 && z <= -11) continue; // Taj forecourt
+      if (z >= -95 && z <= -11) continue; // Ram Mandir forecourt
       if (z >= -114 && z <= -94) continue; // z=-104 avenue
       if (z >= 86 && z <= 106) continue; // z=96 avenue
-      if (Math.abs(z - 29) < 6 || Math.abs(z + 1) < 6) continue; // clear of the cross rows
-      roadside.push([-15.5, z], [15.5, z]);
+      if (Math.abs(z - 35) < 6 || Math.abs(z + 7) < 6) continue; // clear of the cross rows
+      if (z >= -20 && z <= 200 && Math.abs(z) > 0 && false) continue;
+      roadside.push([-21, z], [21, z]);
     }
     // keep a healthy gap from the grove and from each other
     const occupied: Array<[number, number]> = [...treeCoords];
@@ -2912,7 +2414,7 @@ export class IndiaWorld {
     // 4. Desert Khejri / Acacia Trees (destructible — now pony GLB clones)
     const khejriCoords: Array<[number, number]> = [
       [-235, -230], [-145, -238], [-55, -235], [35, -235], [140, -238], [235, -230],
-      [-295, -175], [-285, -45], [-290, 45], [-292, 165],
+      [-290, 45],
       [-225, 225], [-135, 232], [-65, 235], [25, 232],
       [230, -140], [235, -30], [230, 85], [235, 210],
     ];
@@ -2986,11 +2488,84 @@ export class IndiaWorld {
             }
           });
           holders[i].add(clone);
+          // Perf: collapse the tree's parts into one draw per material and
+          // freeze every matrix — ~100 async trees were the biggest source of
+          // per-frame matrix churn after load (merge also drops shadows for
+          // trees beyond 160 m from the origin).
+          mergeStaticMeshesByMaterial(clone);
+          holders[i].traverse((o) => {
+            o.updateMatrix();
+            o.matrixAutoUpdate = false;
+          });
         }
       })
       .catch((err: unknown) => {
         console.warn('[world] low_poly_trees.glb failed to load:', err);
       });
+  }
+
+  /**
+   * Sacred grounds around the Ram Mandir: a ring of pony trees, twin rows
+   * down the freed Charbagh forecourt, warm golden facade uplights and a
+   * double line of glowing diyas flanking the south approach.
+   */
+  private buildRamMandirGrounds(): void {
+    const spots: Array<{ x: number; z: number; id: string; name: string; color: number }> = [];
+    // ring of trees at 46 m — skip the south arc where the avenue runs in
+    for (let i = 0; i < 12; i++) {
+      const th = (i / 12) * Math.PI * 2; // 0 = north
+      const x = Math.sin(th) * 46;
+      const z = -14 + Math.cos(th) * 46;
+      if (z > 16 && Math.abs(x) < 18) continue; // avenue approach corridor
+      if (Math.hypot(x - 48, z + 50) < 26) continue; // clear of the peak house
+      spots.push({ x, z, id: `rm-tree-${i}`, name: `Sacred Tree #${i + 1}`, color: 0x3f7d34 });
+    }
+    // twin rows down the freed forecourt north of the temple
+    for (let z = -58; z >= -88; z -= 10) {
+      spots.push({ x: -20, z, id: `rm-fgl-${z}`, name: `Sacred Tree #L${z}`, color: 0x3f7d34 });
+      spots.push({ x: 20, z, id: `rm-fgr-${z}`, name: `Sacred Tree #R${z}`, color: 0x3f7d34 });
+    }
+    this.spawnPonyTrees(spots, this.group);
+
+    // warm golden uplights hugging the facade — divine glow day and night
+    for (const [lx, lz] of [
+      [-27, -46], [27, -46], [-27, 18], [27, 18],
+    ] as Array<[number, number]>) {
+      const light = new THREE.PointLight(0xffc46b, 280, 55, 1.7);
+      light.position.set(lx, 3.5, lz);
+      this.group.add(light);
+      light.updateMatrix();
+      light.matrixAutoUpdate = false;
+    }
+
+    // glowing diyas: avenue flanks + the whole temple perimeter
+    const diyaSpots: THREE.Vector3[] = [];
+    for (let z = 40; z >= 26; z -= 2.6) {
+      diyaSpots.push(new THREE.Vector3(-8.5, 0.28, z), new THREE.Vector3(8.5, 0.28, z));
+    }
+    for (let x = -20; x <= 20; x += 4) {
+      if (Math.abs(x) < 9) continue; // keep the doorway clear
+      diyaSpots.push(new THREE.Vector3(x, 0.28, 22.6), new THREE.Vector3(x, 0.28, -50.6));
+    }
+    for (let z = -46; z <= 18; z += 4) {
+      diyaSpots.push(new THREE.Vector3(-24.6, 0.28, z), new THREE.Vector3(24.6, 0.28, z));
+    }
+    const diyas = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.22, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffa928 }),
+      diyaSpots.length,
+    );
+    const dummy = new THREE.Object3D();
+    diyaSpots.forEach((p, i) => {
+      dummy.position.copy(p);
+      dummy.updateMatrix();
+      diyas.setMatrixAt(i, dummy.matrix);
+    });
+    diyas.instanceMatrix.needsUpdate = true;
+    diyas.computeBoundingSphere();
+    this.group.add(diyas);
+    diyas.updateMatrix();
+    diyas.matrixAutoUpdate = false;
   }
 
   /**
@@ -3022,19 +2597,61 @@ export class IndiaWorld {
         const centre = box.getCenter(new THREE.Vector3());
         model.position.set(48 - centre.x, -box.min.y, -50 - centre.z);
         this.group.add(model);
+        // full-house collider: walls, both floors and the staircase — this is
+        // what makes the stairs walkable (autostep was already enabled)
+        this.addTrimeshCollider(model);
         // warm interior light so the inside is properly usable
         const lamp = new THREE.PointLight(0xffd9a0, 150, 40, 1.8);
         lamp.position.set(48, 4.5, -50);
         this.group.add(lamp);
+        lamp.updateMatrix();
+        lamp.matrixAutoUpdate = false;
+        // perf: one draw per material + frozen matrices
+        mergeStaticMeshesByMaterial(model);
+        model.traverse((o) => {
+          o.updateMatrix();
+          o.matrixAutoUpdate = false;
+        });
       })
       .catch((err: unknown) => {
         console.warn('[world] peak_house.glb failed to load:', err);
       });
 
-    // ---- Free Fire Clock Tower — Rajasthan desert, (-370, -385) -----------
-    // footprint after the 0.5 fit ≈ 137×140 m: x -441..-299, z -455..-315 —
-    // clear of Hawa Mahal, the desert trees, the ring road and the Thar
-    // highway corridor at z=-300, and inside the out-of-map bounds.
+    // ---- Free Fire Clock Tower — Huge 1:1+ West Rajasthan Compound (-700, 0) ----
+    // Placed west of the West Gateway (x = -440, z = 0) at uniform 1.55x scale
+    // (~420x435m footprint, ~69m tower) so every house, doorway, stair, and
+    // multi-floor interior is full human/vehicle scale with zero road/dune overlap.
+    {
+      const desertSandMat = surfaceMaterial(this.sandMaps, {
+        repeatX: 38,
+        repeatY: 38,
+        roughness: 0.98,
+        envMapIntensity: 0.45,
+        normalScale: 0.8,
+      });
+      const ctDeck = new THREE.Mesh(new THREE.PlaneGeometry(580, 580), desertSandMat);
+      ctDeck.rotation.x = -Math.PI / 2;
+      ctDeck.position.set(-710, 0.02, 0);
+      ctDeck.receiveShadow = true;
+      this.group.add(ctDeck);
+
+      // Connecting West Gateway asphalt road (x = -360 to -520, z = 0, width 18m)
+      const roadMat = surfaceMaterial(this.asphaltMaps, {
+        repeatX: 1,
+        repeatY: 10,
+        roughness: 0.88,
+        envMapIntensity: 0.55,
+        normalScale: 0.9,
+        wet: 'road',
+      });
+      const gatewayRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 160), roadMat);
+      gatewayRoad.rotation.x = -Math.PI / 2;
+      gatewayRoad.rotation.z = Math.PI / 2;
+      gatewayRoad.position.set(-440, 0.048, 0);
+      gatewayRoad.receiveShadow = true;
+      this.group.add(gatewayRoad);
+    }
+
     void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/clock_tower.glb`)
       .then((gltf) => {
         const model = gltf.scene;
@@ -3043,15 +2660,43 @@ export class IndiaWorld {
           if (!m.isMesh) return;
           m.castShadow = false; // 90k-vert shadow pass is too pricey
           m.receiveShadow = true;
+          // Ensure mirrored sub-meshes never cull from inside/outside doorways
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (mat) mat.side = THREE.FrontSide;
+          }
         });
-        model.scale.setScalar(0.5);
+        model.scale.setScalar(1.55);
         model.updateMatrixWorld(true);
         let box = new THREE.Box3().setFromObject(model);
         const centre = box.getCenter(new THREE.Vector3());
-        model.position.set(-370 - centre.x, -box.min.y, -385 - centre.z);
+        model.position.set(-700 - centre.x, -box.min.y, 0 - centre.z);
+        model.updateMatrixWorld(true);
+
+        // Sink the underground cliff skirt below y = 0 so the Clock Tower
+        // houses & streets sit flush at y = 0.05, seamlessly joined to the main map.
+        let houseFloorY = Infinity;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          if (/mansion|House/i.test(m.name) || /mansion|House/i.test(m.parent?.name ?? '')) {
+            const b = new THREE.Box3().setFromObject(m);
+            if (Number.isFinite(b.min.y)) houseFloorY = Math.min(houseFloorY, b.min.y);
+          }
+        });
+        if (!Number.isFinite(houseFloorY)) {
+          // Fallback: sink 12m so the broad terrain deck aligns with y = 0
+          houseFloorY = 12;
+        }
+        model.position.y -= Math.max(0, houseFloorY - 0.05);
+        model.updateMatrixWorld(true);
         this.group.add(model);
 
-        // auto-collider + invisible shadow hull for the tower shaft (tallest mesh)
+        // whole-landmark collider: walls/floors/staircases come straight from
+        // the mesh with corrected winding so doorways and multi-floor stairs stay walkable.
+        this.addTrimeshCollider(model);
+
+        // invisible shadow hull for the tower shaft (tallest mesh)
         box = new THREE.Box3().setFromObject(model);
         let tallest: THREE.Box3 | null = null;
         model.traverse((o) => {
@@ -3066,8 +2711,7 @@ export class IndiaWorld {
           const cz = (t.min.z + t.max.z) / 2;
           const w = Math.max(2, t.max.x - t.min.x);
           const d = Math.max(2, t.max.z - t.min.z);
-          const h = Math.max(2, t.max.y); // extend the shaft collider to the ground
-          this.physics.addStaticBox(cx, h / 2, cz, w, h, d);
+          const h = Math.max(2, t.max.y); // extend the shaft hull to the ground
           const hull = new THREE.Mesh(
             new THREE.BoxGeometry(w, h, d),
             new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
@@ -3075,42 +2719,68 @@ export class IndiaWorld {
           hull.position.set(cx, h / 2, cz);
           hull.castShadow = true;
           this.group.add(hull);
+          hull.updateMatrix();
+          hull.matrixAutoUpdate = false;
         }
+        // perf: collapse to one draw per material + freeze every matrix
+        mergeStaticMeshesByMaterial(model);
+        model.traverse((o) => {
+          o.updateMatrix();
+          o.matrixAutoUpdate = false;
+        });
       })
       .catch((err: unknown) => {
         console.warn('[world] clock_tower.glb failed to load:', err);
       });
 
-    // ---- Avenue-street paving (uniform scale only — never stretched) ------
-    const roadSpots = [
-      { x: 60, z: -70, s: 0.05 }, // peak-house forecourt drive
-      { x: -370, z: -340, s: 0.09 }, // clock-tower plaza, meeting the Thar highway
-    ];
-    void loadGltfWithCache(loader, `${import.meta.env.BASE_URL}models/road_avenue.glb`)
-      .then((gltf) => {
-        for (const spot of roadSpots) {
-          const piece = gltf.scene.clone(true);
-          piece.scale.setScalar(spot.s); // uniform — no stretching
-          piece.position.set(spot.x, 0.02, spot.z); // road surface authored at model y=0
-          piece.updateMatrixWorld(true);
-          // re-centre XZ on the spot (y stays at surface level)
-          const b = new THREE.Box3().setFromObject(piece);
-          const c = b.getCenter(new THREE.Vector3());
-          piece.position.x += spot.x - c.x;
-          piece.position.z += spot.z - c.z;
-          piece.traverse((o) => {
-            const m = o as THREE.Mesh;
-            if (m.isMesh) {
-              m.receiveShadow = true;
-              m.castShadow = false;
-            }
-          });
-          this.group.add(piece);
+    // ---- Avenue-street paving REMOVED: the pieces stacked on top of the
+    // existing asphalt (z-fighting "double road"). Access to the clock tower
+    // is the plain desert sand off the South Desert Highway.
+  }
+
+  /**
+   * One fixed trimesh collider built from a positioned model — walls, floors
+   * and staircases come straight from the mesh, so doorways stay open and the
+   * character controller's 0.55 m autostep climbs the stairs.
+   */
+  private addTrimeshCollider(model: THREE.Object3D): void {
+    model.updateMatrixWorld(true);
+    const verts: number[] = [];
+    const indices: number[] = [];
+    const v = new THREE.Vector3();
+    model.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const pos = m.geometry.getAttribute('position');
+      if (!pos) return;
+      const base = verts.length / 3;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        verts.push(v.x, v.y, v.z);
+      }
+      const flipWinding = m.matrixWorld.determinant() < 0;
+      const idx = m.geometry.getIndex();
+      if (idx) {
+        for (let i = 0; i + 2 < idx.count; i += 3) {
+          const a = base + idx.getX(i);
+          const b = base + idx.getX(i + 1);
+          const c = base + idx.getX(i + 2);
+          if (flipWinding) indices.push(a, c, b);
+          else indices.push(a, b, c);
         }
-      })
-      .catch((err: unknown) => {
-        console.warn('[world] road_avenue.glb failed to load:', err);
-      });
+      } else {
+        for (let i = 0; i + 2 < pos.count; i += 3) {
+          if (flipWinding) indices.push(base + i, base + i + 2, base + i + 1);
+          else indices.push(base + i, base + i + 1, base + i + 2);
+        }
+      }
+    });
+    if (indices.length === 0) return;
+    const body = this.physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.physics.world.createCollider(
+      RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(indices)).setCollisionGroups(STATIC_GROUPS),
+      body,
+    );
   }
 
   private build3DGrassTufts(): void {
@@ -3145,7 +2815,7 @@ export class IndiaWorld {
             geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
           }
           const tris = (m.geometry.index ? m.geometry.index.count : verts) / 3;
-          const cap = verts <= 50 ? 700 : verts <= 3000 ? 80 : verts <= 6000 ? 30 : 8;
+          const cap = verts <= 50 ? 700 : verts <= 3000 ? 50 : verts <= 6000 ? 18 : 6;
           // Soft-blended cards would sort badly across 1000+ instances — force
           // cutout, but keep the threshold low or the soft grass alpha vanishes.
           const mats = Array.isArray(m.material) ? m.material : [m.material];
@@ -3189,8 +2859,6 @@ export class IndiaWorld {
             continue;
           }
 
-          // Skip Taj Mahal & Charbagh forecourt
-          if (Math.abs(gx) < 32 && gz < -14 && gz > -92) continue;
           // Skip Ram Mandir
           if (Math.hypot(gx - this.ramMandirBounds.cx, gz - this.ramMandirBounds.cz) < this.ramMandirBounds.radius + 3) continue;
           // Skip India Gate & Parking
@@ -3255,6 +2923,9 @@ export class IndiaWorld {
           if (!v.mesh) continue;
           if (v.mesh.instanceColor) v.mesh.instanceColor.needsUpdate = true;
           v.mesh.instanceMatrix.needsUpdate = true;
+          // static instanced field — skip per-frame matrix updates
+          v.mesh.updateMatrix();
+          v.mesh.matrixAutoUpdate = false;
         }
       })
       .catch((err: unknown) => {
@@ -3560,7 +3231,6 @@ export class IndiaWorld {
       bumpMap: this.stoneBump,
       bumpScale: 0.03,
     });
-    const len = WORLD_HALF_SIZE * 2;
     const walls: Array<[number, number, number, number]> = [
       // North wall (z = -440), split at x = -14..+14 for North Gateway to Yas Marina F1 Circuit
       [-227, -WORLD_HALF_SIZE, 426, 1.5],
@@ -3568,8 +3238,9 @@ export class IndiaWorld {
       // South wall (z = +440), split cleanly around x = 120..150 for the 2 km Airport Runway at x = 135
       [-160, WORLD_HALF_SIZE, 560, 1.5],
       [295, WORLD_HALF_SIZE, 290, 1.5],
-      // West wall (x = -440)
-      [-WORLD_HALF_SIZE, 0, 1.5, len],
+      // West wall (x = -440), split at z = -14..+14 for West Gateway to Clock Tower Compound
+      [-WORLD_HALF_SIZE, -227, 1.5, 426],
+      [-WORLD_HALF_SIZE, 227, 1.5, 426],
       // East wall (x = +440), with gateway opening at z = 14 (z = 2..26)
       [WORLD_HALF_SIZE, -219, 1.5, 442],
       [WORLD_HALF_SIZE, 233, 1.5, 414],
@@ -3633,6 +3304,11 @@ export class IndiaWorld {
         model.position.set(-center.x, -trackY + 0.03, -620 - center.z);
         this.yasMarinaGroup.add(model);
         this.group.add(this.yasMarinaGroup);
+        // perf: the circuit streams in after the startup freeze — freeze it here
+        model.traverse((o) => {
+          o.updateMatrix();
+          o.matrixAutoUpdate = false;
+        });
       })
       .catch((err: unknown) => {
         console.warn('[world] yas_marina.glb failed to load:', err);

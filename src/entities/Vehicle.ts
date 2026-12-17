@@ -33,6 +33,7 @@ export interface VehicleDefinition {
  */
 export class Vehicle {
   public readonly group: THREE.Group;
+  public readonly lodProxy: THREE.Mesh;
   public readonly physics: RapierVehicle;
   public readonly definition: VehicleDefinition;
 
@@ -184,6 +185,22 @@ export class Vehicle {
     this.group = new THREE.Group();
     this.group.name = `${definition.id}`;
     this.group.add(this.driveGroup);
+
+    // Lightweight 12-tri painted silhouette shown when far away (>52m) so
+    // distant vehicles stay visible on the horizon without drawing 500k-tri GLBs.
+    this.lodProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(spec.half[0] * 1.9, spec.half[1] * 1.35, spec.half[2] * 1.9),
+      new THREE.MeshStandardMaterial({
+        color: color ?? definition.color,
+        roughness: 0.5,
+        metalness: 0.35,
+      }),
+    );
+    this.lodProxy.position.y = spec.half[1] * 0.68;
+    this.lodProxy.visible = false;
+    this.lodProxy.matrixAutoUpdate = false;
+    this.lodProxy.updateMatrix();
+    this.group.add(this.lodProxy);
 
     const built = buildVehicleVisual(definition.id, spec, color ?? definition.color);
     this.visual = built;

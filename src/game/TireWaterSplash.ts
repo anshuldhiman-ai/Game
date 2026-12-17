@@ -114,7 +114,6 @@ export class TireWaterSplash {
   /**
    * Returns standing water factor [0..1] at world (x, z):
    * - Marine Drive waterfront edge
-   * - Taj Mahal Reflecting Pool
    * - Puddled Cobblestone Motor Plaza (deterministic standing puddles)
    * - Monsoon-soaked roads/surfaces everywhere when raining
    */
@@ -122,10 +121,6 @@ export class TireWaterSplash {
     // Marine Drive / Yamuna Waterfront shallow shoreline
     if (x < -215 && z >= -260 && z <= 260) {
       return 1.0;
-    }
-    // Taj Mahal Reflecting Pool
-    if (x >= -3.1 && x <= 3.1 && z >= -45.2 && z <= -19.2) {
-      return 0.9;
     }
     // Puddled Cobblestone Motor Plaza (x = 202..354, z = -20..180), excluding z = 6..22 asphalt road
     let plazaPuddle = 0;

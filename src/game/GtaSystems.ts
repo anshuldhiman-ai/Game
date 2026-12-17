@@ -15,9 +15,10 @@ export interface TeleportSpot {
 
 const TELEPORT_SPOTS: TeleportSpot[] = [
   { label: 'Motor Plaza', x: 255, y: 1.5, z: 62 },
+  { label: 'Clock Tower', x: -468, y: 1.5, z: 0 },
   { label: 'Yas Marina F1', x: 0, y: 1.5, z: -520 },
   { label: 'Airport 2KM', x: 135, y: 1.5, z: 24 },
-  { label: 'Taj Mahal', x: 0, y: 1.5, z: -14 },
+  { label: 'Ram Mandir', x: 0, y: 1.5, z: -14 },
   { label: 'City Chowk', x: 0, y: 1.5, z: 48 },
   { label: 'Flyover', x: -96, y: 1.5, z: -76 },
   { label: 'Raj Mandir', x: -50, y: 1.5, z: 18 },
@@ -513,7 +514,7 @@ export class GtaSystems {
     wTitle.textContent = 'WASTED';
     const wSub = document.createElement('div');
     wSub.className = 'gta-wasted-sub';
-    wSub.textContent = 'RESPAWNING AT TAJ PLAZA...';
+    wSub.textContent = 'RESPAWNING AT RAM MANDIR...';
     this.wastedOverlayEl.append(wTitle, wSub);
 
     this.bloodFlashEl = document.createElement('div');
@@ -795,7 +796,7 @@ export class GtaSystems {
   }
 
   private detectZone(pos: THREE.Vector3): string {
-    if (pos.z < -18 && Math.abs(pos.x) < 42) return 'TAJ MAHAL HERITAGE ZONE';
+    if (pos.z < -18 && Math.abs(pos.x) < 42) return 'RAM MANDIR SACRED ZONE';
     if (pos.z > 76 && Math.abs(pos.x) < 42) return 'INDIA GATE • RAJPATH PLAZA';
     if (Math.abs(pos.z - 14) < 16 && Math.abs(pos.x) < 68) return 'MG BAZAAR AVENUE';
     if (Math.abs(pos.x) < 16 && pos.z >= 32 && pos.z <= 74) return 'CITY CHOWK';
