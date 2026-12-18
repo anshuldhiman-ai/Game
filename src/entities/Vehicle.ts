@@ -457,10 +457,14 @@ export class Vehicle {
           Math.min(1, dt * 14),
         );
         this.wheelSuspSmooth[specIdx] = smoothSusp;
+        const maxTravel =
+          this.definition.id.startsWith('f1-')
+            ? 0.025
+            : (spec.maxSuspensionTravel * 0.72) / scale;
         const rawTravel = THREE.MathUtils.clamp(
           (w.restLen - smoothSusp) / scale,
-          -0.04,
-          (spec.maxSuspensionTravel * 0.72) / scale,
+          this.definition.id.startsWith('f1-') ? -0.015 : -0.04,
+          maxTravel,
         );
         const travel = Math.abs(rawTravel) < 0.003 ? 0 : rawTravel;
         w.object.position.copy(w.restPos).addScaledVector(w.parentUp, travel);

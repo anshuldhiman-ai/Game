@@ -31,6 +31,7 @@ export class InputManager {
   private battleToggleQueued = false;
   private sprintToggleQueued = false;
   private ytToggleQueued = false;
+  private weaponSlotQueued: 1 | 2 | 3 | 4 | 5 | undefined = undefined;
   private battleMode = false;
   private lastSpeedCheatDigitAt = 0;
   private lastPointerX = 0;
@@ -97,6 +98,11 @@ export class InputManager {
       this.ytToggleQueued = true;
     }
     if (!e.repeat && e.code === 'KeyB') this.battleToggleQueued = true;
+    if (!e.repeat && e.code === 'Digit1') this.weaponSlotQueued = 1;
+    else if (!e.repeat && e.code === 'Digit2') this.weaponSlotQueued = 2;
+    else if (!e.repeat && e.code === 'Digit3') this.weaponSlotQueued = 3;
+    else if (!e.repeat && e.code === 'Digit4') this.weaponSlotQueued = 4;
+    else if (!e.repeat && e.code === 'Digit5') this.weaponSlotQueued = 5;
     // Shift is a sprint TOGGLE: one press latches sprint on, next press off.
     if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) {
       this.sprintToggleQueued = true;
@@ -336,6 +342,8 @@ export class InputManager {
     this.sprintToggleQueued = false;
     const crouchTogglePressed = this.crouchToggleQueued;
     this.crouchToggleQueued = false;
+    const weaponSlotPressed = this.weaponSlotQueued;
+    this.weaponSlotQueued = undefined;
 
     return {
       forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -366,6 +374,7 @@ export class InputManager {
       adsHeld: this.adsHeld,
       battleTogglePressed,
       ytTogglePressed,
+      weaponSlotPressed,
     };
   }
 

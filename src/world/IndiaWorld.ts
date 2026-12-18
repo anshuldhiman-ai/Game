@@ -1554,7 +1554,7 @@ export class IndiaWorld {
       // extra grove corners from the original GLB scatter
       ...([
         [-20, -27], [20, -43], [-27, 27], [70, 28], [-70, -19],
-        [-20, 57], [20, 83], [-160, -105], [51, -160], [155, 140],
+        [-20, 57], [20, 83], [-160, -105], [51, -160],
       ] as Array<[number, number]>).map(([x, z], i) => ({
         x, z, id: `glb-tree-${i}`, name: `Wild Tree #${i + 1}`, color: 0x3f7d34,
       })),
@@ -2148,10 +2148,12 @@ export class IndiaWorld {
     for (const d of dunes) {
       shoveOffRoads(d);
       const [dx, dz, sx, sy, sz, rotY] = d;
+      // Never place dunes near the Airport Runway, Apron, or Motor Plaza
+      if (dx >= 95 && dx <= 375 && dz >= -130 && dz <= 270) continue;
       const dune = new THREE.Mesh(duneGeo, sandMat);
       dune.scale.set(sx, sy, sz);
       dune.rotation.y = rotY;
-      dune.position.set(dx, -sy * 0.44, dz);
+      dune.position.set(dx, -sy * 0.5, dz);
       dune.receiveShadow = true;
       dune.castShadow = false;
       desertGroup.add(dune);
@@ -2444,8 +2446,26 @@ export class IndiaWorld {
     scaleRange: [number, number] = [6, 11],
   ): void {
     if (spots.length === 0) return;
+    const isOnRoadOrRunway = (x: number, z: number): boolean =>
+      Math.abs(z - 14) < 12 ||
+      Math.abs(x) < 12 ||
+      Math.abs(x - 82) < 10 ||
+      Math.abs(x + 82) < 10 ||
+      Math.abs(z + 104) < 10 ||
+      Math.abs(z - 96) < 10 ||
+      Math.abs(x - 180) < 14 ||
+      Math.abs(x + 180) < 14 ||
+      Math.abs(z - 180) < 14 ||
+      Math.abs(z + 180) < 14 ||
+      Math.abs(x - 360) < 14 ||
+      Math.abs(x + 360) < 14 ||
+      Math.abs(z - 360) < 14 ||
+      Math.abs(z + 360) < 14 ||
+      (x >= 115 && x <= 198 && z >= -20 && z <= 265);
+    const filteredSpots = spots.filter((s) => !isOnRoadOrRunway(s.x, s.z));
+    if (filteredSpots.length === 0) return;
     const holders: THREE.Group[] = [];
-    for (const spot of spots) {
+    for (const spot of filteredSpots) {
       const holder = new THREE.Group();
       holder.position.set(spot.x, 0, spot.z);
       parent.add(holder);
@@ -2635,19 +2655,20 @@ export class IndiaWorld {
       ctDeck.receiveShadow = true;
       this.group.add(ctDeck);
 
-      // Connecting West Gateway asphalt road (x = -360 to -520, z = 0, width 18m)
+      // Connecting West Gateway asphalt road (x = -368 to -520, z = 0, width 18m)
+      // Butts edge-to-edge against Heritage Ring (x = -368) with zero overlap.
       const roadMat = surfaceMaterial(this.asphaltMaps, {
         repeatX: 1,
-        repeatY: 10,
+        repeatY: 9.5,
         roughness: 0.88,
         envMapIntensity: 0.55,
         normalScale: 0.9,
         wet: 'road',
       });
-      const gatewayRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 160), roadMat);
+      const gatewayRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 152), roadMat);
       gatewayRoad.rotation.x = -Math.PI / 2;
       gatewayRoad.rotation.z = Math.PI / 2;
-      gatewayRoad.position.set(-440, 0.048, 0);
+      gatewayRoad.position.set(-444, 0.045, 0);
       gatewayRoad.receiveShadow = true;
       this.group.add(gatewayRoad);
     }

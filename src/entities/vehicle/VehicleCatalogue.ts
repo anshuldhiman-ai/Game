@@ -268,11 +268,11 @@ export const VEHICLE_SPAWNS: Array<{ id: string; x: number; y?: number; z: numbe
   { id: 'helicopter', x: 168, z: 192, yaw: -Math.PI / 2, color: 0x1e293b },
   { id: 'chopper-rudra', x: 168, z: 212, yaw: -Math.PI / 2, color: 0x334155 },
   { id: 'chopper-vip', x: 168, z: 232, yaw: -Math.PI / 2, color: 0xfef3c7 },
-  { id: 'plane', x: 169, z: 34, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'rafale', x: 169, z: 64, yaw: -Math.PI / 2, color: 0x64748b },
-  { id: 'b2-bomber', x: 169, z: 96, yaw: -Math.PI / 2, color: 0x1e293b },
-  { id: 'citation', x: 169, z: 130, yaw: -Math.PI / 2, color: 0xf8fafc },
-  { id: 'c172', x: 169, z: 160, yaw: -Math.PI / 2, color: 0x38bdf8 },
+  { id: 'plane', x: 170, z: 34, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'rafale', x: 174, z: 62, yaw: -Math.PI / 2, color: 0x64748b },
+  { id: 'b2-bomber', x: 185, z: 98, yaw: -Math.PI / 2, color: 0x1e293b },
+  { id: 'citation', x: 176, z: 142, yaw: -Math.PI / 2, color: 0xf8fafc },
+  { id: 'c172', x: 172, z: 174, yaw: -Math.PI / 2, color: 0x38bdf8 },
   // C-17 Globemaster III Heavy Airlifter parked in the Puddled Cobblestone Motor Plaza
   { id: 'c17-globemaster', x: 278, z: 128, yaw: 0 },
   // SUVs & MPV together (x = 263, 271, 279, 287 — indices preserved for multiplayer sync)

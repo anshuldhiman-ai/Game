@@ -9,6 +9,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { VEHICLE_SIZE_K } from '../physics/VehiclePhysics';
 import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
+import { UdpDataSync, type UdpSignalEnvelope, type UdpSignalPayload } from './UdpDataSync';
 import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
 export const MAX_PLAYERS_PER_ROOM = 10;
@@ -187,6 +188,27 @@ export class MultiplayerClient {
   public readonly localId = crypto.randomUUID();
   private supabase: SupabaseClient | null = null;
   private channel: RealtimeChannel | null = null;
+  private activeRemotePeerCount = 0;
+  private udpSync = new UdpDataSync(
+    this.localId,
+    (to: string, signal: UdpSignalPayload) => {
+      if (!this.channel) return;
+      void this.channel.send({
+        type: 'broadcast',
+        event: 'udp_sig',
+        payload: { from: this.localId, to, signal } satisfies UdpSignalEnvelope,
+      });
+    },
+    (rawJson: string) => {
+      try {
+        const parsed: unknown = JSON.parse(rawJson);
+        if (!isPlayerNetState(parsed) || parsed.id === this.localId) return;
+        this.upsertRemote(parsed);
+      } catch {
+        // Ignore malformed UDP frame
+      }
+    },
+  );
   private remotes = new Map<string, RemoteAvatar>();
   private scene: THREE.Scene;
   private physics: PhysicsWorld | null = null;
@@ -322,6 +344,13 @@ export class MultiplayerClient {
       }
     });
 
+    channel.on('broadcast', { event: 'udp_sig' }, ({ payload }) => {
+      const env = payload as UdpSignalEnvelope | undefined;
+      if (env && env.from && env.to === this.localId && env.signal) {
+        void this.udpSync.handleSignal(env);
+      }
+    });
+
     channel.on('broadcast', { event: 'world_env' }, ({ payload }) => {
       const data = payload as { timeOfDayIndex?: number; monsoonActive?: boolean } | undefined;
       if (typeof data?.timeOfDayIndex === 'number') {
@@ -385,6 +414,8 @@ export class MultiplayerClient {
         }
       }
       const activeIds = Object.keys(channel.presenceState()).filter((id) => id !== this.localId);
+      this.activeRemotePeerCount = activeIds.length;
+      this.udpSync.syncPeers(activeIds);
       this.onPresenceSyncCallback?.(activeIds);
     });
 
@@ -396,7 +427,10 @@ export class MultiplayerClient {
           this.removeRemote(existingId);
         }
       }
-      this.onPresenceSyncCallback?.(activeIds.filter((id) => id !== this.localId));
+      const remoteIds = activeIds.filter((id) => id !== this.localId);
+      this.activeRemotePeerCount = remoteIds.length;
+      this.udpSync.syncPeers(remoteIds);
+      this.onPresenceSyncCallback?.(remoteIds);
       this.onPlayerCountChange(Math.min(activeIds.length, MAX_PLAYERS_PER_ROOM), 'Online • 10P');
     });
 
@@ -440,7 +474,9 @@ export class MultiplayerClient {
     // can wait out the whole 110ms idle interval before its first moving
     // packet, which passengers feel as a late start.
     const motionChanged = isMoving !== this.lastSentMoving;
-    const minInterval = stateChanged || motionChanged ? 0 : isMoving ? 40 : 110;
+    const udpAllReady =
+      this.activeRemotePeerCount > 0 && this.udpSync.openCount >= this.activeRemotePeerCount;
+    const minInterval = stateChanged || motionChanged ? 0 : isMoving ? (udpAllReady ? 33 : 40) : (udpAllReady ? 90 : 110);
     if (now - this.lastBroadcastAt < minInterval) return;
     this.lastBroadcastAt = now;
     this.lastSentMode = state.mode;
@@ -454,34 +490,44 @@ export class MultiplayerClient {
     const q3 = (v: number | undefined): number | undefined =>
       typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
 
+    const netPayload: PlayerNetState = {
+      ...state,
+      px: q2(state.px)!,
+      py: q2(state.py)!,
+      pz: q2(state.pz)!,
+      yaw: q3(state.yaw)!,
+      speed: q2(state.speed)!,
+      vx: q2(state.vx),
+      vy: q2(state.vy),
+      vz: q2(state.vz),
+      yawRate: q3(state.yawRate),
+      rx: q2(state.rx)!,
+      ry: q2(state.ry),
+      rz: q2(state.rz)!,
+      ryaw: q3(state.ryaw)!,
+      rqx: q3(state.rqx),
+      rqy: q3(state.rqy),
+      rqz: q3(state.rqz),
+      rqw: q3(state.rqw),
+      rsteer: q3(state.rsteer)!,
+      id: this.localId,
+      timestamp: Date.now(),
+      seq: ++this.localSeq,
+    };
+
+    // Primary: unreliable/unordered WebRTC UDP DataChannel (no TCP head-of-line blocking)
+    const sentAllUdp = this.udpSync.sendState(JSON.stringify(netPayload), this.activeRemotePeerCount);
+    if (sentAllUdp) {
+      this.sendFailCount = 0;
+      return;
+    }
+
+    // Fallback: Supabase Realtime WebSocket for peers whose UDP channel is not open yet
     void this.channel
       .send({
         type: 'broadcast',
         event: 'state',
-        payload: {
-          ...state,
-          px: q2(state.px)!,
-          py: q2(state.py)!,
-          pz: q2(state.pz)!,
-          yaw: q3(state.yaw)!,
-          speed: q2(state.speed)!,
-          vx: q2(state.vx),
-          vy: q2(state.vy),
-          vz: q2(state.vz),
-          yawRate: q3(state.yawRate),
-          rx: q2(state.rx)!,
-          ry: q2(state.ry),
-          rz: q2(state.rz)!,
-          ryaw: q3(state.ryaw)!,
-          rqx: q3(state.rqx),
-          rqy: q3(state.rqy),
-          rqz: q3(state.rqz),
-          rqw: q3(state.rqw),
-          rsteer: q3(state.rsteer)!,
-          id: this.localId,
-          timestamp: Date.now(),
-          seq: ++this.localSeq,
-        } satisfies PlayerNetState,
+        payload: netPayload,
       })
       .then(() => {
         this.sendFailCount = 0;
@@ -954,6 +1000,7 @@ export class MultiplayerClient {
   }
 
   private removeRemote(id: string): void {
+    this.udpSync.closePeer(id);
     const remote = this.remotes.get(id);
     if (!remote) return;
     if (remote.vehicleBody && this.physics) {
@@ -1258,14 +1305,15 @@ export class MultiplayerClient {
           remote.character.steerInput = t.rsteer;
           if (remote.character.group.parent !== vis.seatAnchor) {
             vis.seatAnchor.add(remote.character.group);
-            remote.character.group.position.set(0, -0.14, 0);
+            const isF1 = vid.startsWith('f1-');
+            remote.character.group.position.set(0, isF1 ? -0.28 : -0.14, isF1 ? -0.05 : 0);
             remote.character.group.rotation.set(0, 0, 0);
             const tightSeat =
-              vid.startsWith('f1-') ||
+              isF1 ||
               vid === 'supercar' ||
               vid === 'rafale' ||
               vid === 'b2-bomber';
-            remote.character.group.scale.setScalar(tightSeat ? 0.58 : 0.62);
+            remote.character.group.scale.setScalar(isF1 ? 0.48 : tightSeat ? 0.58 : 0.62);
           }
           remote.character.playAnimation('Idle', dt);
 
@@ -1399,6 +1447,8 @@ export class MultiplayerClient {
   }
 
   public async disconnect(): Promise<void> {
+    this.udpSync.dispose();
+    this.activeRemotePeerCount = 0;
     for (const id of Array.from(this.remotes.keys())) {
       this.removeRemote(id);
     }

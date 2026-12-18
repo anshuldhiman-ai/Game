@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadGltfWithCache } from '../entities/vehicle/VehicleBuilders';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { DestructibleStructure } from './IndiaWorld';
 import { makeAsphaltMaps, makeCobblestoneMaps, surfaceMaterial } from './RoadTextures';
 import { wetTag } from './WetSurfaces';
@@ -1549,7 +1550,7 @@ export class CityLandmarks {
             float offRoad = smoothstep(7.2, 8.8, abs(vPuddleWorldPos.z - 14.0));
             float puddleMask = smoothstep(0.11, 0.03, roughnessFactor) * offRoad;
             vec2 camDistXZ = vPuddleWorldPos.xz - cameraPosition.xz;
-            if (dot(camDistXZ, camDistXZ) < 4225.0 && puddleMask > 0.02) {
+            if (dot(camDistXZ, camDistXZ) < 1225.0 && puddleMask > 0.02) {
               vec2 wp = vPuddleWorldPos.xz;
               // Fast 2-wave capillary ripple across standing water
               float p1 = dot(wp, vec2(4.2, 2.9)) - uPuddleTime * 1.85;
@@ -1861,22 +1862,29 @@ export class CityLandmarks {
     });
     const boomRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
     const boomWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
-    const roadMat = surfaceMaterial(makeAsphaltMaps(), { repeatX: 4, repeatY: 4 });
+    const roadMat = surfaceMaterial(makeAsphaltMaps(), {
+      repeatX: 4,
+      repeatY: 4,
+      roughness: 0.88,
+      envMapIntensity: 0.55,
+      normalScale: 0.9,
+      wet: 'road',
+    });
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
 
-    // Wider 4-lane asphalt plaza deck (28m wide along Z, 34m long along X)
+    // Wider 4-lane asphalt plaza deck (36m wide along Z, 42m long along X)
     // with smooth tapered flare wedges merging back into the 16m 2-lane road.
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(34, 28), roadMat);
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(42, 36), roadMat);
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(tollX, 0.042, tollZ);
+    apron.position.set(tollX, 0.046, tollZ);
     apron.receiveShadow = true;
     plaza.add(apron);
 
     for (const side of [-1, 1]) {
       const flareGeo = new THREE.BufferGeometry();
-      const xInner = tollX + side * 17;
-      const xOuter = tollX + side * 41;
-      const wIn = 14; // half of 28m (4 lanes)
+      const xInner = tollX + side * 21;
+      const xOuter = tollX + side * 48;
+      const wIn = 18; // half of 36m (4 wide lanes)
       const wOut = 8; // half of 16m (2 lanes)
       const verts = new Float32Array([
         xInner, 0.041, tollZ - wIn,
@@ -1978,41 +1986,81 @@ export class CityLandmarks {
     void CityLandmarks.loadTollPlazaGlb().then((model) => {
       if (!model) return;
       const glbToll = model.clone(true);
-      // 0.07 clears the procedural asphalt below — the old 0.04 sat close
-      // enough to z-fight with the road the plaza overlays.
+      // Uniform 1.25 scale matches the 4-lane layout cleanly so buses/SUVs/F1 pass easily
       glbToll.position.set(tollX, 0.07, tollZ);
       glbToll.rotation.y = Math.PI / 2;
-      glbToll.scale.set(1.05, 1.08, 1.38);
+      glbToll.scale.set(1.25, 1.25, 1.25);
       fallbackGroup.visible = false;
       tollStruct.add(glbToll);
       glbToll.updateMatrixWorld(true);
 
-      // Swap collision to match the GLB: the fallback island/booth boxes sat
-      // where the PROCEDURAL layout was, so players walked through every GLB
-      // component. Disable those, then one box per solid GLB mesh (skipping
-      // the flat road deck and any oversized terrain base).
+      // Replace procedural fallback boxes with an exact triangle-accurate trimesh
+      // collider built from ALL booths, concrete dividers, and pillars (skipping
+      // only flat road decks and overhead canopy roofs).
       for (const b of tollBodies) b.setEnabled(false);
+      const verts: number[] = [];
+      const indices: number[] = [];
+      const vTmp = new THREE.Vector3();
+      const vA = new THREE.Vector3();
+      const vB = new THREE.Vector3();
+      const vC = new THREE.Vector3();
+      const e1 = new THREE.Vector3();
+      const e2 = new THREE.Vector3();
+      const triN = new THREE.Vector3();
       glbToll.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
+        if (!m.isMesh || !m.geometry) return;
         const bb = new THREE.Box3().setFromObject(m);
         const w = bb.max.x - bb.min.x;
         const h = bb.max.y - bb.min.y;
         const d = bb.max.z - bb.min.z;
-        if (h < 0.8) return; // road deck / painted lines
-        if (w > 60 || d > 60) return; // terrain base
-        if (w < 0.4 || d < 0.4) return; // hairline geometry
-        tollBodies.push(
-          physics.addStaticBox(
-            (bb.min.x + bb.max.x) / 2,
-            (bb.min.y + bb.max.y) / 2,
-            (bb.min.z + bb.max.z) / 2,
-            w,
-            h,
-            d,
-          ),
-        );
+        if (h < 0.45) return; // flat road deck / markings
+        if (bb.min.y > 2.6) return; // overhead canopy / signage above vehicles
+        const pos = m.geometry.getAttribute('position');
+        if (!pos) return;
+        const isLargeMesh = w > 45 || d > 45;
+        const base = verts.length / 3;
+        for (let i = 0; i < pos.count; i++) {
+          vTmp.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+          verts.push(vTmp.x, vTmp.y, vTmp.z);
+        }
+        const flipWinding = m.matrixWorld.determinant() < 0;
+        const idx = m.geometry.getIndex();
+        const pushTri = (ia: number, ib: number, ic: number) => {
+          if (isLargeMesh) {
+            // Skip flat ground triangles on oversized combined meshes while keeping
+            // every vertical concrete divider, island, and booth wall!
+            vA.set(verts[ia * 3], verts[ia * 3 + 1], verts[ia * 3 + 2]);
+            vB.set(verts[ib * 3], verts[ib * 3 + 1], verts[ib * 3 + 2]);
+            vC.set(verts[ic * 3], verts[ic * 3 + 1], verts[ic * 3 + 2]);
+            e1.subVectors(vB, vA);
+            e2.subVectors(vC, vA);
+            triN.crossVectors(e1, e2).normalize();
+            if (Math.abs(triN.y) > 0.9 && Math.max(vA.y, vB.y, vC.y) < 0.25) return;
+          }
+          if (flipWinding) indices.push(ia, ic, ib);
+          else indices.push(ia, ib, ic);
+        };
+        if (idx) {
+          for (let i = 0; i + 2 < idx.count; i += 3) {
+            pushTri(base + idx.getX(i), base + idx.getX(i + 1), base + idx.getX(i + 2));
+          }
+        } else {
+          for (let i = 0; i + 2 < pos.count; i += 3) {
+            pushTri(base + i, base + i + 1, base + i + 2);
+          }
+        }
       });
+      if (indices.length > 0) {
+        const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+        physics.world.createCollider(
+          RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(indices)).setCollisionGroups(
+            STATIC_GROUPS,
+          ),
+          rb,
+        );
+        tollBodies.push(rb);
+      }
 
       // perf: freeze after the async load (startup freeze already ran)
       glbToll.traverse((o) => {
@@ -2052,10 +2100,10 @@ export class CityLandmarks {
       plazaRecord.beacons.push(beacon);
     }
 
-    // 4 Animated Boom Barriers with solid Rapier colliders when closed
-    const laneZs = [-10.1, -3.38, 3.38, 10.1].map((o) => tollZ + o);
+    // 4 Animated Boom Barriers aligned to 1.25x lanes; solid down to y = 0 so low F1 noses cannot slip under
+    const laneZs = [-12.6, -4.22, 4.22, 12.6].map((o) => tollZ + o);
     for (const lz of laneZs) {
-      const pivotZ = lz - 2.65;
+      const pivotZ = lz - 3.2;
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), nhaiOrangeMat);
       post.position.set(tollX + 2.1, 0.72, pivotZ);
       plaza.add(post);
@@ -2064,7 +2112,7 @@ export class CityLandmarks {
       pivot.position.set(tollX + 2.1, 1.12, pivotZ);
       plaza.add(pivot);
 
-      const armLen = 5.3;
+      const armLen = 6.4;
       const segs = 6;
       const segLen = armLen / segs;
       for (let s = 0; s < segs; s++) {
@@ -2076,7 +2124,7 @@ export class CityLandmarks {
         pivot.add(seg);
       }
 
-      const barrierBody = physics.addStaticBox(tollX + 2.1, 1.12, lz, 0.35, 1.6, 5.4);
+      const barrierBody = physics.addStaticBox(tollX + 2.1, 1.0, lz, 1.6, 2.2, 6.4);
       plazaRecord.lanes.push({ z: lz, pivot, angle: 0, body: barrierBody, wait: 0 });
     }
   }
@@ -2109,8 +2157,8 @@ export class CityLandmarks {
       });
 
       // Only ONE lane serves an approacher: the lane nearest any of them.
-      // That lane stays CLOSED for a 10 s FASTag wait, then raises; when the
-      // plaza empties the wait resets and the boom drops again.
+      // Real Indian NHAI FASTag ETC auto-scans on approach (~1.1s) and raises
+      // automatically, then auto-closes once the vehicle clears the lane.
       let openLane = -1;
       let bestDist = triggerDistSq;
       for (const p of nearby) {
@@ -2127,8 +2175,8 @@ export class CityLandmarks {
 
       for (let li = 0; li < plaza.lanes.length; li++) {
         const lane = plaza.lanes[li];
-        lane.wait = li === openLane ? Math.min(12, lane.wait + dt) : 0;
-        const target = li === openLane && lane.wait >= 10 ? openAngle : 0;
+        lane.wait = li === openLane ? Math.min(3, lane.wait + dt) : 0;
+        const target = li === openLane && lane.wait >= 1.1 ? openAngle : 0;
         const diff = target - lane.angle;
         const step = Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
         lane.angle += step;

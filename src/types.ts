@@ -77,4 +77,5 @@ export interface InputState {
   adsHeld?: boolean;
   battleTogglePressed?: boolean;
   ytTogglePressed?: boolean;
+  weaponSlotPressed?: 1 | 2 | 3 | 4 | 5;
 }

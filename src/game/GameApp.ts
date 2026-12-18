@@ -21,6 +21,7 @@ import { WetSurfaces } from '../world/WetSurfaces';
 import { DriftMarks } from './DriftMarks';
 import { TireWaterSplash } from './TireWaterSplash';
 import { BattleRoyaleManager } from './BattleRoyale';
+import { CombatSystem } from './CombatSystem';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { Garage } from './Garage';
 import { Missions } from './Missions';
@@ -319,6 +320,7 @@ export class GameApp {
   private speedCheatAccelerationValue = document.getElementById('speed-cheat-accel-value');
   private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
   private br!: BattleRoyaleManager;
+  private combat!: CombatSystem;
   private brHudEl = document.getElementById('br-hud');
   private brAliveEl = document.getElementById('br-alive');
   private brKillsEl = document.getElementById('br-kills');
@@ -600,6 +602,22 @@ export class GameApp {
         }
         return false;
       },
+    });
+    this.combat = new CombatSystem(this.scene, {
+      onToast: (msg) => this.showHudToast(msg, 2.4),
+      onBotShot: (pos) => {
+        this.sound.playGunshot();
+        this.spawnSlapEffect(pos.clone().add(new THREE.Vector3(0, 1.2, 0)));
+      },
+      onPlayerDamaged: (_dmg, attackerName) => {
+        this.gta.triggerBloodFlash(`HIT BY ${attackerName}`);
+        if (this.combat.hp <= 0) {
+          this.wastedTimer = 3.2;
+          this.gta.triggerBloodFlash('ELIMINATED!');
+          this.combat.resetLoadout();
+        }
+      },
+      onRewardMoney: (amt) => this.addMoney(amt),
     });
     document.getElementById('hud-br-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1072,11 +1090,25 @@ export class GameApp {
     if (sampled.battleTogglePressed) {
       this.toggleBattleMode();
     }
+    if (sampled.weaponSlotPressed && this.mode === 'foot') {
+      if (sampled.weaponSlotPressed === 5) {
+        this.combat.startMedkit();
+      } else {
+        this.combat.selectSlot(sampled.weaponSlotPressed);
+        if (!this.battleMode) this.toggleBattleMode();
+      }
+    }
+    if (sampled.radioPressed && this.mode === 'foot' && this.battleMode) {
+      this.combat.startReload();
+    }
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - frameDt);
     this.lastAdsHeld = Boolean(sampled.adsHeld);
     if ((sampled.firePressed || sampled.fireHeld) && this.fireCooldown === 0 && this.battleMode && this.mode === 'foot' && this.player.transitionMode === 'none') {
-      this.fireCooldown = this.br.phase === 'playing' ? this.br.getWeaponSpec().cooldown : 0.11;
-      this.fireBattleShot();
+      if (this.combat.canFire()) {
+        this.fireCooldown = this.br.phase === 'playing' ? this.br.getWeaponSpec().cooldown : this.combat.activeWeapon.cooldown;
+        this.combat.consumeShot();
+        this.fireBattleShot();
+      }
     }
     if (sampled.cameraSwitchPressed) {
       this.cameraViewIndex = (this.cameraViewIndex + 1) % 4;
@@ -1231,18 +1263,18 @@ export class GameApp {
     // Fixed-timestep physics loop to eliminate road jitter
     this.physicsAccumulator += frameDt;
     while (this.physicsAccumulator >= FIXED_DT) {
-      // Every active, nearby, or moving vehicle steps full 60Hz suspension physics;
-      // distant stationary parked vehicles (>42m away) sleep after settling to save ~80% Rapier raycasts.
+      // Every active, nearby (<10m), or moving vehicle steps full 60Hz suspension physics;
+      // settled parked vehicles >10m away sleep to save ~85% Rapier raycasts at Motor Plaza.
       const activeVeh = this.activeVehicle;
       const focusX = this.mode === 'driving' && activeVeh ? activeVeh.group.position.x : this.player.group.position.x;
       const focusZ = this.mode === 'driving' && activeVeh ? activeVeh.group.position.z : this.player.group.position.z;
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         const driven = this.mode === 'driving' && i === this.activeIndex;
-        if (!driven && !v.isBurning && Math.abs(v.speed) < 0.25 && this.elapsedTime > 2.5) {
+        if (!driven && !v.isBurning && Math.abs(v.speed) < 0.12 && this.elapsedTime > 3.0) {
           const dx = v.group.position.x - focusX;
           const dz = v.group.position.z - focusZ;
-          if (dx * dx + dz * dz > 42 * 42) continue;
+          if (dx * dx + dz * dz > 10 * 10) continue;
         }
         v.setPerformanceTuning(driven && this.speedCheatEnabled ? this.speedCheatTuning : null);
         v.step(FIXED_DT, v.controlsFromInput(sampled, driven));
@@ -1301,7 +1333,13 @@ export class GameApp {
       this.player.interpolateVisual(alpha);
       this.player.updateVisualAnimation(frameDt, this.input.cameraYaw);
     }
-    for (const v of this.vehicles) v.interpolate(alpha);
+    const activeVehInterp = this.activeVehicle;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v === activeVehInterp || v.driveGroup.visible || Math.abs(v.speed) > 0.12) {
+        v.interpolate(alpha);
+      }
+    }
     if (this.mode === 'driving' && this.activeVehicle) {
       this.driftMarks.update(this.activeVehicle);
       this.tireSplashes.update(frameDt, this.activeVehicle, this.wet.amount);
@@ -1600,6 +1638,7 @@ export class GameApp {
 
     // Battle Royale Match Update (Dropship, Skydiving, Safe Zone, Loot, Bots)
     this.br.update(frameDt, sampled, this.player.group.position, this.input.cameraYaw, this.mode === 'driving');
+    this.combat.update(frameDt, this.player.group.position, this.mode === 'foot', this.battleMode);
     if (this.br.phase === 'dropship' || this.br.phase === 'skydiving') {
       if (this.mode === 'driving') this.beginExit();
       this.player.teleport(this.br.skyPos.x, this.br.skyPos.y, this.br.skyPos.z);
@@ -2071,7 +2110,7 @@ export class GameApp {
       fwdX /= fwdLen;
       fwdZ /= fwdLen;
     }
-    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 38 : 52) ** 2;
+    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 22 : 28) ** 2;
     const vehProxyMaxSq = 240 * 240;
     const airCullSq = 260 * 260;
     const airProxyMaxSq = 650 * 650;
@@ -2300,7 +2339,8 @@ export class GameApp {
       .add(new THREE.Vector3(Math.sin(yaw) * 0.65, this.player.isCrouching ? 0.92 : 1.38, Math.cos(yaw) * 0.65));
 
     const brSpec = this.br.phase === 'playing' ? this.br.getWeaponSpec() : null;
-    const shotRange = brSpec ? brSpec.range : 95;
+    const combatSpec = this.combat.activeWeapon;
+    const shotRange = brSpec ? brSpec.range : combatSpec.range;
 
     // Pure manual crosshair aim: trace from camera crosshair to find exact world target, then fire from muzzle
     const camHitDist = this.physics.castCameraRay(
@@ -2352,6 +2392,18 @@ export class GameApp {
         this.spawnSlapEffect(botRes.hitPos);
         if (botRes.killed) {
           this.gta.triggerBloodFlash(botRes.headshot ? '🎯 HEADSHOT ELIMINATION!' : '💀 ELIMINATED RIVAL!');
+        }
+      }
+    } else {
+      const combatBotRes = this.combat.tryHitBotAlongRay(muzzlePos, direction, bestDist);
+      if (combatBotRes.hit) {
+        hitPos = combatBotRes.hitPos;
+        bestDist = muzzlePos.distanceTo(combatBotRes.hitPos);
+        this.spawnSlapEffect(combatBotRes.hitPos);
+        if (combatBotRes.killed) {
+          this.gta.triggerBloodFlash(
+            combatBotRes.headshot ? `🎯 HEADSHOT! ${combatBotRes.botName}` : `💀 ELIMINATED ${combatBotRes.botName}!`,
+          );
         }
       }
     }
@@ -3177,14 +3229,15 @@ export class GameApp {
         this.player.isSeated = true;
         vehicle.seatAnchor.add(this.player.group);
         const vid = vehicle.definition.id;
+        const isF1 = vid.startsWith('f1-');
         const tightSeat =
-          vid.startsWith('f1-') ||
+          isF1 ||
           vid === 'supercar' ||
           vid === 'rafale' ||
           vid === 'b2-bomber';
-        this.player.group.position.set(0, tightSeat ? -0.14 : -0.10, 0);
+        this.player.group.position.set(0, isF1 ? -0.28 : tightSeat ? -0.14 : -0.10, isF1 ? -0.05 : 0);
         this.player.group.rotation.set(0, 0, 0);
-        this.player.group.scale.setScalar(tightSeat ? 0.58 : 0.64);
+        this.player.group.scale.setScalar(isF1 ? 0.48 : tightSeat ? 0.58 : 0.64);
       } else {
         this.activeIndex = -1;
         this.player.group.scale.setScalar(this.currentGiantScale);
@@ -3349,8 +3402,7 @@ export class GameApp {
     const isAds = this.battleMode && this.mode === 'foot' && this.lastAdsHeld;
     const isAwmScoped =
       isAds &&
-      this.br.phase === 'playing' &&
-      this.br.weapon === 'awm';
+      ((this.br.phase === 'playing' && this.br.weapon === 'awm') || this.combat.activeWeapon.hasScope);
     const desiredFov = isAwmScoped
       ? 18
       : isAds
@@ -3567,8 +3619,7 @@ export class GameApp {
     }
 
     const isAwmScoped =
-      this.br.phase === 'playing' &&
-      this.br.weapon === 'awm' &&
+      ((this.br.phase === 'playing' && this.br.weapon === 'awm') || this.combat.activeWeapon.hasScope) &&
       this.battleMode &&
       this.mode === 'foot' &&
       this.lastAdsHeld;

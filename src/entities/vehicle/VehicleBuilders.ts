@@ -515,25 +515,16 @@ export function buildGlbCar(spec: VehicleSpec, entry: GlbCarEntry): VehicleVisua
       const obj = loaded.getObjectByName(name);
       if (!obj || !obj.parent) continue;
 
-      // Normalize any elliptical Y/Z aspect on F1 tyres around their true axle
-      // without shifting the pivot position so all wheels stay aligned in arches.
-      // Multi-primitive wheel nodes load as a Group (not a Mesh), so this must
-      // traverse — the old direct mesh check silently never ran, leaving the
-      // tyres visually "punctured" and wobbling up/down as they spun.
+      // In f1-*.glb, the inner wheel_hub/discs barrel (r≈0.998) pokes out through
+      // the rubber tire tread (r≈0.959). Use a UNIFORM 0.90 scale on hub/rim/disc
+      // meshes so they tuck inside the tire without any oval distortion or axis shift.
       if (entry.file.startsWith('f1-')) {
         obj.traverse((child) => {
           const mesh = child as THREE.Mesh;
-          if (!mesh.isMesh || !mesh.geometry) return;
-          mesh.geometry = mesh.geometry.clone();
-          mesh.geometry.computeBoundingBox();
-          const bb = mesh.geometry.boundingBox;
-          if (bb) {
-            const sizeY = bb.max.y - bb.min.y;
-            const sizeZ = bb.max.z - bb.min.z;
-            if (sizeY > 0.01 && sizeZ > 0.01 && Math.abs(sizeY - sizeZ) / Math.max(sizeY, sizeZ) > 0.015) {
-              const targetD = (sizeY + sizeZ) * 0.5;
-              mesh.geometry.scale(1, targetD / sizeY, targetD / sizeZ);
-            }
+          if (!mesh.isMesh) return;
+          const matName = (mesh.material as THREE.Material | undefined)?.name ?? '';
+          if (/hub|rim|disc/i.test(matName)) {
+            mesh.scale.setScalar(0.9);
           }
         });
       }
