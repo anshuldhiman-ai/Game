@@ -68,14 +68,14 @@ const PRESETS: Record<Exclude<PostQuality, 'off'>, Preset> = {
     renderScale: 0.85,
     msaa: 0,
     bloom: { strength: 0.44, radius: 0.54, threshold: 0.94 },
-    ao: null,
+    ao: { radius: 0.3, blend: 0.42 },
     sharpness: 0.42,
   },
   quality: {
     renderScale: 0.88,
     msaa: 0,
     bloom: { strength: 0.50, radius: 0.60, threshold: 0.90 },
-    ao: null,
+    ao: { radius: 0.4, blend: 0.58 },
     sharpness: 0.48,
   },
 };
@@ -280,6 +280,8 @@ export class PostFX {
 
   private applyPreset(): void {
     const preset = this.preset;
+
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     // Keep renderTarget MSAA samples stable after first allocation so switching
     // FX presets (P key) never disposes or stalls the WebGL framebuffer.

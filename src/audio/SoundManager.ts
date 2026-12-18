@@ -84,6 +84,9 @@ export class SoundManager {
   private builtProfile: EngineProfile | null = null;
 
   private noiseBuffer: AudioBuffer | null = null;
+  private realGunshotBuffer: AudioBuffer | null = null;
+  private weaponShotBuffers = new Map<string, AudioBuffer>();
+  private weaponShotLoads = new Map<string, Promise<void>>();
 
   private osc1: OscillatorNode | null = null;
   private osc2: OscillatorNode | null = null;
@@ -587,12 +590,26 @@ export class SoundManager {
     this.playSynthHorn(ctx, vehicle);
   }
 
-  public playGunshot(opts?: AtOpts): void {
+  public playGunshot(opts?: AtOpts & { weapon?: 'm416' | 'mp5' | 'awm' | 'pan' }): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const weaponId = opts?.weapon ?? 'm416';
+    void this.loadRealGunshot(ctx, weaponId);
     const dest = this.out(opts);
     if (!dest) return;
     const t = ctx.currentTime;
+
+    const chosenBuf = this.weaponShotBuffers.get(weaponId) ?? this.realGunshotBuffer;
+    if (chosenBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = chosenBuf;
+      const gain = ctx.createGain();
+      gain.gain.value = weaponId === 'awm' ? 0.95 : 0.82;
+      src.connect(gain);
+      gain.connect(dest);
+      src.start(t);
+      return;
+    }
 
     if (this.noiseBuffer) {
       const src = ctx.createBufferSource();
@@ -623,6 +640,34 @@ export class SoundManager {
     tg.connect(dest);
     thump.start(t);
     thump.stop(t + 0.1);
+  }
+
+  private async loadRealGunshot(ctx: AudioContext, weaponId = 'm416'): Promise<void> {
+    if (this.weaponShotBuffers.has(weaponId)) return;
+    const existing = this.weaponShotLoads.get(weaponId);
+    if (existing) return existing;
+    const urlMap: Record<string, string> = {
+      m416: 'audio/weapons/military_sfx_mini_free/assault_rifles/ar/ar_single_near_01.wav',
+      mp5: 'audio/weapons/military_sfx_mini_free/machine_guns/mg/mg_single_near_01.wav',
+      awm: 'audio/weapons/military_sfx_mini_free/sniper_rifles/sr/sr_single_near_03.wav',
+      pan: 'audio/weapons/military_sfx_mini_free/pistols/pi_hand/pi_hand_single_near_01.wav',
+    };
+    const rel = urlMap[weaponId] ?? urlMap.m416;
+    const p = fetch(`${import.meta.env.BASE_URL}${rel}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`gunshot asset HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((data) => ctx.decodeAudioData(data))
+      .then((buffer) => {
+        this.weaponShotBuffers.set(weaponId, buffer);
+        if (weaponId === 'm416') this.realGunshotBuffer = buffer;
+      })
+      .catch((error) => {
+        console.warn('[audio] external rifle shot unavailable; using fallback', error);
+      });
+    this.weaponShotLoads.set(weaponId, p);
+    return p;
   }
 
   public playPatakhey(strength = 1): void {

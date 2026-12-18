@@ -1,0 +1,28 @@
+Medieval Animation Pack - License
+Copyright (c) 2026 Hadukis - https://hadukis.com
+
+You may:
+  - use these animations in your own personal and commercial projects (games, apps, films, trailers,
+    prototypes, VR/VRChat avatars and worlds), in as many projects as you like;
+  - edit, retarget, retime and combine them;
+  - ship them inside a compiled or packaged project.
+
+You may not:
+  - resell, sublicense or redistribute the animation files themselves, modified or not, on their own or as
+    part of another asset pack, template, library or marketplace listing;
+  - claim you made the original animations.
+
+Credit ("Animations by Hadukis") is appreciated but optional.
+
+Third-party material
+--------------------
+The terms above cover our own work and our adaptations. They do not limit the rights you have to third-party
+material under its own license:
+
+- Motion-captured clips (bow_run, bow_strafe_left_aim, bow_strafe_right_aim, bow_walk, bow_walk_aim, chicken_strut, dragon_flight, jester_dance, crouch_idle, crouch_walk, idle, idle_look_around, run, run_back, run_strafe_left, run_strafe_right, sneak_walk, sprint, strafe_left, strafe_right, walk, walk_back, walk_injured, spear_walk, ss_block_walk, ss_run, ss_strafe_left, ss_strafe_right, ss_walk, ss_walk_back, drunk_walk, elder_walk, elder_walk_staff, guard_idle_arms_folded, lord_walk, monk_walk, noble_idle, noble_walk, peasant_tired_walk, soldier_march, sweep, th_run, th_walk, th_walk_back) are adapted from the 100STYLE Dataset by Ian Mason, Sebastian Starke and Taku Komura (https://www.ianxmason.com/100style/), in the version retargeted by Daniel Holden (https://github.com/orangeduck/100style-retarget), both licensed under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/). Changes: retargeted to the mannequin skeleton, cut into seamless loops, made in place (and with root motion where the clip travels), weapon holds layered on top of the legs, fingers added, cleaned up (contacts, feet, twists).
+
+- Mannequins (male and female) by Quaternius (https://quaternius.com), from the Universal Animation Library 1 and 2. Bones renamed to the Mixamo convention; mesh, weights and T-pose untouched. Hand reference poses also from the Universal Animation Library.
+
+- Daily Life clips (sit_chair_down, sit_chair_idle, sit_chair_stand_up, sit_floor_down, sit_floor_idle, sit_floor_stand_up, lie_down, lie_idle, lie_stand_up, push_ups, sit_ups, crawl, lockpick, saw, dig, fishing_cast, fishing_idle, fishing_reel, fishing_catch, work_bench, use_item) are based on KayKit Character Animations by Kay Lousberg (https://kaylousberg.itch.io/kaykit-character-animations), Changes: retargeted from the stylised KayKit rig to the realistic mannequins (rest pose matched to the Quaternius idle), fingers added, body kept on the floor, cleaned up. Thank you, Kay!
+
+The files are provided "as is", without warranty of any kind.

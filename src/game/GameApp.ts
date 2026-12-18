@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SoundManager, SOUNDBOARD_CLIPS } from '../audio/SoundManager';
 import { YouTubePlayer } from '../audio/YouTubePlayer';
@@ -21,12 +22,16 @@ import { WetSurfaces } from '../world/WetSurfaces';
 import { DriftMarks } from './DriftMarks';
 import { TireWaterSplash } from './TireWaterSplash';
 import { BattleRoyaleManager } from './BattleRoyale';
-import { CombatSystem } from './CombatSystem';
+import { CombatSystem, PlayerCombatState } from './CombatSystem';
+import { BehaviorScore } from './BehaviorScore';
+import { CustomWeaponSystem } from './CustomWeaponSystem';
 import { GtaSystems, type TeleportSpot } from './GtaSystems';
 import { Garage } from './Garage';
 import { Missions } from './Missions';
 import { YasRace } from './YasRace';
 import { PostFX, type PostQuality } from './PostFX';
+import { createGameBackend } from '../net/GameBackend';
+import { AuctionClient } from '../net/AuctionClient';
 
 const FIXED_DT = 1 / 60;
 
@@ -321,6 +326,13 @@ export class GameApp {
   private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
   private br!: BattleRoyaleManager;
   private combat!: CombatSystem;
+  private readonly combatState = new PlayerCombatState();
+  private behaviorScore!: BehaviorScore;
+  private gameBackend: SupabaseClient | null = null;
+  private customWeaponSystem!: CustomWeaponSystem;
+  private auctionClient!: AuctionClient;
+  private botSyncTimer = 0;
+  private appliedWeaponSlot: 1 | 2 | 3 | 4 = 1;
   private brHudEl = document.getElementById('br-hud');
   private brAliveEl = document.getElementById('br-alive');
   private brKillsEl = document.getElementById('br-kills');
@@ -347,6 +359,8 @@ export class GameApp {
 
   constructor(container: HTMLElement, playerName: string, initialQuality?: Exclude<PostQuality, 'off'>) {
     this.playerName = playerName;
+    this.gameBackend = createGameBackend();
+    this.behaviorScore = new BehaviorScore(this.gameBackend);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.baseDpr = Math.min(window.devicePixelRatio || 1, 1.1);
@@ -484,10 +498,48 @@ export class GameApp {
     this.mp.onShotCallback = (x, y, z) => {
       this.sound.playGunshot(this.spatialOpts(x, y, z));
     };
-    this.mp.onKoCallback = (attackerName, victimName, x, z) => {
+    this.mp.onKoCallback = (attackerName, victimName, x, z, weaponName, headshot, creatorName) => {
       this.sound.playSlap(this.spatialOpts(x, 1.3, z, 1.5));
       this.showHudToast(`${victimName.toUpperCase()} KNOCKED OUT BY ${attackerName.toUpperCase()}!`, 3.5);
+      if (weaponName) {
+        this.combat.pushKillFeed(attackerName, weaponName, victimName, Boolean(headshot), creatorName);
+      }
     };
+    this.mp.onPvPHitCallback = (hit) => {
+      if (hit.targetId !== this.mp.localId) return;
+      const died = this.combat.applyIncomingDamage(hit.damage, hit.attackerName);
+      const attackerPos = this.mp.getRemotePosition(hit.from);
+      if (attackerPos) {
+        let relative = Math.atan2(
+          attackerPos.x - this.player.group.position.x,
+          attackerPos.z - this.player.group.position.z,
+        ) - this.player.yaw;
+        while (relative > Math.PI) relative -= Math.PI * 2;
+        while (relative < -Math.PI) relative += Math.PI * 2;
+        const from = Math.abs(relative) < Math.PI / 4
+          ? 'FRONT'
+          : Math.abs(relative) > Math.PI * 3 / 4
+            ? 'BEHIND'
+            : relative > 0
+              ? 'RIGHT'
+              : 'LEFT';
+        this.gta.triggerBloodFlash(`${from} • HIT BY ${hit.attackerName.toUpperCase()}`);
+      }
+      if (died) {
+        const weaponName = hit.weaponId.toUpperCase();
+        this.combat.pushKillFeed(hit.attackerName, weaponName, this.playerName, hit.isHeadshot, hit.creatorName);
+        this.mp.sendKo(
+          hit.attackerName,
+          this.playerName,
+          this.player.group.position.x,
+          this.player.group.position.z,
+          weaponName,
+          hit.isHeadshot,
+          hit.creatorName,
+        );
+      }
+    };
+    this.mp.onBotStateCallback = (states) => this.combat.applyBotStates(states);
     this.mp.onSlapWitnessCallback = (targetId) => {
       const pos = this.mp.getRemotePosition(targetId);
       if (pos) this.sound.playSlap(this.spatialOpts(pos.x, pos.y + 1.2, pos.z));
@@ -602,7 +654,7 @@ export class GameApp {
         }
         return false;
       },
-    });
+    }, this.combatState);
     this.combat = new CombatSystem(this.scene, {
       onToast: (msg) => this.showHudToast(msg, 2.4),
       onBotShot: (pos) => {
@@ -612,13 +664,17 @@ export class GameApp {
       onPlayerDamaged: (_dmg, attackerName) => {
         this.gta.triggerBloodFlash(`HIT BY ${attackerName}`);
         if (this.combat.hp <= 0) {
-          this.wastedTimer = 3.2;
-          this.gta.triggerBloodFlash('ELIMINATED!');
-          this.combat.resetLoadout();
+          if (this.br.phase === 'playing' || this.br.phase === 'skydiving') {
+            this.br.eliminateByPlayer(attackerName);
+          } else if (this.wastedTimer === 0) {
+            this.wastedTimer = 3.2;
+            this.gta.triggerBloodFlash('ELIMINATED!');
+            this.gta.triggerWasted();
+          }
         }
       },
       onRewardMoney: (amt) => this.addMoney(amt),
-    });
+    }, this.combatState, this.physics);
     document.getElementById('hud-br-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       (e.currentTarget as HTMLButtonElement).blur();
@@ -821,7 +877,7 @@ export class GameApp {
 
     onProgress?.(35, 'Building India & Rajasthan world...');
     await yieldFrame();
-    this.world = new IndiaWorld(this.physics);
+    this.world = new IndiaWorld(this.physics, this.scene);
     this.scene.add(this.world.group);
     this.applyTimeOfDay();
 
@@ -864,6 +920,7 @@ export class GameApp {
     this.camera.position.set(255, 4.2, 52);
     this.camera.lookAt(255, 1.2, 62);
     this.scene.add(this.player.group);
+    void this.loadBattleWeapon();
 
     this.spawnVehicles();
     // AI auto-moving traffic disabled per user request
@@ -1095,6 +1152,7 @@ export class GameApp {
         this.combat.startMedkit();
       } else {
         this.combat.selectSlot(sampled.weaponSlotPressed);
+        this.applyBattleWeaponVisual(sampled.weaponSlotPressed);
         if (!this.battleMode) this.toggleBattleMode();
       }
     }
@@ -1103,9 +1161,12 @@ export class GameApp {
     }
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - frameDt);
     this.lastAdsHeld = Boolean(sampled.adsHeld);
-    if ((sampled.firePressed || sampled.fireHeld) && this.fireCooldown === 0 && this.battleMode && this.mode === 'foot' && this.player.transitionMode === 'none') {
+    if ((sampled.firePressed || sampled.fireHeld) && this.fireCooldown === 0 && this.wastedTimer === 0 && this.battleMode && this.mode === 'foot' && this.player.transitionMode === 'none') {
       if (this.combat.canFire()) {
-        this.fireCooldown = this.br.phase === 'playing' ? this.br.getWeaponSpec().cooldown : this.combat.activeWeapon.cooldown;
+        const cooldown = this.br.phase === 'playing'
+          ? this.br.getWeaponSpec().cooldown
+          : this.combat.activeWeapon.cooldown;
+        this.fireCooldown = cooldown * this.customWeaponSystem.getCooldownMultiplier(this.combat.activeWeapon.id);
         this.combat.consumeShot();
         this.fireBattleShot();
       }
@@ -1226,6 +1287,7 @@ export class GameApp {
       if (this.wastedTimer === 0) {
         this.spectatingAttackerId = null;
         this.player.teleport(0, 0.15, -10);
+        if (this.br.phase === 'idle' && this.combat.hp <= 0) this.combat.resetLoadout();
       }
     }
 
@@ -1233,6 +1295,7 @@ export class GameApp {
       if (this.ridingBusRemoteId) {
         const busPose = this.mp.getRemoteMultiSeatPose(this.ridingBusRemoteId, this.ridingSeatIndex);
         this.ridingBusRemoteId = null;
+        this.behaviorScore.recordSportsmanship();
         this.player.isSeated = false;
         this.player.setPhysicsEnabled(true);
         this.player.group.scale.setScalar(this.currentGiantScale);
@@ -1247,6 +1310,7 @@ export class GameApp {
           } else {
             this.ridingBusRemoteId = nearBus.id;
             this.ridingSeatIndex = nearBus.freeSeatIndex;
+            this.behaviorScore.recordTeamwork();
             this.player.isSeated = true;
             this.player.setPhysicsEnabled(false);
           }
@@ -1505,6 +1569,10 @@ export class GameApp {
     this.fuelStationCooldown = Math.max(0, this.fuelStationCooldown - frameDt);
     const activeFocusPos =
       this.mode === 'driving' && av ? av.group.position : this.player.group.position;
+    this.behaviorScore.recordDrivingSample(
+      this.mode === 'driving' && av ? av.group.position : null,
+      av?.crashImpulse ?? 0,
+    );
     const isAirborneAircraft = this.mode === 'driving' && Boolean(av?.isAircraft && av.group.position.y > 4);
     const throttleSim =
       this.drsScale < 0.9 ||
@@ -1523,7 +1591,7 @@ export class GameApp {
       this.landmarks.update as (
         dt: number,
         focusPos?: THREE.Vector3,
-        remotePositions?: Array<{ x: number; z: number }>,
+        remotePositions?: Array<{ x: number; z: number; driving?: boolean }>,
         focusSpeed?: number,
       ) => void
     )(frameDt, activeFocusPos, remotePosList, activeSpeed);
@@ -1638,7 +1706,18 @@ export class GameApp {
 
     // Battle Royale Match Update (Dropship, Skydiving, Safe Zone, Loot, Bots)
     this.br.update(frameDt, sampled, this.player.group.position, this.input.cameraYaw, this.mode === 'driving');
-    this.combat.update(frameDt, this.player.group.position, this.mode === 'foot', this.battleMode);
+    if (this.combat.activeSlot !== this.appliedWeaponSlot) {
+      this.applyBattleWeaponVisual(this.combat.activeSlot);
+    }
+    const isRoomHost = this.mp.isRoomHost;
+    this.combat.update(frameDt, this.player.group.position, this.mode === 'foot', this.battleMode, isRoomHost);
+    if (isRoomHost) {
+      this.botSyncTimer += frameDt;
+      if (this.botSyncTimer >= 0.1) {
+        this.botSyncTimer %= 0.1;
+        this.mp.sendBotStates(this.combat.getBotStates());
+      }
+    }
     if (this.br.phase === 'dropship' || this.br.phase === 'skydiving') {
       if (this.mode === 'driving') this.beginExit();
       this.player.teleport(this.br.skyPos.x, this.br.skyPos.y, this.br.skyPos.z);
@@ -2110,7 +2189,8 @@ export class GameApp {
       fwdX /= fwdLen;
       fwdZ /= fwdLen;
     }
-    const vehCullSq = (this.postfx.currentQuality === 'performance' ? 22 : 28) ** 2;
+    const vehCullSq = 28 * 28;
+    const vehMidLodSq = 80 * 80;
     const vehProxyMaxSq = 240 * 240;
     const airCullSq = 260 * 260;
     const airProxyMaxSq = 650 * 650;
@@ -2119,6 +2199,7 @@ export class GameApp {
       if (!v.group.visible) continue;
       if (v === av || v.isBurning || Math.abs(v.speed) > 0.5 || (v.isAircraft && v.isAirborne)) {
         if (!v.driveGroup.visible) v.driveGroup.visible = true;
+        if (v.midLod.visible) v.midLod.visible = false;
         if (v.lodProxy.visible) v.lodProxy.visible = false;
         continue;
       }
@@ -2126,6 +2207,7 @@ export class GameApp {
       const dz = v.group.position.z - camPos.z;
       const distSq = dx * dx + dz * dz;
       const maxSq = v.isAircraft ? airCullSq : vehCullSq;
+      const midLodMaxSq = v.isAircraft ? maxSq : vehMidLodSq;
       const proxyMaxSq = v.isAircraft ? airProxyMaxSq : vehProxyMaxSq;
       let behind = false;
       const minBehindSq = v.isAircraft ? 32 * 32 : 20 * 20;
@@ -2136,8 +2218,10 @@ export class GameApp {
         }
       }
       const showFull = !behind && distSq < maxSq;
-      const showProxy = !behind && !showFull && distSq < proxyMaxSq;
+      const showMid = !v.isAircraft && !behind && !showFull && distSq < midLodMaxSq;
+      const showProxy = !behind && !showFull && !showMid && distSq < proxyMaxSq;
       if (v.driveGroup.visible !== showFull) v.driveGroup.visible = showFull;
+      if (v.midLod.visible !== showMid) v.midLod.visible = showMid;
       if (v.lodProxy.visible !== showProxy) v.lodProxy.visible = showProxy;
     }
 
@@ -2323,9 +2407,66 @@ export class GameApp {
     this.slapEffects.push({ ring, age: 0 });
   }
 
+  private loadBattleWeapon(): void {
+    // MaleCharacter owns the cached per-slot GLB groups. Keeping the loader
+    // there avoids clearing the active model whenever the slot changes.
+    this.customWeaponSystem = new CustomWeaponSystem(
+      this.gameBackend,
+      this.playerName,
+      () => (this.combat ? this.combat.activeWeapon.id : 'm416'),
+      () => this.player.getActiveWeaponVisual(),
+      (creatorName) => this.updateCustomWeaponCredit(creatorName),
+      (message) => this.showHudToast(message, 3),
+    );
+    this.player.onWeaponSlotLoaded = (slot, root) => {
+      this.customWeaponSystem.applyForSlot(slot, root);
+      this.updateCustomWeaponCredit(this.customWeaponSystem.getCreatorFor(slot));
+    };
+    this.auctionClient = new AuctionClient(
+      this.gameBackend,
+      this.playerName,
+      (message) => this.showHudToast(message, 3),
+    );
+    this.player.setWeaponSlot('m416');
+    this.player.setBattleMode(this.battleMode);
+  }
+
+  private applyBattleWeaponVisual(slot: number): void {
+    const weaponBySlot: Record<number, 'm416' | 'mp5' | 'awm' | 'pan'> = {
+      1: 'm416',
+      2: 'mp5',
+      3: 'awm',
+      4: 'pan',
+    };
+    const weapon = weaponBySlot[slot] ?? this.combat.activeWeapon.id;
+    this.appliedWeaponSlot = slot as 1 | 2 | 3 | 4;
+    this.player.setWeaponSlot(weapon);
+    this.player.setBattleMode(this.battleMode);
+    const root = this.player.getActiveWeaponVisual();
+    if (root) this.customWeaponSystem.applyForSlot(weapon, root);
+    this.updateCustomWeaponCredit(this.customWeaponSystem.getCreatorFor(weapon));
+    this.combat.setCustomWeaponDamageMultiplier(this.customWeaponSystem.getDamageMultiplier(weapon));
+  }
+
+  private updateCustomWeaponCredit(creatorName: string | null): void {
+    let credit = document.getElementById('custom-weapon-credit');
+    if (!creatorName) {
+      credit?.remove();
+      return;
+    }
+    if (!credit) {
+      credit = document.createElement('div');
+      credit.id = 'custom-weapon-credit';
+      credit.style.cssText =
+        'position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:1100;padding:5px 10px;border-radius:8px;background:#0f172acc;color:#fde68a;font:700 12px system-ui,sans-serif;pointer-events:none';
+      document.body.appendChild(credit);
+    }
+    credit.textContent = `Designed by ${creatorName}`;
+  }
+
   private fireBattleShot(): void {
     this.sound.unlock();
-    this.sound.playGunshot();
+    this.sound.playGunshot({ weapon: this.combat.activeWeapon.id });
     this.player.triggerFire();
 
     const camDir = new THREE.Vector3();
@@ -2453,7 +2594,20 @@ export class GameApp {
     const target = this.mp.findRemotePlayerAlongRay(muzzlePos, direction, bestDist);
     if (target) {
       hitPos = target.hitPos;
-      this.mp.sendSlap(target.id, this.playerName, direction.x, direction.z);
+      const weapon = brSpec ?? combatSpec;
+      const damage = target.headshot ? weapon.headDamage : weapon.bodyDamage;
+      const weaponId = this.combat.activeWeapon.id;
+      const creatorName = this.customWeaponSystem.getCreatorFor(weaponId);
+      this.mp.sendPvPHit(
+        target.id,
+        target.name,
+        Math.round(damage * this.customWeaponSystem.getDamageMultiplier(weaponId)),
+        target.headshot,
+        weaponId,
+        this.playerName,
+        creatorName ?? undefined,
+      );
+      this.combat.showHitmarker(Math.round(damage * this.customWeaponSystem.getDamageMultiplier(weaponId)), target.headshot, false);
       this.spawnSlapEffect(target.hitPos);
     }
 
@@ -3584,6 +3738,7 @@ export class GameApp {
 
   private startBattleRoyaleMatch(): void {
     this.brResultShown = false;
+    this.behaviorScore.startMatch();
     this.wastedTimer = 0;
     this.slapHitsReceived = 0;
     this.spectatingAttackerId = null;
@@ -3591,6 +3746,40 @@ export class GameApp {
     if (this.sniperScopeEl) this.sniperScopeEl.hidden = true;
     if (!this.battleMode) this.toggleBattleMode();
     this.br.startMatch();
+  }
+
+  private completeBehaviorMatch(): void {
+    void this.behaviorScore
+      .completeMatch(this.playerName)
+      .then((summary) => {
+        document.getElementById('br-merit-retry')?.remove();
+        let payoutEl = document.getElementById('br-result-merit');
+        if (!payoutEl) {
+          payoutEl = document.createElement('p');
+          payoutEl.id = 'br-result-merit';
+          payoutEl.className = 'br-result-merit';
+          this.brResultModal?.appendChild(payoutEl);
+        }
+        payoutEl.textContent =
+          `Merit Coins +${summary.earned} • Balance ${summary.balance} • Daily ${summary.dailyEarned}/${summary.dailyCap}`;
+        this.showHudToast(`MATCH MERIT +${summary.earned}`, 4);
+      })
+      .catch((error: unknown) => {
+        console.error('[merit] Could not sync match payout:', error);
+        this.showHudToast('Merit payout could not be synced; check your connection.', 5);
+        let retry = document.getElementById('br-merit-retry') as HTMLButtonElement | null;
+        if (!retry && this.brResultModal) {
+          retry = document.createElement('button');
+          retry.id = 'br-merit-retry';
+          retry.type = 'button';
+          retry.textContent = 'Retry Merit sync';
+          retry.addEventListener('click', () => {
+            retry?.remove();
+            this.completeBehaviorMatch();
+          });
+          this.brResultModal.appendChild(retry);
+        }
+      });
   }
 
   private updateBrHud(): void {
@@ -3678,6 +3867,7 @@ export class GameApp {
 
     if ((this.br.phase === 'victory' || this.br.phase === 'eliminated') && !this.brResultShown) {
       this.brResultShown = true;
+      this.completeBehaviorMatch();
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock();
@@ -4057,7 +4247,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xfff2d6);
       this.sunLight.intensity = 1.65;
       this.hemiLight.intensity = 0.52;
-      this.scene.fog = new THREE.FogExp2(0xa8c2d4, 0.0019);
+      this.scene.fog = new THREE.FogExp2(0xb9cbd0, 0.0028);
       this.renderer.toneMappingExposure = 0.76;
     } else if (this.timeOfDayIndex === 1) {
       this.sky.visible = true;
@@ -4072,7 +4262,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xffffff);
       this.sunLight.intensity = 1.75;
       this.hemiLight.intensity = 0.55;
-      this.scene.fog = new THREE.FogExp2(0xb4cddd, 0.0018);
+      this.scene.fog = new THREE.FogExp2(0xd8d0bc, 0.0028);
       this.renderer.toneMappingExposure = 0.78;
     } else if (this.timeOfDayIndex === 2) {
       this.sky.visible = true;
@@ -4087,7 +4277,7 @@ export class GameApp {
       this.sunLight.color.setHex(0xff9b54);
       this.sunLight.intensity = 1.5;
       this.hemiLight.intensity = 0.45;
-      this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0026);
+      this.scene.fog = new THREE.FogExp2(0xd99b72, 0.0032);
       this.renderer.toneMappingExposure = 0.92;
     } else {
       // Night North (-Z): rich Navy Blue night sky with cool moonlight shadows
@@ -4786,6 +4976,8 @@ export class GameApp {
     this.postfx.dispose();
     this.envTarget?.dispose();
     this.pmrem.dispose();
+    this.customWeaponSystem?.dispose();
+    this.auctionClient?.dispose();
     this.voice.dispose();
     await this.mp.disconnect();
     this.renderer.dispose();

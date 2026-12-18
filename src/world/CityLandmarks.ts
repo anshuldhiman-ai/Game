@@ -261,7 +261,7 @@ export class CityLandmarks {
   public update(
     dt: number,
     focusPos?: THREE.Vector3,
-    remotePositions?: THREE.Vector3[],
+    remotePositions?: Array<{ x: number; z: number; driving?: boolean }>,
     focusSpeed = 0,
   ): void {
     this.metroTime += dt;
@@ -2129,47 +2129,37 @@ export class CityLandmarks {
     }
   }
 
-  private updateTollPlaza(dt: number, focusPos?: THREE.Vector3, remotePositions?: THREE.Vector3[]): void {
-    const triggerDistSq = 28 * 28;
+  private updateTollPlaza(
+    dt: number,
+    focusPos?: THREE.Vector3,
+    remotePositions?: Array<{ x: number; z: number; driving?: boolean }>,
+  ): void {
+    const triggerDistSq = 22 * 22;
     const openAngle = Math.PI * 0.46;
     const speed = 7.8;
 
     for (const plaza of this.tollPlazas) {
-      // Gather bodies near THIS plaza once per frame.
-      const nearby: Array<{ x: number; z: number }> = [];
-      if (focusPos && Math.abs(focusPos.x - plaza.x) <= 28 && Math.abs(focusPos.z - plaza.z) <= 26) {
-        nearby.push({ x: focusPos.x, z: focusPos.z });
-      }
-      if (remotePositions) {
-        for (const rp of remotePositions) {
-          if (Math.abs(rp.x - plaza.x) <= 28 && Math.abs(rp.z - plaza.z) <= 26) {
-            nearby.push({ x: rp.x, z: rp.z });
-          }
-        }
-      }
-      this.physics.world.forEachRigidBody((body) => {
-        if (!body.isDynamic() && !body.isKinematic()) return;
-        const t = body.translation();
-        if (t.y < -0.5 || t.y > 6.5) return;
-        if (Math.abs(t.x - plaza.x) <= 28 && Math.abs(t.z - plaza.z) <= 26) {
-          nearby.push({ x: t.x, z: t.z });
-        }
-      });
-
       // Only ONE lane serves an approacher: the lane nearest any of them.
       // Real Indian NHAI FASTag ETC auto-scans on approach (~1.1s) and raises
       // automatically, then auto-closes once the vehicle clears the lane.
       let openLane = -1;
       let bestDist = triggerDistSq;
-      for (const p of nearby) {
+      const considerApproacher = (x: number, z: number): void => {
+        const dx = x - plaza.x;
+        if (dx * dx > triggerDistSq) return;
         for (let li = 0; li < plaza.lanes.length; li++) {
-          const dx = p.x - plaza.x;
-          const dz = p.z - plaza.lanes[li].z;
+          const dz = z - plaza.lanes[li].z;
           const d2 = dx * dx + dz * dz;
           if (d2 <= triggerDistSq && d2 < bestDist) {
             bestDist = d2;
             openLane = li;
           }
+        }
+      };
+      if (focusPos) considerApproacher(focusPos.x, focusPos.z);
+      if (remotePositions) {
+        for (const remote of remotePositions) {
+          if (remote.driving) considerApproacher(remote.x, remote.z);
         }
       }
 

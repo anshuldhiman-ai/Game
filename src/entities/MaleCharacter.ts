@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { getGltfLoader } from './vehicle/VehicleBuilders';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { InputState } from '../types';
 
@@ -137,6 +138,10 @@ export class MaleCharacter {
   private rightKnee = new THREE.Group();
   private rightAnkle = new THREE.Group();
   private battleWeapon = new THREE.Group();
+  private placeholderWeaponGroup = new THREE.Group();
+  private weaponSlotMeshes = new Map<string, THREE.Group>();
+  private activeWeaponSlot: 'm416' | 'mp5' | 'awm' | 'pan' = 'm416';
+  public onWeaponSlotLoaded?: (slot: 'm416' | 'mp5' | 'awm' | 'pan', root: THREE.Group) => void;
 
   private idleTime = 0;
   private prevYaw = Math.PI;
@@ -223,6 +228,33 @@ export class MaleCharacter {
 
       this.playGlb('Idle', 0);
       this.glbMixer.update(0);
+
+      // Stream matching Mixamo-rigged combat clips from HadukisFree (rotation-only
+      // so root translation never pulls the character off its physics capsule).
+      const extraClips: Array<[string, string]> = [
+        ['Slash', 'assets/animations/HadukisFree/medieval_animation_pack_v3.4_free/Male/GLB/Sword and Shield/ss_slash.glb'],
+        ['Bash', 'assets/animations/HadukisFree/medieval_animation_pack_v3.4_free/Male/GLB/Sword and Shield/ss_shield_bash.glb'],
+      ];
+      const clipLoader = new GLTFLoader();
+      clipLoader.setMeshoptDecoder(MeshoptDecoder);
+      for (const [clipName, relUrl] of extraClips) {
+        void clipLoader
+          .loadAsync(`${import.meta.env.BASE_URL}${encodeURI(relUrl)}`)
+          .then((extra) => {
+            const raw = extra.animations[0];
+            if (!raw || !this.glbMixer) return;
+            const clip = raw.clone();
+            clip.name = clipName;
+            clip.tracks = clip.tracks.filter((tr) => !tr.name.endsWith('.position'));
+            const act = this.glbMixer.clipAction(clip);
+            if (clipName === 'Slash' || clipName === 'Bash') {
+              act.setLoop(THREE.LoopOnce, 1);
+              act.clampWhenFinished = false;
+            }
+            this.glbActions.set(clipName, act);
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       console.warn('[character] character.glb unavailable — procedural fallback stays', err);
     }
@@ -265,8 +297,10 @@ export class MaleCharacter {
     }
 
     let desired: string;
-    if (this.slapTimer > 0 && this.glbActions.has('Wave')) {
-      desired = 'Wave';
+    if (this.fireRecoilTimer > 0 && this.activeWeaponSlot === 'pan' && this.glbActions.has('Slash')) {
+      desired = 'Slash';
+    } else if (this.slapTimer > 0 && (this.glbActions.has('Bash') || this.glbActions.has('Wave'))) {
+      desired = this.glbActions.has('Bash') ? 'Bash' : 'Wave';
     } else if (this.speed < 0.45) {
       desired = 'Idle';
     } else if (this.speed < 6.2) {
@@ -682,7 +716,8 @@ export class MaleCharacter {
     const magazine = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.18, 0.055), gunMetal);
     magazine.position.set(0, -0.09, 0.16);
     magazine.rotation.x = -0.18;
-    this.battleWeapon.add(receiver, barrel, stock, grip, magazine);
+    this.placeholderWeaponGroup.add(receiver, barrel, stock, grip, magazine);
+    this.battleWeapon.add(this.placeholderWeaponGroup);
     this.muzzleFlash = new THREE.Mesh(
       new THREE.SphereGeometry(0.07, 8, 8),
       new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 }),
@@ -721,6 +756,68 @@ export class MaleCharacter {
   public setBattleMode(enabled: boolean): void {
     this.battleMode = enabled;
     this.battleWeapon.visible = enabled && !this.isSeated;
+    if (enabled) this.setWeaponSlot(this.activeWeaponSlot);
+  }
+
+  public setWeaponSlot(slot: 'm416' | 'mp5' | 'awm' | 'pan'): void {
+    this.activeWeaponSlot = slot;
+    for (const [k, g] of this.weaponSlotMeshes) {
+      g.visible = k === slot;
+    }
+
+    const existing = this.weaponSlotMeshes.get(slot);
+    if (existing) {
+      this.placeholderWeaponGroup.visible = false;
+      return;
+    }
+    this.placeholderWeaponGroup.visible = true;
+    const urlMap: Record<'m416' | 'mp5' | 'awm' | 'pan', { url: string; targetLen: number }> = {
+      m416: { url: `${import.meta.env.BASE_URL}assets/weapons/tevy-assault-rifle-lod2.glb`, targetLen: 0.72 },
+      mp5: { url: `${import.meta.env.BASE_URL}assets/weapons/glb-gltf/Gun.glb`, targetLen: 0.54 },
+      awm: { url: `${import.meta.env.BASE_URL}assets/weapons/glb-gltf/Sniper.glb`, targetLen: 0.92 },
+      pan: { url: `${import.meta.env.BASE_URL}assets/weapons/glb-gltf/Bat.glb`, targetLen: 0.65 },
+    };
+    const spec = urlMap[slot];
+    const loader = getGltfLoader();
+    void loader.loadAsync(spec.url).then((gltf) => {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const sz = box.getSize(new THREE.Vector3());
+      const maxAxis = Math.max(sz.x, sz.y, sz.z, 0.001);
+      model.scale.setScalar(spec.targetLen / maxAxis);
+      // Orient longest horizontal axis along +Z (barrel forward)
+      if (sz.x > sz.z * 1.15) model.rotation.y = Math.PI / 2;
+      model.updateMatrixWorld(true);
+      const fBox = new THREE.Box3().setFromObject(model);
+      const c = fBox.getCenter(new THREE.Vector3());
+      model.position.set(-c.x, -c.y, -c.z + spec.targetLen * 0.16);
+      const wrap = new THREE.Group();
+      wrap.add(model);
+      wrap.visible = this.activeWeaponSlot === slot;
+      this.weaponSlotMeshes.set(slot, wrap);
+      this.battleWeapon.add(wrap);
+      if (wrap.visible) this.placeholderWeaponGroup.visible = false;
+      this.onWeaponSlotLoaded?.(slot, wrap);
+    }).catch(() => {});
+  }
+
+  public getActiveWeaponVisual(): THREE.Group | null {
+    return this.weaponSlotMeshes.get(this.activeWeaponSlot) ?? null;
+  }
+
+  public setBattleWeaponModel(model: THREE.Object3D, scale = 0.42): void {
+    this.battleWeapon.clear();
+    model.scale.setScalar(scale);
+    model.rotation.set(0, Math.PI, 0);
+    model.position.set(0, 0, 0);
+    model.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    this.battleWeapon.add(model);
   }
 
   public teleport(x: number, y: number, z: number): void {

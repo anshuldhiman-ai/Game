@@ -44,7 +44,7 @@ export function configureVehicleLoaders(renderer: THREE.WebGLRenderer): void {
   sharedGltfLoader = loader;
 }
 
-function getGltfLoader(): GLTFLoader {
+export function getGltfLoader(): GLTFLoader {
   if (!sharedGltfLoader) {
     console.warn('[vehicles] configureVehicleLoaders() was not called — car textures may not decode');
     const draco = new DRACOLoader();

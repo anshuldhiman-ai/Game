@@ -11,6 +11,17 @@ import { buildVehicleVisual, type VehicleVisual } from './vehicle/VehicleBuilder
 
 const _wheelSteerQ = new THREE.Quaternion();
 const _wheelSpinQ = new THREE.Quaternion();
+const _midLodBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
+const _midLodWheelGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
+const _midLodGlassMaterial = new THREE.MeshStandardMaterial({
+  color: 0x263746,
+  roughness: 0.28,
+  metalness: 0.16,
+});
+const _midLodTireMaterial = new THREE.MeshStandardMaterial({
+  color: 0x17191c,
+  roughness: 0.84,
+});
 
 export interface VehicleDefinition {
   id: string;
@@ -33,6 +44,7 @@ export interface VehicleDefinition {
  */
 export class Vehicle {
   public readonly group: THREE.Group;
+  public readonly midLod: THREE.Group;
   public readonly lodProxy: THREE.Mesh;
   public readonly physics: RapierVehicle;
   public readonly definition: VehicleDefinition;
@@ -108,6 +120,7 @@ export class Vehicle {
   }
 
   private visual: VehicleVisual;
+  private readonly midLodPaint: THREE.MeshStandardMaterial;
   /** Current body colour — mutable so the garage can repaint at runtime. */
   public color?: number;
   /** Nitro boost multiplier while boosting (garage upgrades raise this). */
@@ -186,8 +199,38 @@ export class Vehicle {
     this.group.name = `${definition.id}`;
     this.group.add(this.driveGroup);
 
-    // Lightweight 12-tri painted silhouette shown when far away (>52m) so
-    // distant vehicles stay visible on the horizon without drawing 500k-tri GLBs.
+    // A compact 3D silhouette bridges the detailed model and the far proxy.
+    this.midLod = new THREE.Group();
+    this.midLod.visible = false;
+    this.midLodPaint = new THREE.MeshStandardMaterial({
+      color: color ?? definition.color ?? 0x64748b,
+      roughness: 0.28,
+      metalness: 0.48,
+    });
+    const body = new THREE.Mesh(_midLodBoxGeometry, this.midLodPaint);
+    body.scale.set(spec.half[0] * 1.82, spec.half[1] * 0.7, spec.half[2] * 1.82);
+    body.position.y = spec.half[1] * 0.48;
+    this.midLod.add(body);
+    const cabin = new THREE.Mesh(_midLodBoxGeometry, _midLodGlassMaterial);
+    cabin.scale.set(spec.half[0] * 1.42, spec.half[1] * 0.55, spec.half[2] * 0.78);
+    cabin.position.set(0, spec.half[1] * 1.08, spec.half[2] * 0.08);
+    this.midLod.add(cabin);
+    for (const xSign of [-1, 1]) {
+      for (const zSign of [-1, 1]) {
+        const wheel = new THREE.Mesh(_midLodWheelGeometry, _midLodTireMaterial);
+        wheel.scale.set(spec.half[0] * 0.28, spec.half[1] * 0.46, spec.half[1] * 0.46);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(
+          xSign * spec.half[0] * 0.8,
+          spec.half[1] * 0.18,
+          zSign * spec.half[2] * 0.68,
+        );
+        this.midLod.add(wheel);
+      }
+    }
+    this.group.add(this.midLod);
+
+    // Lightweight 12-tri silhouette for the far distance.
     this.lodProxy = new THREE.Mesh(
       new THREE.BoxGeometry(spec.half[0] * 1.9, spec.half[1] * 1.35, spec.half[2] * 1.9),
       new THREE.MeshStandardMaterial({
@@ -297,6 +340,7 @@ export class Vehicle {
   public applyPaint(color: number): void {
     this.color = color;
     const col = new THREE.Color(color);
+    this.midLodPaint.color.copy(col);
     const skip = /glass|window|windshield|lamp|light|tyre|tire|wheel|chrome|neon|glow|emissive|afterburner|rotor|flame|smoke|fire/i;
     const bodyish = /paint|body|shell|hood|roof|door|fender|bonnet|boot|trunk|panel|chassis|frame/i;
     this.driveGroup.traverse((o) => {

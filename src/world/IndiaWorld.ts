@@ -333,6 +333,33 @@ function makeIndianFloorTileTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let sharedStudioEnvironment: THREE.DataTexture | null = null;
+
+function ensureStudioEnvironment(scene?: THREE.Scene): void {
+  if (!scene || scene.environment) return;
+  if (!sharedStudioEnvironment) {
+    const width = 16;
+    const height = 8;
+    const data = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      const t = y / (height - 1);
+      const color = t > 0.62 ? [126, 158, 194] : t > 0.34 ? [220, 187, 143] : [74, 83, 91];
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        data[i] = color[0];
+        data[i + 1] = color[1];
+        data[i + 2] = color[2];
+        data[i + 3] = 255;
+      }
+    }
+    sharedStudioEnvironment = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+    sharedStudioEnvironment.mapping = THREE.EquirectangularReflectionMapping;
+    sharedStudioEnvironment.colorSpace = THREE.SRGBColorSpace;
+    sharedStudioEnvironment.needsUpdate = true;
+  }
+  scene.environment = sharedStudioEnvironment;
+}
+
 export class IndiaWorld {
   public readonly group = new THREE.Group();
   public readonly destructibles: DestructibleStructure[] = [];
@@ -353,8 +380,9 @@ export class IndiaWorld {
     roughness: 0.3,
   });
 
-  constructor(physics: PhysicsWorld) {
+  constructor(physics: PhysicsWorld, scene?: THREE.Scene) {
     this.physics = physics;
+    ensureStudioEnvironment(scene);
     this.stoneBump.repeat.set(4, 4);
 
     this.buildGroundAndRoads();

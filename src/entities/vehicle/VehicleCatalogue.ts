@@ -28,9 +28,8 @@ import {
 /**
  * The drivable fleet.
  *
- * These are original designs built to the proportions, weight and power of the
- * Indian vehicles they represent rather than licensed models, so the game can
- * ship them freely. The names are the game's own.
+ * Fictionalized Indian-inspired display names; internal ids remain tied to the
+ * existing model assets and network spawn catalogue.
  */
 const RAW_CATALOGUE: VehicleDefinition[] = [
   {
@@ -105,36 +104,36 @@ const RAW_CATALOGUE: VehicleDefinition[] = [
   },
   {
     id: 'bulldozer',
-    name: 'JCB 3CX',
-    prompt: 'JCB 3CX Backhoe Loader',
+    name: 'Bhoomi Loader',
+    prompt: 'Bhoomi 3CX Backhoe Loader',
     spec: BULLDOZER,
     drivable: true,
   },
   {
     id: 'plane',
-    name: 'Tejas Jet',
-    prompt: 'Tejas Jet Plane',
+    name: 'Vayu Jet',
+    prompt: 'Vayu High-Speed Jet',
     spec: JET_PLANE,
     drivable: true,
   },
   {
     id: 'rafale',
-    name: 'IAF Rafale',
-    prompt: 'IAF Rafale',
+    name: 'Garuda Rafale',
+    prompt: 'Garuda Rafale Fighter',
     spec: RAFALE_JET,
     drivable: true,
   },
   {
     id: 'b2-bomber',
-    name: 'B-2 Stealth Bomber',
-    prompt: 'B-2 Stealth Bomber',
+    name: 'Garuda Shadow',
+    prompt: 'Garuda Shadow Bomber',
     spec: B2_BOMBER,
     drivable: true,
   },
   {
     id: 'c17-globemaster',
-    name: 'C-17 Globemaster',
-    prompt: 'C-17 Globemaster III',
+    name: 'Vajra Airlifter',
+    prompt: 'Vajra Heavy Airlifter',
     spec: C17_GLOBEMASTER,
     drivable: true,
   },
@@ -176,57 +175,57 @@ const RAW_CATALOGUE: VehicleDefinition[] = [
   // --- GLB fleet: optimized real-world models (public/models/cars) ---
   {
     id: 'fortuner',
-    name: 'Fortuner',
-    prompt: 'Toyota Fortuner',
+    name: 'Sherpa SUV',
+    prompt: 'Sherpa Premium SUV',
     spec: PREMIUM_SUV,
     drivable: true,
   },
   {
     id: 'scorpio',
-    name: 'Scorpio N',
-    prompt: 'Mahindra Scorpio N',
+    name: 'Yodha 4x4',
+    prompt: 'Yodha All-Terrain 4x4',
     spec: BOXY_SUV,
     drivable: true,
   },
   {
     id: 'defender',
-    name: 'Defender 130',
-    prompt: 'Land Rover Defender 130',
+    name: 'Aranya 130',
+    prompt: 'Aranya Expedition SUV',
     spec: OFFROADER,
     drivable: true,
   },
   {
     id: 'alphard',
-    name: 'Alphard',
-    prompt: 'Toyota Alphard',
+    name: 'Saarthi MPV',
+    prompt: 'Saarthi Premium MPV',
     spec: MPV,
     drivable: true,
   },
   {
     id: 'scania',
-    name: 'Scania Touring',
-    prompt: 'Scania Touring Coach',
+    name: 'Vajra Touring Coach',
+    prompt: 'Vajra Long-Distance Coach',
     spec: SCANIA_COACH,
     drivable: true,
   },
   {
     id: 'f1-redbull',
-    name: 'RB22',
-    prompt: 'RB22 F1 Racer',
+    name: 'Vayu F1',
+    prompt: 'Vayu Formula Racer',
     spec: F1,
     drivable: true,
   },
   {
     id: 'f1-audi',
-    name: 'Audi R26',
-    prompt: 'Audi R26 F1 Racer',
+    name: 'Agni F1',
+    prompt: 'Agni Formula Racer',
     spec: F1,
     drivable: true,
   },
   {
     id: 'f1-mercedes',
-    name: 'Mercedes W17',
-    prompt: 'Mercedes W17 F1 Racer',
+    name: 'Tejas F1',
+    prompt: 'Tejas Formula Racer',
     spec: F1,
     drivable: true,
   },

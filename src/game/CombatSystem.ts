@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
 export type WeaponSlotId = 'm416' | 'mp5' | 'awm' | 'pan';
 
@@ -88,6 +90,48 @@ interface WeaponAmmoState {
   reserve: number;
 }
 
+export class PlayerCombatState {
+  public activeSlot: 1 | 2 | 3 | 4 = 1;
+  public hp = 100;
+  public maxHp = 100;
+  public armor = 50;
+  public medkits = 3;
+  private readonly ammo = new Map<WeaponSlotId, WeaponAmmoState>();
+
+  constructor() {
+    this.resetLoadout();
+  }
+
+  public get activeWeapon(): WeaponSpec {
+    return WEAPON_SLOTS[this.activeSlot - 1] ?? WEAPON_SLOTS[0];
+  }
+
+  public getAmmo(id: WeaponSlotId): WeaponAmmoState {
+    const state = this.ammo.get(id);
+    if (!state) throw new Error(`Missing ammo state for ${id}`);
+    return state;
+  }
+
+  public resetLoadout(armor = 50): void {
+    this.hp = this.maxHp;
+    this.armor = armor;
+    this.medkits = 3;
+    this.activeSlot = 1;
+    for (const weapon of WEAPON_SLOTS) {
+      this.ammo.set(weapon.id, { mag: weapon.magSize, reserve: weapon.startReserve });
+    }
+  }
+
+  public applyDamage(rawDamage: number, armorAbsorption = 0.45): number {
+    const damage = Math.max(0, rawDamage);
+    const absorbed = Math.min(this.armor, damage * armorAbsorption);
+    this.armor = Math.max(0, this.armor - absorbed);
+    const hpDamage = damage - absorbed;
+    this.hp = Math.max(0, this.hp - hpDamage);
+    return hpDamage;
+  }
+}
+
 interface RoamingBot {
   id: number;
   name: string;
@@ -102,6 +146,17 @@ interface RoamingBot {
   respawnTimer: number;
   fireCooldown: number;
   walkPhase: number;
+  avoidWallTimer: number;
+}
+
+export interface CombatBotState {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  alive: boolean;
 }
 
 interface LootCrate {
@@ -136,16 +191,12 @@ const BOT_SPAWN_POINTS: Array<[number, number, string]> = [
  * - Roaming AI Enemy Bots (Clock Tower & City) dropping Loot Crates
  */
 export class CombatSystem {
-  public activeSlot: 1 | 2 | 3 | 4 = 1;
-  public hp = 100;
-  public maxHp = 100;
-  public armor = 50;
-  public medkits = 3;
+  public readonly state: PlayerCombatState;
+  private readonly physics?: PhysicsWorld;
   public kills = 0;
   public reloadTimer = 0;
   public healTimer = 0;
 
-  private ammo = new Map<WeaponSlotId, WeaponAmmoState>();
   private bots: RoamingBot[] = [];
   private crates: LootCrate[] = [];
   private readonly root = new THREE.Group();
@@ -162,25 +213,99 @@ export class CombatSystem {
   private hitmarkerEl: HTMLElement | null = null;
   private hitmarkerTimer = 0;
   private statusBannerEl: HTMLElement | null = null;
+  private lastHudState = '';
+  private wallAvoidanceAccum = 0;
+  private wallAvoidanceStep = 0;
+  private weaponDamageMultiplier = 1;
 
-  constructor(scene: THREE.Scene, callbacks: CombatCallbacks) {
+  constructor(
+    scene: THREE.Scene,
+    callbacks: CombatCallbacks,
+    state = new PlayerCombatState(),
+    physics?: PhysicsWorld,
+  ) {
     this.callbacks = callbacks;
+    this.state = state;
+    this.physics = physics;
     scene.add(this.root);
     this.resetLoadout();
     this.buildHud();
     this.spawnRoamingBots();
   }
 
+  public get activeSlot(): 1 | 2 | 3 | 4 {
+    return this.state.activeSlot;
+  }
+  public set activeSlot(slot: 1 | 2 | 3 | 4) {
+    this.state.activeSlot = slot;
+  }
+  public get hp(): number {
+    return this.state.hp;
+  }
+  public set hp(value: number) {
+    this.state.hp = value;
+  }
+  public get maxHp(): number {
+    return this.state.maxHp;
+  }
+  public get armor(): number {
+    return this.state.armor;
+  }
+  public set armor(value: number) {
+    this.state.armor = value;
+  }
+  public get medkits(): number {
+    return this.state.medkits;
+  }
+  public set medkits(value: number) {
+    this.state.medkits = value;
+  }
+
+  public setCustomWeaponDamageMultiplier(multiplier: number): void {
+    this.weaponDamageMultiplier = THREE.MathUtils.clamp(multiplier, 0.9, 1.4);
+  }
+
   public resetLoadout(): void {
-    this.hp = 100;
-    this.armor = 50;
-    this.medkits = 3;
+    this.state.resetLoadout();
     this.reloadTimer = 0;
     this.healTimer = 0;
-    for (const w of WEAPON_SLOTS) {
-      this.ammo.set(w.id, { mag: w.magSize, reserve: w.startReserve });
-    }
     this.refreshHud();
+  }
+
+  public getBotStates(): CombatBotState[] {
+    return this.bots.map((bot) => ({
+      id: bot.id,
+      x: bot.pos.x,
+      y: bot.pos.y,
+      z: bot.pos.z,
+      yaw: bot.yaw,
+      hp: bot.hp,
+      alive: bot.alive,
+    }));
+  }
+
+  public applyBotStates(states: CombatBotState[]): void {
+    for (const snapshot of states) {
+      if (
+        !Number.isInteger(snapshot.id) ||
+        !Number.isFinite(snapshot.x) ||
+        !Number.isFinite(snapshot.y) ||
+        !Number.isFinite(snapshot.z) ||
+        !Number.isFinite(snapshot.yaw) ||
+        !Number.isFinite(snapshot.hp)
+      ) {
+        continue;
+      }
+      const bot = this.bots[snapshot.id - 1];
+      if (!bot || bot.id !== snapshot.id) continue;
+      bot.pos.set(snapshot.x, snapshot.y, snapshot.z);
+      bot.yaw = snapshot.yaw;
+      bot.hp = THREE.MathUtils.clamp(snapshot.hp, 0, bot.maxHp);
+      bot.alive = Boolean(snapshot.alive);
+      bot.group.position.set(snapshot.x, snapshot.y, snapshot.z);
+      bot.group.rotation.y = snapshot.yaw;
+      bot.group.visible = bot.alive;
+    }
   }
 
   public get activeWeapon(): WeaponSpec {
@@ -203,7 +328,7 @@ export class CombatSystem {
   public startReload(): boolean {
     const w = this.activeWeapon;
     if (w.isMelee || this.reloadTimer > 0) return false;
-    const st = this.ammo.get(w.id)!;
+    const st = this.state.getAmmo(w.id);
     if (st.mag >= w.magSize || st.reserve <= 0) return false;
     this.reloadTimer = w.reloadSec;
     this.refreshHud();
@@ -222,7 +347,7 @@ export class CombatSystem {
     if (this.reloadTimer > 0) return false;
     const w = this.activeWeapon;
     if (w.isMelee) return true;
-    const st = this.ammo.get(w.id)!;
+    const st = this.state.getAmmo(w.id);
     if (st.mag <= 0) {
       this.startReload();
       return false;
@@ -233,7 +358,7 @@ export class CombatSystem {
   public consumeShot(): void {
     const w = this.activeWeapon;
     if (w.isMelee) return;
-    const st = this.ammo.get(w.id)!;
+    const st = this.state.getAmmo(w.id);
     if (st.mag > 0) st.mag--;
     if (st.mag === 0 && st.reserve > 0) {
       this.startReload();
@@ -242,13 +367,7 @@ export class CombatSystem {
   }
 
   public applyIncomingDamage(rawDmg: number, attackerName: string): boolean {
-    let dmg = rawDmg;
-    if (this.armor > 0) {
-      const absorbed = Math.min(this.armor, dmg * 0.45);
-      this.armor = Math.max(0, this.armor - absorbed);
-      dmg -= absorbed;
-    }
-    this.hp = Math.max(0, this.hp - dmg);
+    const dmg = this.state.applyDamage(rawDmg);
     this.refreshHud();
     this.callbacks.onPlayerDamaged(dmg, attackerName);
     return this.hp <= 0;
@@ -266,11 +385,17 @@ export class CombatSystem {
     }
   }
 
-  public pushKillFeed(attacker: string, weaponName: string, victim: string, headshot: boolean): void {
+  public pushKillFeed(
+    attacker: string,
+    weaponName: string,
+    victim: string,
+    headshot: boolean,
+    creatorName?: string,
+  ): void {
     if (!this.killFeedEl) return;
     const row = document.createElement('div');
     row.className = 'combat-kill-row';
-    row.innerHTML = `<span class="kf-att">${this.escape(attacker)}</span> <span class="kf-wpn">[${this.escape(weaponName)}]</span>${headshot ? ' <span class="kf-hs">🎯</span>' : ''} <span class="kf-vic">${this.escape(victim)}</span>`;
+    row.innerHTML = `<span class="kf-att">${this.escape(attacker)}</span> <span class="kf-wpn">[${this.escape(weaponName)}]</span>${headshot ? ' <span class="kf-hs">🎯</span>' : ''} <span class="kf-vic">${this.escape(victim)}</span>${creatorName ? ` <small>Designed by ${this.escape(creatorName)}</small>` : ''}`;
     this.killFeedEl.prepend(row);
     while (this.killFeedEl.children.length > 4) {
       this.killFeedEl.lastElementChild?.remove();
@@ -324,7 +449,7 @@ export class CombatSystem {
       return { hit: false, hitPos, killed: false, headshot: false, botName: '', damage: 0 };
     }
 
-    const dmg = isHead ? w.headDamage : w.bodyDamage;
+    const dmg = (isHead ? w.headDamage : w.bodyDamage) * this.weaponDamageMultiplier;
     hitBot.hp = Math.max(0, hitBot.hp - dmg);
     const killed = hitBot.hp <= 0;
     this.showHitmarker(dmg, isHead, killed);
@@ -343,7 +468,25 @@ export class CombatSystem {
     return { hit: true, hitPos, killed, headshot: isHead, botName: hitBot.name, damage: dmg };
   }
 
-  public update(dt: number, playerPos: THREE.Vector3, onFoot: boolean, battleActive: boolean): void {
+  public update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    onFoot: boolean,
+    battleActive: boolean,
+    authoritativeBots = true,
+  ): void {
+    const hudState = [
+      this.hp,
+      this.armor,
+      this.activeSlot,
+      this.medkits,
+      ...WEAPON_SLOTS.flatMap((weapon) => {
+        const ammo = this.state.getAmmo(weapon.id);
+        return [ammo.mag, ammo.reserve];
+      }),
+    ].join(':');
+    if (hudState !== this.lastHudState) this.refreshHud();
+
     if (this.hotbarEl) {
       this.hotbarEl.hidden = !(onFoot && battleActive);
     }
@@ -359,7 +502,7 @@ export class CombatSystem {
       this.reloadTimer = Math.max(0, this.reloadTimer - dt);
       if (this.reloadTimer === 0) {
         const w = this.activeWeapon;
-        const st = this.ammo.get(w.id);
+        const st = this.state.getAmmo(w.id);
         if (st && w.magSize > 0) {
           const need = w.magSize - st.mag;
           const take = Math.min(need, st.reserve);
@@ -387,7 +530,9 @@ export class CombatSystem {
     }
 
     // Update roaming enemy bots
-    for (const bot of this.bots) {
+    if (authoritativeBots) this.updateBotWallAvoidance(dt);
+    if (authoritativeBots) for (const bot of this.bots) {
+      bot.avoidWallTimer = Math.max(0, bot.avoidWallTimer - dt);
       if (!bot.alive) {
         bot.respawnTimer -= dt;
         if (bot.respawnTimer <= 0) {
@@ -405,14 +550,16 @@ export class CombatSystem {
       const dist = Math.hypot(dx, dz);
 
       if (dist < 58 && battleActive && onFoot && this.hp > 0) {
-        bot.yaw = Math.atan2(dx, dz);
+        if (bot.avoidWallTimer <= 0) bot.yaw = Math.atan2(dx, dz);
         bot.group.rotation.y = bot.yaw;
 
         // Strafe/advance if > 16m
         if (dist > 16) {
           const step = Math.min(dist - 14, 3.6 * dt);
-          bot.pos.x += (dx / dist) * step;
-          bot.pos.z += (dz / dist) * step;
+          const moveX = bot.avoidWallTimer > 0 ? Math.sin(bot.yaw) : dx / dist;
+          const moveZ = bot.avoidWallTimer > 0 ? Math.cos(bot.yaw) : dz / dist;
+          bot.pos.x += moveX * step;
+          bot.pos.z += moveZ * step;
           bot.walkPhase += dt * 7;
         } else {
           // Tactical side-strafe while shooting
@@ -444,10 +591,12 @@ export class CombatSystem {
             bot.home.z + (Math.random() - 0.5) * 16,
           );
         } else if (dist < 140) {
-          bot.yaw = Math.atan2(tx, tz);
+          if (bot.avoidWallTimer <= 0) bot.yaw = Math.atan2(tx, tz);
           bot.group.rotation.y = bot.yaw;
-          bot.pos.x += (tx / td) * 2.0 * dt;
-          bot.pos.z += (tz / td) * 2.0 * dt;
+          const moveX = bot.avoidWallTimer > 0 ? Math.sin(bot.yaw) : tx / td;
+          const moveZ = bot.avoidWallTimer > 0 ? Math.cos(bot.yaw) : tz / td;
+          bot.pos.x += moveX * 2.0 * dt;
+          bot.pos.z += moveZ * 2.0 * dt;
           bot.walkPhase += dt * 4.5;
           bot.group.position.set(bot.pos.x, bot.pos.y + Math.abs(Math.sin(bot.walkPhase)) * 0.04, bot.pos.z);
         }
@@ -476,11 +625,31 @@ export class CombatSystem {
         this.armor = Math.min(100, this.armor + 30);
         this.medkits = Math.min(6, this.medkits + 1);
         for (const w of WEAPON_SLOTS) {
-          const st = this.ammo.get(w.id);
-          if (st && w.magSize > 0) st.reserve += w.magSize * 2;
+          const st = this.state.getAmmo(w.id);
+          if (w.magSize > 0) st.reserve += w.magSize * 2;
         }
         this.callbacks.onToast('📦 Looted Crate: +Ammo, +30 Armor, +1 Medkit');
         this.refreshHud();
+      }
+    }
+  }
+
+  private updateBotWallAvoidance(dt: number): void {
+    if (!this.physics) return;
+    this.wallAvoidanceAccum += dt;
+    if (this.wallAvoidanceAccum < 0.1) return;
+    this.wallAvoidanceAccum -= 0.1;
+    this.wallAvoidanceStep = (this.wallAvoidanceStep + 1) % 3;
+    for (const bot of this.bots) {
+      if (!bot.alive || bot.id % 3 !== this.wallAvoidanceStep) continue;
+      const direction = { x: Math.sin(bot.yaw), y: 0, z: Math.cos(bot.yaw) };
+      const ray = new RAPIER.Ray(
+        { x: bot.pos.x, y: bot.pos.y + 0.85, z: bot.pos.z },
+        direction,
+      );
+      if (this.physics.world.castRay(ray, 1.5, true)) {
+        bot.yaw += bot.id % 2 === 0 ? -0.9 : 0.9;
+        bot.avoidWallTimer = 0.45;
       }
     }
   }
@@ -522,6 +691,7 @@ export class CombatSystem {
         respawnTimer: 0,
         fireCooldown: 0.8 + Math.random(),
         walkPhase: Math.random() * 6,
+        avoidWallTimer: 0,
       });
     });
   }
@@ -627,11 +797,21 @@ export class CombatSystem {
   }
 
   private refreshHud(): void {
+    this.lastHudState = [
+      this.hp,
+      this.armor,
+      this.activeSlot,
+      this.medkits,
+      ...WEAPON_SLOTS.flatMap((weapon) => {
+        const ammo = this.state.getAmmo(weapon.id);
+        return [ammo.mag, ammo.reserve];
+      }),
+    ].join(':');
     if (this.hpFillEl) this.hpFillEl.style.width = `${Math.max(0, Math.min(100, this.hp))}%`;
     if (this.armFillEl) this.armFillEl.style.width = `${Math.max(0, Math.min(100, this.armor))}%`;
     if (this.hpValEl) this.hpValEl.textContent = `${Math.round(this.hp)}`;
     const active = this.activeWeapon;
-    const st = this.ammo.get(active.id);
+    const st = this.state.getAmmo(active.id);
     if (this.ammoBigEl) {
       this.ammoBigEl.textContent = active.isMelee ? 'MELEE' : `${st?.mag ?? 0} / ${st?.reserve ?? 0}`;
     }
@@ -641,7 +821,7 @@ export class CombatSystem {
       if (!el) continue;
       el.classList.toggle('active', this.activeSlot === w.slot);
       const sub = el.querySelector('.slot-sub');
-      const wst = this.ammo.get(w.id);
+      const wst = this.state.getAmmo(w.id);
       if (sub) sub.textContent = w.isMelee ? '∞' : `${wst?.mag ?? 0}/${wst?.reserve ?? 0}`;
     }
     if (this.medkitBtnEl) {

@@ -9,6 +9,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { VEHICLE_SIZE_K } from '../physics/VehiclePhysics';
 import { STATIC_GROUPS } from '../physics/VehiclePhysics';
 import type { PlayerNetState } from '../types';
+import type { CombatBotState } from '../game/CombatSystem';
 import { UdpDataSync, type UdpSignalEnvelope, type UdpSignalPayload } from './UdpDataSync';
 import type { VoiceSignalEnvelope, VoiceSignalPayload } from './VoiceChat';
 
@@ -20,6 +21,25 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 const _qa = new THREE.Quaternion();
 const _qb = new THREE.Quaternion();
 const _seatWorld = new THREE.Vector3();
+const _remoteTorsoGeometry = new THREE.CapsuleGeometry(0.3, 0.65, 3, 6);
+const _remoteHeadGeometry = new THREE.SphereGeometry(0.22, 8, 6);
+const _remoteHitboxMaterial = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  colorWrite: false,
+  depthWrite: false,
+});
+
+export interface PvPHitMessage {
+  from: string;
+  attackerName: string;
+  targetId: string;
+  targetName: string;
+  damage: number;
+  isHeadshot: boolean;
+  weaponId: string;
+  creatorName?: string;
+}
 
 /**
  * Playback slack (ms) behind the sender's clock. Interpolation runs on the
@@ -48,6 +68,8 @@ interface Snapshot {
 
 interface RemoteAvatar {
   character: MaleCharacter;
+  torsoHitbox: THREE.Mesh;
+  headHitbox: THREE.Mesh;
   vehicleGroup: THREE.Group;
   vehicleVisual: VehicleVisual | null;
   vehicleId: string | null;
@@ -188,6 +210,7 @@ export class MultiplayerClient {
   public readonly localId = crypto.randomUUID();
   private supabase: SupabaseClient | null = null;
   private channel: RealtimeChannel | null = null;
+  private reliableChannel: RealtimeChannel | null = null;
   private activeRemotePeerCount = 0;
   private udpSync = new UdpDataSync(
     this.localId,
@@ -210,6 +233,10 @@ export class MultiplayerClient {
     },
   );
   private remotes = new Map<string, RemoteAvatar>();
+  private readonly remoteHitboxes: THREE.Object3D[] = [];
+  private readonly remoteHitIntersections: THREE.Intersection[] = [];
+  private readonly remoteHitRaycaster = new THREE.Raycaster();
+  private activePeerIds: string[] = [];
   private scene: THREE.Scene;
   private physics: PhysicsWorld | null = null;
   private onPlayerCountChange: (count: number, statusText: string) => void;
@@ -229,7 +256,17 @@ export class MultiplayerClient {
   /** Peer fired a weapon at this world position. */
   public onShotCallback?: (x: number, y: number, z: number) => void;
   /** A player was knocked out (1th slap lands). */
-  public onKoCallback?: (attackerName: string, victimName: string, x: number, z: number) => void;
+  public onKoCallback?: (
+    attackerName: string,
+    victimName: string,
+    x: number,
+    z: number,
+    weaponName?: string,
+    headshot?: boolean,
+    creatorName?: string,
+  ) => void;
+  public onPvPHitCallback?: (hit: PvPHitMessage) => void;
+  public onBotStateCallback?: (states: CombatBotState[]) => void;
   /** Bystander witness: someone else got slapped (play it at the victim). */
   public onSlapWitnessCallback?: (targetId: string, attackerName: string) => void;
   /** A peer finished a Yas Marina lap — feeds the room-wide leaderboard. */
@@ -288,6 +325,10 @@ export class MultiplayerClient {
       },
     });
     this.channel = channel;
+    const reliableChannel = this.supabase.channel(`room:${roomCode}:reliable`, {
+      config: { broadcast: { self: false, ack: true } },
+    });
+    this.reliableChannel = reliableChannel;
 
     channel.on('broadcast', { event: 'state' }, ({ payload }) => {
       if (!isPlayerNetState(payload)) return;
@@ -324,9 +365,18 @@ export class MultiplayerClient {
       this.onShotCallback?.(d.x!, d.y ?? 1.2, d.z!);
     });
 
-    channel.on('broadcast', { event: 'ko' }, ({ payload }) => {
+    reliableChannel.on('broadcast', { event: 'ko' }, ({ payload }) => {
       const d = payload as
-        | { from?: string; attackerName?: string; victimName?: string; x?: number; z?: number }
+        | {
+            from?: string;
+            attackerName?: string;
+            victimName?: string;
+            x?: number;
+            z?: number;
+            weaponName?: string;
+            headshot?: boolean;
+            creatorName?: string;
+          }
         | undefined;
       if (!d || d.from === this.localId) return;
       this.onKoCallback?.(
@@ -334,7 +384,45 @@ export class MultiplayerClient {
         d.victimName || 'Player',
         Number.isFinite(d.x) ? d.x! : 0,
         Number.isFinite(d.z) ? d.z! : 0,
+        typeof d.weaponName === 'string' ? d.weaponName.slice(0, 24) : undefined,
+        Boolean(d.headshot),
+        typeof d.creatorName === 'string' ? d.creatorName.slice(0, 24) : undefined,
       );
+    });
+
+    reliableChannel.on('broadcast', { event: 'pvp_hit' }, ({ payload }) => {
+      const hit = payload as PvPHitMessage | undefined;
+      if (
+        !hit ||
+        typeof hit.from !== 'string' ||
+        hit.from === this.localId ||
+        typeof hit.targetId !== 'string' ||
+        typeof hit.attackerName !== 'string' ||
+        typeof hit.targetName !== 'string' ||
+        typeof hit.weaponId !== 'string' ||
+        (hit.creatorName !== undefined && typeof hit.creatorName !== 'string') ||
+        !Number.isFinite(hit.damage) ||
+        hit.damage <= 0 ||
+        hit.damage > 250 ||
+        typeof hit.isHeadshot !== 'boolean'
+      ) {
+        return;
+      }
+      this.onPvPHitCallback?.(hit);
+    });
+
+    channel.on('broadcast', { event: 'bot_state' }, ({ payload }) => {
+      const data = payload as { from?: string; states?: CombatBotState[] } | undefined;
+      if (
+        !data ||
+        data.from !== this.roomHostId ||
+        data.from === this.localId ||
+        !Array.isArray(data.states) ||
+        data.states.length > 32
+      ) {
+        return;
+      }
+      this.onBotStateCallback?.(data.states);
     });
 
     channel.on('broadcast', { event: 'voice' }, ({ payload }) => {
@@ -422,6 +510,7 @@ export class MultiplayerClient {
     channel.on('presence', { event: 'sync' }, () => {
       const presence = channel.presenceState();
       const activeIds = Object.keys(presence);
+      this.activePeerIds = activeIds;
       for (const existingId of Array.from(this.remotes.keys())) {
         if (!activeIds.includes(existingId)) {
           this.removeRemote(existingId);
@@ -454,8 +543,19 @@ export class MultiplayerClient {
 
     if (!joinResult.ok) {
       await this.disconnect();
+      return joinResult;
     }
-    return joinResult;
+    const reliableReady = await new Promise<boolean>((resolve) => {
+      reliableChannel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') resolve(true);
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') resolve(false);
+      });
+    });
+    if (!reliableReady) {
+      await this.disconnect();
+      return { ok: false, error: 'Could not connect to reliable combat channel.' };
+    }
+    return { ok: true };
   }
 
   private lastSentMode: string | null = null;
@@ -476,7 +576,12 @@ export class MultiplayerClient {
     const motionChanged = isMoving !== this.lastSentMoving;
     const udpAllReady =
       this.activeRemotePeerCount > 0 && this.udpSync.openCount >= this.activeRemotePeerCount;
-    const minInterval = stateChanged || motionChanged ? 0 : isMoving ? (udpAllReady ? 33 : 40) : (udpAllReady ? 90 : 110);
+    // Keep the authoritative pose stream at the render tick when the direct
+    // unordered channel is available. This gives passengers and nearby
+    // vehicles a true 60 Hz stream instead of the old 30/25 Hz cadence. The
+    // WebSocket fallback stays capped at 30 Hz so a temporarily unavailable
+    // peer cannot flood Supabase while WebRTC negotiation is in progress.
+    const minInterval = stateChanged || motionChanged ? 0 : udpAllReady ? 16 : isMoving ? 33 : 90;
     if (now - this.lastBroadcastAt < minInterval) return;
     this.lastBroadcastAt = now;
     this.lastSentMode = state.mode;
@@ -582,9 +687,17 @@ export class MultiplayerClient {
   }
 
   /** Sync a knockout so the attacker and bystanders get the takedown beat. */
-  public sendKo(attackerName: string, victimName: string, x: number, z: number): void {
-    if (!this.channel) return;
-    void this.channel.send({
+  public sendKo(
+    attackerName: string,
+    victimName: string,
+    x: number,
+    z: number,
+    weaponName?: string,
+    headshot = false,
+    creatorName?: string,
+  ): void {
+    if (!this.reliableChannel) return;
+    void this.reliableChannel.send({
       type: 'broadcast',
       event: 'ko',
       payload: {
@@ -593,8 +706,55 @@ export class MultiplayerClient {
         victimName: victimName.slice(0, 20),
         x: Math.round(x * 100) / 100,
         z: Math.round(z * 100) / 100,
+        weaponName: weaponName?.slice(0, 24),
+        headshot,
+        creatorName: creatorName?.slice(0, 24),
       },
     });
+  }
+
+  public sendPvPHit(
+    targetId: string,
+    targetName: string,
+    damage: number,
+    isHeadshot: boolean,
+    weaponId: string,
+    attackerName: string,
+    creatorName?: string,
+  ): void {
+    if (!this.reliableChannel || !targetId || !Number.isFinite(damage) || damage <= 0) return;
+    void this.reliableChannel.send({
+      type: 'broadcast',
+      event: 'pvp_hit',
+      payload: {
+        from: this.localId,
+        attackerName: attackerName.slice(0, 20),
+        targetId,
+        targetName: targetName.slice(0, 20),
+        damage: Math.min(250, damage),
+        isHeadshot,
+        weaponId: weaponId.slice(0, 24),
+        creatorName: creatorName?.slice(0, 24),
+      } satisfies PvPHitMessage,
+    });
+  }
+
+  public sendBotStates(states: CombatBotState[]): void {
+    if (!this.channel || states.length > 32) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'bot_state',
+      payload: { from: this.localId, states },
+    });
+  }
+
+  public get isRoomHost(): boolean {
+    return !this.channel || this.localId === this.roomHostId;
+  }
+
+  private get roomHostId(): string {
+    const peers = this.activePeerIds.length ? this.activePeerIds : [this.localId, ...this.remotes.keys()];
+    return [...peers].sort()[0] ?? this.localId;
   }
 
   /** World position of a remote player (foot or vehicle), if present. */
@@ -807,35 +967,25 @@ export class MultiplayerClient {
     dir: THREE.Vector3,
     maxDist = 140,
   ): { id: string; name: string; hitPos: THREE.Vector3; headshot: boolean } | null {
-    let bestId: string | null = null;
-    let bestDist = maxDist;
-    let bestHead = false;
-    const hitPos = new THREE.Vector3();
-    const toTarget = new THREE.Vector3();
-    const closest = new THREE.Vector3();
-
-    for (const [id, remote] of this.remotes.entries()) {
-      if (remote.target.mode !== 'foot') continue;
-      const rx = remote.character.group.position.x;
-      const ry = remote.character.group.position.y;
-      const rz = remote.character.group.position.z;
-      toTarget.set(rx - origin.x, ry + 1.0 - origin.y, rz - origin.z);
-      const proj = toTarget.dot(dir);
-      if (proj <= 0 || proj > bestDist) continue;
-
-      closest.copy(origin).addScaledVector(dir, proj);
-      const horizDist = Math.hypot(closest.x - rx, closest.z - rz);
-      const dy = closest.y - ry;
-      if (horizDist < 0.42 && dy >= 0 && dy <= 1.95) {
-        bestDist = proj;
-        bestId = id;
-        bestHead = dy >= 1.45;
-        hitPos.copy(closest);
-      }
+    if (this.remoteHitboxes.length === 0) return null;
+    for (const remote of this.remotes.values()) remote.character.group.updateMatrixWorld(true);
+    this.remoteHitRaycaster.set(origin, dir);
+    this.remoteHitRaycaster.near = 0;
+    this.remoteHitRaycaster.far = maxDist;
+    this.remoteHitIntersections.length = 0;
+    this.remoteHitRaycaster.intersectObjects(this.remoteHitboxes, false, this.remoteHitIntersections);
+    for (const hit of this.remoteHitIntersections) {
+      const id = hit.object.userData.peerId as string | undefined;
+      const remote = id ? this.remotes.get(id) : undefined;
+      if (!id || !remote || remote.target.mode !== 'foot') continue;
+      return {
+        id,
+        name: remote.target.name,
+        hitPos: hit.point.clone(),
+        headshot: Boolean(hit.object.userData.headshot),
+      };
     }
-
-    if (!bestId) return null;
-    return { id: bestId, name: this.remotes.get(bestId)!.target.name, hitPos, headshot: bestHead };
+    return null;
   }
 
   public findNearestRemoteMultiSeat(pos: THREE.Vector3): MultiSeatTarget | null {
@@ -913,6 +1063,17 @@ export class MultiplayerClient {
     let remote = this.remotes.get(state.id);
     if (!remote) {
       const character = new MaleCharacter(undefined, appearanceForId(state.id));
+      const torsoHitbox = new THREE.Mesh(_remoteTorsoGeometry, _remoteHitboxMaterial);
+      torsoHitbox.position.y = 1.0;
+      torsoHitbox.userData.peerId = state.id;
+      torsoHitbox.userData.headshot = false;
+      character.group.add(torsoHitbox);
+      const headHitbox = new THREE.Mesh(_remoteHeadGeometry, _remoteHitboxMaterial);
+      headHitbox.position.y = 1.6;
+      headHitbox.userData.peerId = state.id;
+      headHitbox.userData.headshot = true;
+      character.group.add(headHitbox);
+      this.remoteHitboxes.push(torsoHitbox, headHitbox);
       const vehicleGroup = new THREE.Group();
       vehicleGroup.position.set(state.rx, state.ry ?? 0, state.rz);
       if (
@@ -948,6 +1109,8 @@ export class MultiplayerClient {
 
       remote = {
         character,
+        torsoHitbox,
+        headHitbox,
         vehicleGroup,
         vehicleVisual: null,
         vehicleId: null,
@@ -1008,6 +1171,10 @@ export class MultiplayerClient {
       remote.vehicleBody = undefined;
     }
     this.scene.remove(remote.character.group);
+    const torsoHitboxIndex = this.remoteHitboxes.indexOf(remote.torsoHitbox);
+    if (torsoHitboxIndex >= 0) this.remoteHitboxes.splice(torsoHitboxIndex, 1);
+    const headHitboxIndex = this.remoteHitboxes.indexOf(remote.headHitbox);
+    if (headHitboxIndex >= 0) this.remoteHitboxes.splice(headHitboxIndex, 1);
     this.scene.remove(remote.vehicleGroup);
     this.scene.remove(remote.label);
     this.remotes.delete(id);
@@ -1449,12 +1616,17 @@ export class MultiplayerClient {
   public async disconnect(): Promise<void> {
     this.udpSync.dispose();
     this.activeRemotePeerCount = 0;
+    this.activePeerIds = [];
     for (const id of Array.from(this.remotes.keys())) {
       this.removeRemote(id);
     }
     if (this.channel) {
       await this.channel.unsubscribe();
       this.channel = null;
+    }
+    if (this.reliableChannel) {
+      await this.reliableChannel.unsubscribe();
+      this.reliableChannel = null;
     }
     this.supabase = null;
   }

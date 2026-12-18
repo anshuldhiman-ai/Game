@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { InputState } from '../types';
+import { PlayerCombatState, WEAPON_SLOTS, type WeaponSlotId } from './CombatSystem';
 
 export type BrPhase = 'idle' | 'dropship' | 'skydiving' | 'playing' | 'victory' | 'eliminated';
-export type BrWeaponId = 'ak47' | 'awm' | 'mp5';
+export type BrWeaponId = WeaponSlotId;
 
 export interface BrWeaponSpec {
   id: BrWeaponId;
@@ -14,13 +15,27 @@ export interface BrWeaponSpec {
   hasScope: boolean;
 }
 
+function brWeaponSpec(id: BrWeaponId): BrWeaponSpec {
+  const weapon = WEAPON_SLOTS.find((entry) => entry.id === id)!;
+  return {
+    id: weapon.id,
+    name: weapon.name,
+    cooldown: weapon.cooldown,
+    bodyDamage: weapon.bodyDamage,
+    headDamage: weapon.headDamage,
+    range: weapon.range,
+    hasScope: weapon.hasScope,
+  };
+}
+
 export const BR_WEAPONS: Record<BrWeaponId, BrWeaponSpec> = {
-  ak47: { id: 'ak47', name: 'AK-47', cooldown: 0.11, bodyDamage: 24, headDamage: 48, range: 140, hasScope: false },
-  mp5: { id: 'mp5', name: 'MP5 SMG', cooldown: 0.075, bodyDamage: 17, headDamage: 34, range: 95, hasScope: false },
-  awm: { id: 'awm', name: 'AWM SNIPER', cooldown: 0.95, bodyDamage: 92, headDamage: 185, range: 320, hasScope: true },
+  m416: brWeaponSpec('m416'),
+  mp5: brWeaponSpec('mp5'),
+  awm: brWeaponSpec('awm'),
+  pan: brWeaponSpec('pan'),
 };
 
-type LootKind = 'ak47' | 'awm' | 'mp5' | 'armor' | 'medkit' | 'chai' | 'jerrycan';
+type LootKind = 'm416' | 'awm' | 'mp5' | 'armor' | 'medkit' | 'chai' | 'jerrycan';
 
 interface LootItem {
   id: number;
@@ -55,14 +70,14 @@ const ZONE_PHASES: Array<{ radius: number; duration: number; dmgPerSec: number }
 
 const LOOT_SPOTS: Array<[number, number, number, LootKind]> = [
   // India Gate & Central Plaza
-  [10, 0.7, 94, 'ak47'],
+  [10, 0.7, 94, 'm416'],
   [-12, 0.7, 94, 'armor'],
   [0, 0.7, 74, 'medkit'],
   // 8 Accessible Multi-Storey Homes (Ground & Upper Floors!)
   [-48, 0.7, 46, 'mp5'],
   [-48, 4.3, 46, 'awm'],
   [-58, 0.7, -26, 'armor'],
-  [54, 0.7, 46, 'ak47'],
+  [54, 0.7, 46, 'm416'],
   [54, 4.3, 46, 'medkit'],
   [56, 0.7, -36, 'chai'],
   [-46, 0.7, -96, 'awm'],
@@ -74,7 +89,7 @@ const LOOT_SPOTS: Array<[number, number, number, LootKind]> = [
   // Hawa Mahal, Cricket Stadium & Charminar
   [-256, 0.7, -242, 'awm'],
   [-264, 0.7, -242, 'armor'],
-  [265, 0.7, 250, 'ak47'],
+  [265, 0.7, 250, 'm416'],
   [255, 0.7, 240, 'medkit'],
   [260, 0.7, -236, 'armor'],
   [266, 0.7, -244, 'chai'],
@@ -107,10 +122,8 @@ export interface BrCallbacks {
 
 export class BattleRoyaleManager {
   public phase: BrPhase = 'idle';
-  public hp = 100;
-  public armor = 0;
   public kills = 0;
-  public weapon: BrWeaponId = 'ak47';
+  private readonly combatState: PlayerCombatState;
   public energyTimer = 0;
   public parachuteOpen = false;
   public skyPos = new THREE.Vector3();
@@ -139,9 +152,10 @@ export class BattleRoyaleManager {
   private stormTickAccum = 0;
   private matchStartTime = 0;
 
-  constructor(scene: THREE.Scene, callbacks: BrCallbacks) {
+  constructor(scene: THREE.Scene, callbacks: BrCallbacks, combatState: PlayerCombatState) {
     this.scene = scene;
     this.callbacks = callbacks;
+    this.combatState = combatState;
     this.root.visible = false;
     this.scene.add(this.root);
 
@@ -169,10 +183,9 @@ export class BattleRoyaleManager {
     this.clearMatchEntities();
     this.root.visible = true;
     this.phase = 'dropship';
-    this.hp = 100;
-    this.armor = 25;
+    this.combatState.resetLoadout(25);
     this.kills = 0;
-    this.weapon = 'ak47';
+    this.weapon = 'm416';
     this.energyTimer = 0;
     this.parachuteOpen = false;
     this.parachute.visible = false;
@@ -203,8 +216,35 @@ export class BattleRoyaleManager {
     this.clearMatchEntities();
   }
 
+  public eliminateByPlayer(attackerName: string): void {
+    if (this.phase !== 'playing' && this.phase !== 'skydiving') return;
+    this.phase = 'eliminated';
+    this.parachute.visible = false;
+    this.callbacks.onHitFlash(`ELIMINATED BY ${attackerName.toUpperCase()}`);
+  }
+
   public getWeaponSpec(): BrWeaponSpec {
     return BR_WEAPONS[this.weapon];
+  }
+
+  public get hp(): number {
+    return this.combatState.hp;
+  }
+  public set hp(value: number) {
+    this.combatState.hp = value;
+  }
+  public get armor(): number {
+    return this.combatState.armor;
+  }
+  public set armor(value: number) {
+    this.combatState.armor = value;
+  }
+  public get weapon(): BrWeaponId {
+    return this.combatState.activeWeapon.id;
+  }
+  public set weapon(id: BrWeaponId) {
+    const weapon = WEAPON_SLOTS.find((entry) => entry.id === id);
+    if (weapon) this.combatState.activeSlot = weapon.slot;
   }
 
   public getDropshipPose(): { pos: THREE.Vector3; yaw: number } {
@@ -217,13 +257,7 @@ export class BattleRoyaleManager {
 
   public applyDamage(amount: number, sourceLabel = 'ENEMY FIRE'): void {
     if (this.phase !== 'playing' && this.phase !== 'skydiving') return;
-    let remaining = amount;
-    if (this.armor > 0) {
-      const absorbed = Math.min(this.armor, remaining * 0.65);
-      this.armor = Math.max(0, this.armor - absorbed);
-      remaining -= absorbed;
-    }
-    this.hp = Math.max(0, this.hp - remaining);
+    this.combatState.applyDamage(amount, 0.65);
     this.callbacks.onHitFlash(`${sourceLabel}! (-${Math.round(amount)})`);
     if (this.hp <= 0) {
       this.phase = 'eliminated';
@@ -487,9 +521,9 @@ export class BattleRoyaleManager {
         this.weapon = 'mp5';
         this.callbacks.onToast('🔫 MP5 Rapid SMG Equipped!');
         break;
-      case 'ak47':
-        this.weapon = 'ak47';
-        this.callbacks.onToast('🔫 AK-47 Assault Rifle Equipped!');
+      case 'm416':
+        this.weapon = 'm416';
+        this.callbacks.onToast('🔫 M416 Assault Rifle Equipped!');
         break;
       case 'jerrycan':
         this.callbacks.onRefuelNearby();
@@ -550,7 +584,7 @@ export class BattleRoyaleManager {
 
   private spawnLootItem(kind: LootKind, x: number, y: number, z: number): void {
     const colorMap: Record<LootKind, number> = {
-      ak47: 0xf59e0b,
+      m416: 0xf59e0b,
       awm: 0xa855f7,
       mp5: 0x38bdf8,
       armor: 0x3b82f6,
