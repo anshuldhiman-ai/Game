@@ -493,10 +493,26 @@ kbd {
   color: #7c8798;
 }
 
+/* Strict mode/context HUD separation (driven by GameState data-ctx) */
+#hud[data-ctx='foot'] .hud-bottom-right,
+#hud[data-ctx='combat'] .hud-bottom-right {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+#hud[data-ctx='vehicle'] .combat-hotbar,
+#hud[data-ctx='aircraft'] .combat-hotbar,
+#hud[data-ctx='passenger'] .combat-hotbar {
+  display: none !important;
+}
+
 .hud-bottom-right {
   position: absolute;
   bottom: 16px;
   right: 16px;
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
 .speedo-card {

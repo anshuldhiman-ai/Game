@@ -22,6 +22,8 @@ import { WetSurfaces } from '../world/WetSurfaces';
 import { DriftMarks } from './DriftMarks';
 import { TireWaterSplash } from './TireWaterSplash';
 import { BattleRoyaleManager } from './BattleRoyale';
+import { GameState } from '../state/GameState';
+import type { LobbySelection } from '../ui/LobbyUI';
 import { CombatSystem, PlayerCombatState } from './CombatSystem';
 import { BehaviorScore } from './BehaviorScore';
 import { CustomWeaponSystem } from './CustomWeaponSystem';
@@ -325,6 +327,15 @@ export class GameApp {
   private speedCheatAccelerationValue = document.getElementById('speed-cheat-accel-value');
   private speedCheatMaxSpeedValue = document.getElementById('speed-cheat-max-value');
   private br!: BattleRoyaleManager;
+  private readonly gameState = new GameState();
+  private cameraRecoilPitch = 0;
+  private tracerPool: Array<{
+    line: THREE.Line;
+    positions: Float32Array;
+    age: number;
+    active: boolean;
+  }> = [];
+  private tracerCursor = 0;
   private combat!: CombatSystem;
   private readonly combatState = new PlayerCombatState();
   private behaviorScore!: BehaviorScore;
@@ -867,6 +878,7 @@ export class GameApp {
   public async start(
     roomCode: string,
     onProgress?: (pct: number, label: string) => void,
+    selection?: LobbySelection,
   ): Promise<{ ok: boolean; error?: string }> {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
@@ -915,10 +927,13 @@ export class GameApp {
     this.crowd = new PedestrianCrowd();
     this.scene.add(this.crowd.group);
 
+    const spawnX = selection?.mode === 'race' ? 0 : selection?.hub.x ?? 255;
+    const spawnY = selection?.mode === 'race' ? 1.5 : selection?.hub.y ?? 0.25;
+    const spawnZ = selection?.mode === 'race' ? -520 : selection?.hub.z ?? 62;
     this.player = new MaleCharacter(this.physics);
-    this.player.teleport(255, 0.25, 62);
-    this.camera.position.set(255, 4.2, 52);
-    this.camera.lookAt(255, 1.2, 62);
+    this.player.teleport(spawnX, spawnY, spawnZ);
+    this.camera.position.set(spawnX, spawnY + 4.0, spawnZ - 10);
+    this.camera.lookAt(spawnX, spawnY + 1.0, spawnZ);
     this.scene.add(this.player.group);
     void this.loadBattleWeapon();
 
@@ -951,6 +966,16 @@ export class GameApp {
     await yieldFrame();
 
     onProgress?.(100, 'Entering world!');
+    if (selection?.mode === 'br') {
+      this.gameState.setMode('br');
+      this.startBattleRoyaleMatch();
+    } else if (selection?.mode === 'race') {
+      this.gameState.setMode('race');
+      this.showHudToast('Yas Marina F1 Circuit — grab a Vayu F1 to race!');
+    } else if (selection?.hub) {
+      this.gameState.setMode('freeroam');
+      this.showHudToast(`Spawned at ${selection.hub.label}`);
+    }
     this.addMoney(0); // paint the starting balance into the HUD pill
     this.sound.unlock(); // join click is a user gesture — resume audio & warm caches
     this.lastTime = performance.now();
@@ -1152,12 +1177,15 @@ export class GameApp {
         this.combat.startMedkit();
       } else {
         this.combat.selectSlot(sampled.weaponSlotPressed);
+        this.player.triggerWeaponSwap(this.combat.activeWeapon.equipSec);
         this.applyBattleWeaponVisual(sampled.weaponSlotPressed);
         if (!this.battleMode) this.toggleBattleMode();
       }
     }
     if (sampled.radioPressed && this.mode === 'foot' && this.battleMode) {
-      this.combat.startReload();
+      if (this.combat.startReload()) {
+        this.player.triggerReload(this.combat.activeWeapon.reloadSec);
+      }
     }
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - frameDt);
     this.lastAdsHeld = Boolean(sampled.adsHeld);
@@ -1705,7 +1733,21 @@ export class GameApp {
     }
 
     // Battle Royale Match Update (Dropship, Skydiving, Safe Zone, Loot, Bots)
+    this.gameState.bindHud(document.getElementById('hud'));
+    this.gameState.setPhase('playing');
     this.br.update(frameDt, sampled, this.player.group.position, this.input.cameraYaw, this.mode === 'driving');
+    this.gameState.setContext(
+      this.ridingBusRemoteId
+        ? 'passenger'
+        : this.mode === 'driving'
+          ? this.activeVehicle?.isAircraft
+            ? 'aircraft'
+            : 'vehicle'
+          : this.battleMode
+            ? 'combat'
+            : 'foot',
+    );
+    this.gameState.setMode(this.br.phase === 'playing' || this.br.phase === 'dropship' || this.br.phase === 'skydiving' ? 'br' : 'freeroam');
     if (this.combat.activeSlot !== this.appliedWeaponSlot) {
       this.applyBattleWeaponVisual(this.combat.activeSlot);
     }
@@ -2612,19 +2654,60 @@ export class GameApp {
     }
 
     const end = hitPos ?? crosshairPoint;
-    const tracer = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([muzzlePos, end]),
-      new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.95 }),
-    );
-    this.scene.add(tracer);
-    window.setTimeout(() => {
-      this.scene.remove(tracer);
-      tracer.geometry.dispose();
-      (tracer.material as THREE.Material).dispose();
-    }, 65);
+    this.spawnBulletTracer(muzzlePos, end, combatSpec.tracerColor);
+    const kickPower =
+      combatSpec.id === 'awm' ? 0.048 : combatSpec.id === 'm416' ? 0.016 : combatSpec.id === 'mp5' ? 0.01 : 0.0;
+    this.cameraRecoilPitch = Math.min(0.11, this.cameraRecoilPitch + kickPower);
+  }
+
+  private spawnBulletTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex: number): void {
+    if (this.tracerPool.length === 0) {
+      for (let i = 0; i < 8; i++) {
+        const positions = new Float32Array(6);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const mat = new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.9 });
+        const line = new THREE.Line(geo, mat);
+        line.visible = false;
+        line.frustumCulled = false;
+        this.scene.add(line);
+        this.tracerPool.push({ line, positions, age: 0, active: false });
+      }
+    }
+    const slot = this.tracerPool[this.tracerCursor];
+    this.tracerCursor = (this.tracerCursor + 1) % this.tracerPool.length;
+    slot.positions[0] = start.x;
+    slot.positions[1] = start.y;
+    slot.positions[2] = start.z;
+    slot.positions[3] = end.x;
+    slot.positions[4] = end.y;
+    slot.positions[5] = end.z;
+    slot.line.geometry.attributes.position.needsUpdate = true;
+    const mat = slot.line.material as THREE.LineBasicMaterial;
+    mat.color.setHex(colorHex);
+    mat.opacity = 0.95;
+    slot.line.visible = true;
+    slot.age = 0;
+    slot.active = true;
   }
 
   private updateSlapEffects(dt: number): void {
+    if (this.cameraRecoilPitch > 0.0002) {
+      this.cameraRecoilPitch *= Math.exp(-14 * dt);
+    } else {
+      this.cameraRecoilPitch = 0;
+    }
+    for (let i = 0; i < this.tracerPool.length; i++) {
+      const tr = this.tracerPool[i];
+      if (!tr.active) continue;
+      tr.age += dt;
+      if (tr.age >= 0.075) {
+        tr.active = false;
+        tr.line.visible = false;
+      } else {
+        (tr.line.material as THREE.LineBasicMaterial).opacity = 0.95 * (1 - tr.age / 0.075);
+      }
+    }
     for (let i = this.slapEffects.length - 1; i >= 0; i--) {
       const fx = this.slapEffects[i];
       fx.age += dt;
@@ -3587,7 +3670,7 @@ export class GameApp {
           : activeSpec?.flightMode
             ? 1.55
             : 0.65);
-    let effectivePitch = this.input.cameraPitch;
+    let effectivePitch = this.input.cameraPitch + this.cameraRecoilPitch;
     if (this.cameraViewIndex === 1) {
       viewDistOffset -= 2.2;
       effectivePitch = Math.max(-0.55, this.input.cameraPitch - 0.1);

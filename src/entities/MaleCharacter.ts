@@ -114,6 +114,10 @@ export class MaleCharacter {
   private slapTimer = 0;
   private throwTimer = 0;
   private fireRecoilTimer = 0;
+  private swapTimer = 0;
+  private swapDuration = 0.5;
+  private reloadTimer = 0;
+  private reloadDuration = 1.35;
   private aimPitch = 0;
   public battleMode = false;
   public isCookingGrenade = false;
@@ -379,16 +383,26 @@ export class MaleCharacter {
   private applyGlbAimPose(): void {
     const recoilT = this.fireRecoilTimer > 0 ? this.fireRecoilTimer / 0.14 : 0;
     const kick = Math.sin(THREE.MathUtils.clamp(recoilT, 0, 1) * Math.PI) * 0.28;
+    const swapT = this.swapTimer > 0 ? Math.sin((this.swapTimer / Math.max(0.05, this.swapDuration)) * Math.PI) : 0;
+    const reloadP = this.reloadTimer > 0 ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0;
+    const reloadEnv = this.reloadTimer > 0 ? Math.sin(reloadP * Math.PI) : 0;
+    const reloadMagDip = this.reloadTimer > 0 ? Math.max(0, Math.sin(reloadP * Math.PI * 2)) : 0;
     const sway = Math.sin(this.idleTime * 2.4) * 0.014;
+    const spine = this.glbBones.get('Spine');
     const rArm = this.glbBones.get('RightArm');
     const rFore = this.glbBones.get('RightForeArm');
     const lArm = this.glbBones.get('LeftArm');
     const lFore = this.glbBones.get('LeftForeArm');
-    if (rArm) rArm.rotation.x = -1.42 - this.aimPitch - kick + sway;
-    if (rFore) rFore.rotation.x = -0.4 - kick * 0.75;
-    if (lArm) lArm.rotation.x = -1.2 - this.aimPitch * 0.85 - kick * 0.55 + sway;
-    if (lFore) lFore.rotation.x = -0.95;
+    if (spine) {
+      spine.rotation.x -= kick * 0.22 - reloadEnv * 0.08;
+      spine.rotation.y += reloadEnv * 0.14;
+    }
+    if (rArm) rArm.rotation.x = -1.42 - this.aimPitch - kick + swapT * 0.95 + reloadEnv * 0.32 + sway;
+    if (rFore) rFore.rotation.x = -0.4 - kick * 0.75 + swapT * 0.45 - reloadEnv * 0.22;
+    if (lArm) lArm.rotation.x = -1.2 - this.aimPitch * 0.85 - kick * 0.55 + swapT * 0.75 + reloadMagDip * 0.65 + sway;
+    if (lFore) lFore.rotation.x = -0.95 - reloadMagDip * 0.48;
     this.battleWeapon.position.z = 0.06 - kick * 0.2;
+    this.battleWeapon.position.y = -0.16 - swapT * 0.18 - reloadEnv * 0.07;
     if (this.muzzleFlash) {
       this.muzzleFlash.visible = this.fireRecoilTimer > 0.07;
       this.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.75);
@@ -749,6 +763,17 @@ export class MaleCharacter {
     this.fireRecoilTimer = 0.14;
   }
 
+  public triggerWeaponSwap(durationSec = 0.5): void {
+    this.swapDuration = Math.max(0.15, durationSec);
+    this.swapTimer = this.swapDuration;
+    this.reloadTimer = 0;
+  }
+
+  public triggerReload(durationSec = 1.35): void {
+    this.reloadDuration = Math.max(0.3, durationSec);
+    this.reloadTimer = this.reloadDuration;
+  }
+
   public setAimPitch(pitch: number): void {
     this.aimPitch = THREE.MathUtils.clamp(pitch, -0.65, 0.65);
   }
@@ -1047,6 +1072,8 @@ export class MaleCharacter {
     if (this.throwTimer > 0) {
       this.throwTimer = Math.max(0, this.throwTimer - dt);
     }
+    if (this.swapTimer > 0) this.swapTimer = Math.max(0, this.swapTimer - dt);
+    if (this.reloadTimer > 0) this.reloadTimer = Math.max(0, this.reloadTimer - dt);
     if (this.fireRecoilTimer > 0) {
       this.fireRecoilTimer = Math.max(0, this.fireRecoilTimer - dt);
     }

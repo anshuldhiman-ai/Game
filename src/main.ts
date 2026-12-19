@@ -4,6 +4,7 @@ import { preloadAllAssets } from './entities/vehicle/VehicleBuilders';
 import { GameApp } from './game/GameApp';
 import type { PostQuality } from './game/PostFX';
 import { isSupabaseConfigured } from './net/MultiplayerClient';
+import { LobbyUI } from './ui/LobbyUI';
 
 declare const __APP_BUILD_ID__: string;
 
@@ -43,6 +44,7 @@ const lobbyProgressStatusEl = document.querySelector<HTMLElement>('.lobby-progre
 
 const controlsModal = document.getElementById('controls-modal');
 const lobbyControlsBtn = document.getElementById('lobby-controls-btn');
+const lobbyUi = new LobbyUI();
 const hudControlsBtn = document.getElementById('hud-controls-btn');
 const controlsCloseBtn = document.getElementById('controls-close-btn');
 
@@ -297,16 +299,20 @@ joinForm.addEventListener('submit', async (e) => {
   updateProgress(62, 'Downloading models and files...', 'Expected time to start: ~2s', 'Preparing world');
 
   const game = new GameApp(appEl, playerName, selectedQuality);
-  const res = await game.start(roomCode, (pct) => {
-    const mapped = 62 + pct * 0.38;
-    const remSec = Math.max(1, Math.ceil(((100 - pct) / 100) * 2));
-    updateProgress(
-      mapped,
-      pct >= 90 ? 'Entering world...' : 'Downloading models and files...',
-      pct >= 95 ? 'Expected time to start: almost ready...' : `Expected time to start: ~${remSec}s`,
-      pct >= 90 ? 'Connecting to room' : 'Initializing world',
-    );
-  });
+  const res = await game.start(
+    roomCode,
+    (pct) => {
+      const mapped = 62 + pct * 0.38;
+      const remSec = Math.max(1, Math.ceil(((100 - pct) / 100) * 2));
+      updateProgress(
+        mapped,
+        pct >= 90 ? 'Entering world...' : 'Downloading models and files...',
+        pct >= 95 ? 'Expected time to start: almost ready...' : `Expected time to start: ~${remSec}s`,
+        pct >= 90 ? 'Connecting to room' : 'Initializing world',
+      );
+    },
+    lobbyUi.getSelection(),
+  );
 
   if (!res.ok) {
     await game.dispose();

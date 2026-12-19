@@ -16,6 +16,7 @@ export interface WeaponSpec {
   magSize: number;
   startReserve: number;
   reloadSec: number;
+  equipSec: number;
   hasScope: boolean;
   isMelee?: boolean;
   tracerColor: number;
@@ -34,6 +35,7 @@ export const WEAPON_SLOTS: readonly WeaponSpec[] = [
     magSize: 30,
     startReserve: 150,
     reloadSec: 1.35,
+    equipSec: 0.55,
     hasScope: false,
     tracerColor: 0xfacc15,
   },
@@ -49,6 +51,7 @@ export const WEAPON_SLOTS: readonly WeaponSpec[] = [
     magSize: 35,
     startReserve: 175,
     reloadSec: 1.15,
+    equipSec: 0.4,
     hasScope: false,
     tracerColor: 0x38bdf8,
   },
@@ -64,6 +67,7 @@ export const WEAPON_SLOTS: readonly WeaponSpec[] = [
     magSize: 5,
     startReserve: 30,
     reloadSec: 1.75,
+    equipSec: 0.78,
     hasScope: true,
     tracerColor: 0xff6b00,
   },
@@ -79,6 +83,7 @@ export const WEAPON_SLOTS: readonly WeaponSpec[] = [
     magSize: 0,
     startReserve: 0,
     reloadSec: 0,
+    equipSec: 0.3,
     hasScope: false,
     isMelee: true,
     tracerColor: 0xf8fafc,
@@ -195,6 +200,7 @@ export class CombatSystem {
   private readonly physics?: PhysicsWorld;
   public kills = 0;
   public reloadTimer = 0;
+  public equipTimer = 0;
   public healTimer = 0;
 
   private bots: RoamingBot[] = [];
@@ -316,8 +322,9 @@ export class CombatSystem {
     if (this.activeSlot === slot) return;
     this.activeSlot = slot;
     this.reloadTimer = 0;
+    this.equipTimer = this.activeWeapon.equipSec;
     this.refreshHud();
-    this.callbacks.onToast(`🔫 Equipped ${this.activeWeapon.name}`);
+    this.callbacks.onToast(`🔫 Equipping ${this.activeWeapon.name}...`);
   }
 
   public cycleSlot(dir: 1 | -1): void {
@@ -344,7 +351,7 @@ export class CombatSystem {
   }
 
   public canFire(): boolean {
-    if (this.reloadTimer > 0) return false;
+    if (this.reloadTimer > 0 || this.equipTimer > 0) return false;
     const w = this.activeWeapon;
     if (w.isMelee) return true;
     const st = this.state.getAmmo(w.id);
@@ -498,6 +505,14 @@ export class CombatSystem {
       }
     }
 
+    if (this.equipTimer > 0) {
+      this.equipTimer = Math.max(0, this.equipTimer - dt);
+      if (this.statusBannerEl && this.reloadTimer === 0 && this.healTimer === 0) {
+        this.statusBannerEl.textContent =
+          this.equipTimer > 0 ? `DRAWING ${this.activeWeapon.shortName} ${this.equipTimer.toFixed(1)}s` : '';
+      }
+    }
+
     if (this.reloadTimer > 0) {
       this.reloadTimer = Math.max(0, this.reloadTimer - dt);
       if (this.reloadTimer === 0) {
@@ -525,7 +540,7 @@ export class CombatSystem {
       } else if (this.statusBannerEl) {
         this.statusBannerEl.textContent = `MEDKIT ${this.healTimer.toFixed(1)}s`;
       }
-    } else if (this.reloadTimer === 0 && this.statusBannerEl) {
+    } else if (this.reloadTimer === 0 && this.equipTimer === 0 && this.statusBannerEl) {
       this.statusBannerEl.textContent = '';
     }
 
